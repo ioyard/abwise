@@ -14,11 +14,11 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.decision import _FREQUENTIST_EVIDENCE_KIND, _frequentist_evidence_kind, recommend
-from ablift.engine import analyze, parse_payload
-from ablift.models import AnalysisResult
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.decision import _FREQUENTIST_EVIDENCE_KIND, _frequentist_evidence_kind, recommend
+from abwise.engine import analyze, parse_payload
+from abwise.models import AnalysisResult
+from abwise.schemas import get_schema
 
 
 def run(method: str, control: tuple[int, int], treatment: tuple[int, int], **extra: Any):

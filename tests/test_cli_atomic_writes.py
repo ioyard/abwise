@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-import ablift.cli as cli_module
-from ablift.cli import cli
+import abwise.cli as cli_module
+from abwise.cli import cli
 
 CHECKOUT = str(Path(__file__).resolve().parents[1] / "examples" / "checkout_test.csv")
 POWER = ["power", "--method", "fixed", "--baseline-rate", "0.04", "--n-per-variant", "20000"]
@@ -65,7 +65,7 @@ class _FullDisk:
 
 @pytest.fixture
 def full_disk(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every file ablift.cli opens for writing runs out of space halfway through."""
+    """Every file abwise.cli opens for writing runs out of space halfway through."""
 
     def fake_open(file, mode="r", *args, **kwargs):
         handle = builtins.open(file, mode, *args, **kwargs)  # noqa: SIM115
@@ -168,7 +168,7 @@ def _clash_cases(tmp: Path) -> list[tuple[list[str], Path, str]]:
     visits = tmp / "visits.json"
     visits.write_text('{"visitors": [100, 100]}')
     project = tmp / "pyproject.toml"
-    project.write_text("[tool.ablift]\n")
+    project.write_text("[tool.abwise]\n")
     cols = "unit=region,period=week,outcome=sales,treated=live"
     analyze = ["analyze", str(data), "--method", "fixed"]
     return [

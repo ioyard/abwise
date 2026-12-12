@@ -20,12 +20,12 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 DOC_FILES = [README, *sorted((ROOT / "docs").glob("*.md"))]
-SKILL_DIR = ROOT / "skills" / "ablift"
+SKILL_DIR = ROOT / "skills" / "abwise"
 SKILL = SKILL_DIR / "SKILL.md"
 SKILL_FILES = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]
 SKILL_CORE_MAX_WORDS = 1_500
@@ -49,12 +49,12 @@ def _bash_blocks(path: Path) -> list[str]:
 
 
 def _commands(block: str) -> list[str]:
-    """Shell commands in a block that invoke ablift, with line continuations joined."""
+    """Shell commands in a block that invoke abwise, with line continuations joined."""
     joined = re.sub(r"\\\n\s*", " ", block)
     commands = []
     for line in joined.splitlines():
         line = line.strip()
-        if line and not line.startswith("#") and re.search(r"(^|\|\s*)ablift\b", line):
+        if line and not line.startswith("#") and re.search(r"(^|\|\s*)abwise\b", line):
             commands.append(re.sub(r"\s+#.*$", "", line))
     return commands
 
@@ -81,11 +81,11 @@ def _run(command: str, workdir: Path) -> subprocess.CompletedProcess[str]:
     sys.platform == "win32",
     reason="doc snippets are bash pipelines, and `bash` on Windows PATH can be WSL; Linux runs them",
 )
-def test_every_documented_ablift_command_runs(tmp_path: Path) -> None:
-    """Every `ablift ...` example in README.md and docs/ must succeed as written."""
+def test_every_documented_abwise_command_runs(tmp_path: Path) -> None:
+    """Every `abwise ...` example in README.md and docs/ must succeed as written."""
     (tmp_path / "examples").symlink_to(ROOT / "examples")
     commands = DOC_COMMANDS
-    assert commands, "no runnable ablift examples found in the docs"
+    assert commands, "no runnable abwise examples found in the docs"
     # Looks that share a --state file are a sequence: run them in document order, since two
     # runs writing one state file at once is an error (#250). Everything else runs in parallel.
     chains: dict[str, list[str]] = {}
@@ -122,10 +122,10 @@ def test_every_command_and_option_is_documented() -> None:
     for name, command in sorted(cli.commands.items()):
         if command.hidden:
             continue
-        if f"ablift {name}" not in text:
-            missing.append(f"command: ablift {name}")
+        if f"abwise {name}" not in text:
+            missing.append(f"command: abwise {name}")
         missing += [
-            f"option: ablift {name} {flag}"
+            f"option: abwise {name} {flag}"
             for flag in _documented_flags(command)
             if not re.search(rf"{re.escape(flag)}(?![\w-])", text)
         ]
@@ -139,7 +139,7 @@ def test_readme_lists_every_command_and_method() -> None:
     assert isinstance(cli, click.Group)
     for name, command in cli.commands.items():
         if not command.hidden:
-            assert f"`ablift {name}`" in readme, f"README command table is missing ablift {name}"
+            assert f"`abwise {name}`" in readme, f"README command table is missing abwise {name}"
     method = next(p for p in cli.commands["analyze"].params if p.name == "method")
     assert isinstance(method.type, click.Choice)
     for choice in method.type.choices:
@@ -148,11 +148,11 @@ def test_readme_lists_every_command_and_method() -> None:
 
 def test_duration_planning_bounds_are_documented_for_users_and_agents() -> None:
     """The agent skill and docs/duration.md state the Bayesian duration bounds."""
-    from ablift.planning import MAX_PLAN_DAYS
+    from abwise.planning import MAX_PLAN_DAYS
 
     cap = f"{MAX_PLAN_DAYS:,}"
     for name, paths in [
-        ("skills/ablift", SKILL_FILES),
+        ("skills/abwise", SKILL_FILES),
         ("docs/duration.md", [ROOT / "docs" / "duration.md"]),
     ]:
         text = "\n".join(p.read_text(encoding="utf-8") for p in paths)
@@ -169,8 +169,8 @@ def _slug(heading: str) -> str:
 
 
 REPO_URL = re.compile(
-    r"https://(?:github\.com/ablift/ablift/blob/main|"
-    r"raw\.githubusercontent\.com/ablift/ablift/main)/"
+    r"https://(?:github\.com/ioyard/abwise/blob/main|"
+    r"raw\.githubusercontent\.com/ioyard/abwise/main)/"
 )
 
 
@@ -183,7 +183,7 @@ def test_readme_links_work_on_pypi() -> None:
     ]
     assert not relative, (
         "README.md has relative links that break on PyPI; use "
-        "https://github.com/ablift/ablift/blob/main/<path> (or raw.githubusercontent "
+        "https://github.com/ioyard/abwise/blob/main/<path> (or raw.githubusercontent "
         f"for images): {relative}"
     )
 
@@ -232,8 +232,8 @@ def test_skill_is_lean_and_works_offline() -> None:
 
 def test_skill_analyze_commands_name_a_method() -> None:
     text = "\n".join(p.read_text(encoding="utf-8") for p in SKILL_FILES).replace("\\\n", " ")
-    commands = re.findall(r"ablift analyze [^`\n]+", text)
-    assert commands, "found no ablift analyze commands in the skill"
+    commands = re.findall(r"abwise analyze [^`\n]+", text)
+    assert commands, "found no abwise analyze commands in the skill"
     missing = [c for c in commands if "--method" not in c]
     assert not missing, "These skill commands do not pass --method:\n" + "\n".join(missing)
 
@@ -291,7 +291,7 @@ def _assert_trimmed_json_matches(shown: Any, actual: Any, path: str = "$") -> No
 def test_readme_demo_output_matches_current_cli_output() -> None:
     readme = README.read_text(encoding="utf-8")
     match = re.search(
-        r"```bash\n(ablift analyze examples/checkout_test\.csv --method sequential)\n```\s*"
+        r"```bash\n(abwise analyze examples/checkout_test\.csv --method sequential)\n```\s*"
         r"```json\n(.*?)```",
         readme,
         re.S,
@@ -313,8 +313,11 @@ def test_readme_demo_output_matches_current_cli_output() -> None:
 def test_readme_banner_matches_make_banner() -> None:
     """The README serves docs/banner-{dark,light}.svg; regenerate them with scripts/make_banner.py."""
     sys.path.insert(0, str(ROOT / "scripts"))
-    from make_banner import ALT, BANNERS, render
+    from make_banner import ALT, BANNERS, LOGO, render, render_logo
 
+    assert LOGO.read_text(encoding="utf-8") == render_logo(), (
+        "docs/logo.svg is stale: run `uv run python scripts/make_banner.py`"
+    )
     for theme, path in BANNERS.items():
         assert path.read_text(encoding="utf-8") == render(theme), (
             f"{path.name} is stale: run `uv run python scripts/make_banner.py`"
@@ -354,14 +357,14 @@ def test_release_pins_readme_links_to_the_tag() -> None:
 
     readme = README.read_text(encoding="utf-8")
     pinned = pin(readme, "v9.9.9")
-    assert "ablift/ablift/blob/main/" in readme
-    assert not re.search(r"ablift/ablift/(?:(?:blob|tree)/)?main/", pinned)
-    assert "raw.githubusercontent.com/ablift/ablift/v9.9.9/docs/banner-dark.svg" in pinned
-    assert "raw.githubusercontent.com/ablift/ablift/v9.9.9/docs/banner-light.svg" in pinned
+    assert "ioyard/abwise/blob/main/" in readme
+    assert not re.search(r"ioyard/abwise/(?:(?:blob|tree)/)?main/", pinned)
+    assert "raw.githubusercontent.com/ioyard/abwise/v9.9.9/docs/banner-dark.svg" in pinned
+    assert "raw.githubusercontent.com/ioyard/abwise/v9.9.9/docs/banner-light.svg" in pinned
     assert "astral-sh/ruff/main/" in pinned  # other repos' links are left alone
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "/tree/main/docs" in project
-    assert not re.search(r"ablift/ablift/(?:blob|tree)/main/", pin(project, "v9.9.9"))
+    assert not re.search(r"ioyard/abwise/(?:blob|tree)/main/", pin(project, "v9.9.9"))
     workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     pin_step = workflow.index("scripts/pin_readme_links.py")
     assert pin_step < workflow.index("uv build"), "pin the README before building"
@@ -369,7 +372,7 @@ def test_release_pins_readme_links_to_the_tag() -> None:
 
 def test_state_lock_file_is_on_every_agent_surface() -> None:
     """`--state` leaves a hidden file behind, so agents must be told it is expected."""
-    from ablift.schemas import (
+    from abwise.schemas import (
         build_bayesian_state_schema,
         build_group_sequential_state_schema,
         build_sequential_state_schema,
@@ -390,7 +393,7 @@ def test_every_risk_flag_is_documented_for_agents() -> None:
     """A flag an agent has never heard of is one it ignores."""
     flags = {
         flag
-        for path in (ROOT / "ablift").glob("*.py")
+        for path in (ROOT / "abwise").glob("*.py")
         for flag in re.findall(r'flags\.append\(\s*"([a-z_]+)"', path.read_text(encoding="utf-8"))
     }
     assert {"srm_detected", "blank_outcomes", "pre_trend_violation"} <= flags
@@ -409,14 +412,14 @@ def _exit_codes_listed(path: Path) -> set[int]:
 
 def test_stability_note_matches_the_code() -> None:
     """docs/stability.md promises these exit codes and this schema_version for all of 1.x."""
-    from ablift.models import SCHEMA_VERSION
+    from abwise.models import SCHEMA_VERSION
 
     note = ROOT / "docs" / "stability.md"
     promised = _exit_codes_listed(note)
     assert promised == _exit_codes_listed(ROOT / "docs" / "agents.md")
-    # Click exits 1 on ClickException and 2 on UsageError; ablift's own exits are literals.
+    # Click exits 1 on ClickException and 2 on UsageError; abwise's own exits are literals.
     used = {0, click.ClickException.exit_code, click.UsageError.exit_code}
-    for path in (ROOT / "ablift").glob("*.py"):
+    for path in (ROOT / "abwise").glob("*.py"):
         source = path.read_text(encoding="utf-8")
         used |= {int(c) for c in re.findall(r"(?:[Ee]xit\(|exit_code\s*=\s*)(\d+)", source)}
     assert used <= promised, f"exit codes missing from docs/stability.md: {sorted(used - promised)}"
@@ -424,10 +427,10 @@ def test_stability_note_matches_the_code() -> None:
 
 
 def test_every_schema_name_is_listed_for_agents() -> None:
-    from ablift.cli import SCHEMA_NAMES
+    from abwise.cli import SCHEMA_NAMES
 
     agents = (ROOT / "docs" / "agents.md").read_text(encoding="utf-8")
-    missing = [n for n in SCHEMA_NAMES if f"ablift schema {n}\n" not in agents]
+    missing = [n for n in SCHEMA_NAMES if f"abwise schema {n}\n" not in agents]
     assert not missing, f"docs/agents.md schema list is missing: {missing}"
 
 

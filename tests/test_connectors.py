@@ -1,6 +1,6 @@
 import unittest
 
-from ablift.connectors import (
+from abwise.connectors import (
     build_duration_request_from_rows,
     build_payload_from_rows,
     read_csv_text,
@@ -114,7 +114,7 @@ class ConnectorTests(unittest.TestCase):
             csv.field_size_limit(previous)
 
     def test_build_duration_request_from_dict_rejects_unknown_and_invalid_types(self):
-        from ablift.connectors import build_duration_request_from_dict
+        from abwise.connectors import build_duration_request_from_dict
 
         with self.assertRaisesRegex(ValueError, "JSON object"):
             build_duration_request_from_dict([{"baseline_rate": 0.04}])

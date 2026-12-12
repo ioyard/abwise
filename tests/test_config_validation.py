@@ -1,4 +1,4 @@
-"""Every command loads `[tool.ablift]` from ./pyproject.toml through one validator (#256)."""
+"""Every command loads `[tool.abwise]` from ./pyproject.toml through one validator (#256)."""
 
 import json
 import re
@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.cli_config import _CONFIG_KEY_TYPES
+from abwise.cli import cli
+from abwise.cli_config import _CONFIG_KEY_TYPES
 
 CSV = "variant,visitors,conversions\ncontrol,1000,40\nv1,1000,52\n"
 JSON = {
@@ -44,7 +44,7 @@ COMMANDS = {
     ],
 }
 
-# The documented `[tool.ablift]` keys and the TOML types each accepts.
+# The documented `[tool.abwise]` keys and the TOML types each accepts.
 NUMBER = ("int", "float")
 DOCUMENTED_KEYS = {
     "experiment_name": ("str",),
@@ -114,11 +114,11 @@ def assert_config_error(result, path: str, key: str) -> None:
 @pytest.mark.parametrize(
     ("body", "key"),
     [
-        ("[tool.ablift]\ncuped_r_squared = 0.4\n[tool.ablift.decision_policy\n", "pyproject"),
+        ("[tool.abwise]\ncuped_r_squared = 0.4\n[tool.abwise.decision_policy\n", "pyproject"),
         ("tool = 5\n", "tool"),
-        ('[tool]\nablift = "x"\n', "tool.ablift"),
-        ('[tool.ablift]\nmethd = "fixed"\n', "methd"),
-        ("[tool.ablift]\nexperiment_name = [1, 2]\n", "experiment_name"),
+        ('[tool]\nabwise = "x"\n', "tool.abwise"),
+        ('[tool.abwise]\nmethd = "fixed"\n', "methd"),
+        ("[tool.abwise]\nexperiment_name = [1, 2]\n", "experiment_name"),
     ],
 )
 def test_bad_config_exits_1_naming_file_key_and_no_config(project, command, body, key):
@@ -131,7 +131,7 @@ def test_bad_config_exits_1_naming_file_key_and_no_config(project, command, body
 @pytest.mark.parametrize("command", ["duration", "power"])
 def test_planning_still_reads_cuped_r_squared(project, command):
     plain = CliRunner().invoke(cli, COMMANDS[command])
-    result, _ = run(project, "[tool.ablift]\ncuped_r_squared = 0.4\n", COMMANDS[command])
+    result, _ = run(project, "[tool.abwise]\ncuped_r_squared = 0.4\n", COMMANDS[command])
     assert result.exit_code == 0, result.output
     assert plain.exit_code == 0, plain.output
     assert json.loads(result.stdout) != json.loads(plain.stdout)
@@ -141,7 +141,7 @@ def test_planning_still_reads_cuped_r_squared(project, command):
 @pytest.mark.parametrize("key", DOCUMENTED_KEYS)
 def test_fuzz_value_types_for_every_documented_key(project, command, key):
     for kind, literal in TOML_VALUES.items():
-        result, path = run(project, f"[tool.ablift]\n{key} = {literal}\n", COMMANDS[command])
+        result, path = run(project, f"[tool.abwise]\n{key} = {literal}\n", COMMANDS[command])
         if kind in DOCUMENTED_KEYS[key]:
             assert result.exit_code in (0, 1, 2), result.output
             assert "has unknown key" not in result.output, result.output
@@ -152,14 +152,14 @@ def test_fuzz_value_types_for_every_documented_key(project, command, key):
 @pytest.mark.parametrize("command", COMMANDS)
 def test_non_utf8_config_is_a_clean_error(project, command):
     path = project / "pyproject.toml"
-    path.write_bytes(b"# caf\xe9\n[tool.ablift]\n")
+    path.write_bytes(b"# caf\xe9\n[tool.abwise]\n")
     result = CliRunner().invoke(cli, COMMANDS[command])
     assert_config_error(result, str(path), "could not read it")
 
 
 @pytest.mark.parametrize("command", COMMANDS)
 def test_integer_too_large_for_a_float_is_a_clean_error(project, command):
-    body = f"[tool.ablift]\ncuped_r_squared = 1{'0' * 400}\n"
+    body = f"[tool.abwise]\ncuped_r_squared = 1{'0' * 400}\n"
     result, path = run(project, body, COMMANDS[command])
     assert_config_error(result, path, "cuped_r_squared")
 
@@ -167,13 +167,13 @@ def test_integer_too_large_for_a_float_is_a_clean_error(project, command):
 @pytest.mark.parametrize("command", ["duration", "power"])
 def test_no_config_lets_output_replace_the_unread_pyproject(project, command):
     args = [*COMMANDS[command], "--no-config", "--output", "pyproject.toml"]
-    result, path = run(project, "[tool.ablift]\n", args)
+    result, path = run(project, "[tool.abwise]\n", args)
     assert result.exit_code == 0, result.output
     assert json.loads(Path(path).read_text(encoding="utf-8"))["schema_version"]
 
 
 def test_unknown_key_suggests_the_close_match(project):
-    body = '[tool.ablift]\nmethd = "fixed"\nbogus_zzz = 1\n'
+    body = '[tool.abwise]\nmethd = "fixed"\nbogus_zzz = 1\n'
     result, path = run(project, body, COMMANDS["analyze-csv"])
     assert_config_error(result, path, "'methd' (did you mean 'method'?)")
     assert "'bogus_zzz'" in result.output

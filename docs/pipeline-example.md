@@ -1,6 +1,6 @@
-# End-to-end pipeline example: dbt → S3 → LangGraph → ablift
+# End-to-end pipeline example: dbt → S3 → LangGraph → abwise
 
-A worked example for teams whose stack is dbt, a warehouse, and S3 — with no commercial A/B testing platform computing the statistics. `ablift` acts as the statistical engine (SRM checks, always-valid sequential inference, optional CUPED and guardrails, and Markdown audit trails), while dbt builds the cumulative per-arm aggregates and LangGraph orchestrates validation, analysis, reporting, and a human approval gate.
+A worked example for teams whose stack is dbt, a warehouse, and S3 — with no commercial A/B testing platform computing the statistics. `abwise` acts as the statistical engine (SRM checks, always-valid sequential inference, optional CUPED and guardrails, and Markdown audit trails), while dbt builds the cumulative per-arm aggregates and LangGraph orchestrates validation, analysis, reporting, and a human approval gate.
 
 > **Scope: analysis only.** This pipeline computes statistics, surfaces data-quality flags, publishes audit reports, and pauses for a human decision. It does not allocate traffic, toggle feature flags, or auto-ship winners.
 
@@ -15,8 +15,8 @@ s3://experiments/<experiment_id>/<date>.csv
   ▼  S3 event notification or scheduled trigger
 LangGraph workflow
   ├─ 1. ingest          Download CSV from S3, validate schema & control arm
-  ├─ 2. validate        Run `ablift srm` on visitor counts; halt lift readout on SRM
-  ├─ 3. analyze         Download state from S3; run `ablift analyze --method sequential --state ... --recommend --output ... --report ...`
+  ├─ 2. validate        Run `abwise srm` on visitor counts; halt lift readout on SRM
+  ├─ 3. analyze         Download state from S3; run `abwise analyze --method sequential --state ... --recommend --output ... --report ...`
   ├─ 4. interpret       Read structured JSON (not Markdown), check risk_flags & intervals
   ├─ 5. report          Write JSON, Markdown report & updated `--state` file to S3; post summary
   └─ 6. human_approval  If action is ship_* or stop_and_rollback, interrupt() for human sign-off
@@ -25,7 +25,7 @@ LangGraph workflow
 Why this split works well:
 
 - **dbt stays focused on clean SQL aggregation** — deduplicating exposures, excluding mixed-variant users, and rolling up per-unit sums of squares without trying to express mSPRT or CUPED in SQL.
-- **`ablift` runs as a fast, standalone CLI** via `subprocess` inside a small container or Lambda — JSON in, JSON and Markdown out, with built-in `--state` JSON persistence across looks and no extra service to host.
+- **`abwise` runs as a fast, standalone CLI** via `subprocess` inside a small container or Lambda — JSON in, JSON and Markdown out, with built-in `--state` JSON persistence across looks and no extra service to host.
 - **LangGraph handles orchestration** — checkpointing state between nodes, retrying transient S3 or webhook errors, and pausing cleanly with `interrupt()` when human approval is required.
 
 ## 1. dbt model and S3 export
@@ -134,14 +134,14 @@ ORDER BY
 
 > **Warehouse syntax note:** The `post_hook` above uses DuckDB/Postgres-style `COPY ... TO 's3://...'`. On Snowflake use `COPY INTO 's3://...' FROM {{ this }} FILE_FORMAT = (TYPE = CSV HEADER = TRUE) OVERWRITE = TRUE`, on Redshift use `UNLOAD`, or export the built table from your orchestrator with `aws s3 cp`. See [Common traps](sql.md#common-traps) before adapting the joins.
 
-Notice that this single wide CSV supports two ways of invoking `ablift`:
+Notice that this single wide CSV supports two ways of invoking `abwise`:
 
-1. **Direct wide-CSV mode (`--columns`)** — pass the S3 CSV straight to `ablift analyze` using [named columns](inputs.md#named-columns-for-wide-exports) to evaluate `arpu` or `conversion_rate`; `ablift` ignores the extra metadata, covariate, and guardrail columns.
-2. **Full JSON mode (CUPED + statistical guardrails)** — when you want aggregated CUPED variance reduction and per-variant statistical guardrails evaluated in the same run, convert the rows into `ablift`'s [JSON input](inputs.md#json-input) contract (see the helper in step 2 below) and pipe it to `ablift analyze -`.
+1. **Direct wide-CSV mode (`--columns`)** — pass the S3 CSV straight to `abwise analyze` using [named columns](inputs.md#named-columns-for-wide-exports) to evaluate `arpu` or `conversion_rate`; `abwise` ignores the extra metadata, covariate, and guardrail columns.
+2. **Full JSON mode (CUPED + statistical guardrails)** — when you want aggregated CUPED variance reduction and per-variant statistical guardrails evaluated in the same run, convert the rows into `abwise`'s [JSON input](inputs.md#json-input) contract (see the helper in step 2 below) and pipe it to `abwise analyze -`.
 
 ## 2. LangGraph workflow
 
-Install the orchestration dependencies alongside `ablift` (`langgraph`, `boto3`; use a durable checkpointer such as `langgraph-checkpoint-postgres` in production instead of `MemorySaver`).
+Install the orchestration dependencies alongside `abwise` (`langgraph`, `boto3`; use a durable checkpointer such as `langgraph-checkpoint-postgres` in production instead of `MemorySaver`).
 
 ```python
 from __future__ import annotations
@@ -187,10 +187,10 @@ class PipelineState(TypedDict, total=False):
     human_decision: dict[str, Any]
 
 
-def _run_ablift(args: list[str], *, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
-    """Run an ablift CLI command and raise on non-zero exit (1 = value, data or state error, 2 = CLI invocation)."""
+def _run_abwise(args: list[str], *, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run an abwise CLI command and raise on non-zero exit (1 = value, data or state error, 2 = CLI invocation)."""
     proc = subprocess.run(
-        ["ablift", *args],
+        ["abwise", *args],
         input=stdin_text,
         capture_output=True,
         text=True,
@@ -198,7 +198,7 @@ def _run_ablift(args: list[str], *, stdin_text: str | None = None) -> subprocess
         timeout=60,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"ablift {' '.join(args)} exited {proc.returncode}: {proc.stderr.strip()}")
+        raise RuntimeError(f"abwise {' '.join(args)} exited {proc.returncode}: {proc.stderr.strip()}")
     return proc
 
 
@@ -207,7 +207,7 @@ def _is_truthy(value: str) -> bool:
 
 
 def _build_cuped_json(experiment_id: str, rows: list[dict[str, str]], primary_metric: str = "arpu") -> dict[str, Any]:
-    """Convert the wide dbt CSV into ablift JSON to include aggregated CUPED and statistical guardrails."""
+    """Convert the wide dbt CSV into abwise JSON to include aggregated CUPED and statistical guardrails."""
     cross_col = "revenue_covariate_sum" if primary_metric == "arpu" else "conversion_covariate_sum"
     variants = []
     guardrail_variants = []
@@ -257,7 +257,7 @@ def _build_cuped_json(experiment_id: str, rows: list[dict[str, str]], primary_me
 def ingest(state: PipelineState) -> PipelineState:
     """Download the daily cumulative CSV from S3 and run fast structural checks."""
     s3 = boto3.client("s3")
-    work_dir = Path(tempfile.mkdtemp(prefix=f"ablift-{state['experiment_id']}-"))
+    work_dir = Path(tempfile.mkdtemp(prefix=f"abwise-{state['experiment_id']}-"))
     local_csv = work_dir / Path(state["s3_key"]).name
     s3.download_file(state["s3_bucket"], state["s3_key"], str(local_csv))
 
@@ -295,7 +295,7 @@ def validate(state: PipelineState) -> PipelineState:
     if state.get("expected_split"):
         args.extend(["--expected-split", state["expected_split"]])
 
-    proc = _run_ablift(args)
+    proc = _run_abwise(args)
     srm_result = json.loads(proc.stdout)
 
     if not srm_result["passed"]:
@@ -319,7 +319,7 @@ def route_after_validate(state: PipelineState) -> Literal["analyze", "report"]:
 
 # --- Node 3: analyze ---
 def analyze(state: PipelineState) -> PipelineState:
-    """Download sequential state from S3, run ablift analyze --state, and capture JSON + Markdown."""
+    """Download sequential state from S3, run abwise analyze --state, and capture JSON + Markdown."""
     s3 = boto3.client("s3")
     work_dir = Path(state["local_csv"]).parent
     state_key = f"state/{state['experiment_id']}.state.json"
@@ -353,13 +353,13 @@ def analyze(state: PipelineState) -> PipelineState:
 
     if state.get("use_cuped_and_guardrails"):
         payload = _build_cuped_json(state["experiment_id"], state["rows"], primary_metric="arpu")
-        _run_ablift(["analyze", "-", *common_flags], stdin_text=json.dumps(payload))
+        _run_abwise(["analyze", "-", *common_flags], stdin_text=json.dumps(payload))
     else:
         col_map = (
             "variant=variant_name,visitors=exposed_users,conversions=converters,"
             "revenue_sum=revenue_sum,revenue_sum_squares=revenue_sum_squares,is_control=is_control"
         )
-        _run_ablift(["analyze", state["local_csv"], "--columns", col_map, *common_flags])
+        _run_abwise(["analyze", state["local_csv"], "--columns", col_map, *common_flags])
 
     result_json = json.loads(result_path.read_text(encoding="utf-8"))
     report_md = report_path.read_text(encoding="utf-8")
@@ -407,7 +407,7 @@ def interpret(state: PipelineState) -> PipelineState:
         )
 
     # Optional: pass `res` to an LLM to tailor stakeholder commentary while keeping
-    # all numbers grounded in the JSON contract (`ablift schema analyze-output`).
+    # all numbers grounded in the JSON contract (`abwise schema analyze-output`).
     return {"summary": "\n".join(lines)}
 
 
@@ -512,7 +512,7 @@ def build_graph():
 
 ### Reading the JSON in `interpret`
 
-- Always parse the JSON output (contract available via `ablift schema analyze-output`), not the rendered Markdown report.
+- Always parse the JSON output (contract available via `abwise schema analyze-output`), not the rendered Markdown report.
 - Inspect `srm.passed`, `guardrails_passed`, and top-level `risk_flags` before presenting lifts. For example, `heavy_tailed_revenue` means aggregated ARPU has CV $> 3.0$ and may need row-level winsorization (`--winsorize 0.99`; see [Choosing the metric model](inputs.md#choosing-the-metric-model)), `stale_sequential_tau` means the pinned default tau is more than 10x off the current data, and `state_mismatch` means this look, or with `--method sequential` an earlier one, was forced past a count or config mismatch.
 - When `--state` is used, `analysis_settings.sequential_state` carries `look_number`, `stopping_rule`, `decision_e_values`, `running_max_look_numbers`, and `running_intervals` alongside this look's own `e_value` and `ci_low`/`ci_high`.
 - When running in `--method bayesian` instead of `--method sequential`, `interpret` reads `probability_best`, `probability_beats_control`, `expected_loss`, and `multi_arm_expected_loss` from `comparisons` and `bayesian_arms` (see [Agent output contract](agents.md#agent-output-contract)).
@@ -520,14 +520,14 @@ def build_graph():
 
 ## 3. Run the CLI steps locally
 
-You can test the exact `ablift srm` and `ablift analyze` steps from the workflow right now against the bundled wide warehouse export [`examples/warehouse_export.csv`](../examples/warehouse_export.csv):
+You can test the exact `abwise srm` and `abwise analyze` steps from the workflow right now against the bundled wide warehouse export [`examples/warehouse_export.csv`](../examples/warehouse_export.csv):
 
 ```bash
 # 1. Standalone SRM check on the exposed user counts
-ablift srm --visitors control=24000,new_checkout=24150,express_pay=23890
+abwise srm --visitors control=24000,new_checkout=24150,express_pay=23890
 
 # 2. Sequential ARPU analysis on the wide export with named columns, state file, JSON output, and Markdown audit report
-ablift analyze examples/warehouse_export.csv \
+abwise analyze examples/warehouse_export.csv \
   --columns variant=variant_name,visitors=exposed_users,conversions=converters,revenue_sum=revenue_sum,revenue_sum_squares=revenue_sum_squares,is_control=is_control \
   --method sequential \
   --experiment-name exp_checkout_42 \
@@ -542,17 +542,17 @@ To run the same export for `conversion_rate` instead of `arpu`, drop the two rev
 
 ## 4. Tracking look history across scheduled runs
 
-Use `ablift analyze --method sequential --state <experiment_id>.state.json` and persist that state file in S3 (as in `s3://<bucket>/state/<experiment_id>.state.json` above) between daily scheduled runs: download it before calling `ablift analyze` (ignoring `404`/`NoSuchKey` on look 1) and upload the updated file back in `report` after a successful run. ablift's overlap check and `.<name>.lock` file only cover runs sharing one filesystem, so let the scheduler allow one run per experiment at a time (the lock file itself need not be uploaded).
+Use `abwise analyze --method sequential --state <experiment_id>.state.json` and persist that state file in S3 (as in `s3://<bucket>/state/<experiment_id>.state.json` above) between daily scheduled runs: download it before calling `abwise analyze` (ignoring `404`/`NoSuchKey` on look 1) and upload the updated file back in `report` after a successful run. abwise's overlap check and `.<name>.lock` file only cover runs sharing one filesystem, so let the scheduler allow one run per experiment at a time (the lock file itself need not be uploaded).
 
 Keep these rules in mind when scheduling daily sequential runs:
 
-1. **Always pass cumulative data from experiment start.** mSPRT always-valid confidence intervals and e-values hold under repeated daily peeking only on cumulative counts and sums since launch. `--state` enforces this automatically: if any arm's count decreases relative to any earlier look, or if `experiment_name`, `primary_metric`, `alpha`, `correction`, CUPED usage, arms, or `sequential_tau` change, `ablift` exits `1` without modifying the state file.
+1. **Always pass cumulative data from experiment start.** mSPRT always-valid confidence intervals and e-values hold under repeated daily peeking only on cumulative counts and sums since launch. `--state` enforces this automatically: if any arm's count decreases relative to any earlier look, or if `experiment_name`, `primary_metric`, `alpha`, `correction`, CUPED usage, arms, or `sequential_tau` change, `abwise` exits `1` without modifying the state file.
 2. **Keep `--experiment-name` stable across daily exports.** CSV and XLSX inputs default their experiment name to the filename, so date-stamped files like `2026-05-01.csv` and `2026-05-02.csv` must pass `--experiment-name <experiment_id>` to match the stored state.
 3. **First-look `sequential_tau` pinning and running stopping rules.** Look 1 pins the default `sequential_tau` (once counts are non-sparse) so subsequent looks run a fixed test, and under stopping rules that support repeated looks (`bonferroni`, `holm`, `none`, or 1-treatment `bh`/`ebh`), `significant`, `p_value`, and the running confidence interval carry forward via the running maximum e-value.
 4. **Never pass `--force` by default in automated pipelines.** `--force` records a mismatched look anyway and adds `state_mismatch` to `risk_flags` for that look and, in a sequential state file, every later look. Treat a non-zero exit from `--state` as a data-pipeline alert for a human to inspect.
 5. **Pair with orchestrator state for lifecycle control.** Keep a lightweight per-date record (such as `history/<experiment_id>/<date>.json` or a warehouse table) if you also want to log SRM-halted runs and prevent the scheduler from re-opening an experiment after a human has already approved a ship or stop decision.
 
-See [Sequential looks (`--state`)](methods.md#sequential-looks---state) for full semantics and `ablift schema sequential-state` for the state file's JSON Schema.
+See [Sequential looks (`--state`)](methods.md#sequential-looks---state) for full semantics and `abwise schema sequential-state` for the state file's JSON Schema.
 
 ## Related docs
 

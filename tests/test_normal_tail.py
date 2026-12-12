@@ -9,8 +9,8 @@ from __future__ import annotations
 import pytest
 from scipy.stats import norm
 
-from ablift.engine import two_proportion_test
-from ablift.stats import delta_ratio_z_test
+from abwise.engine import two_proportion_test
+from abwise.stats import delta_ratio_z_test
 
 
 @pytest.mark.parametrize("x2", [506_364, 524_749])  # z close to 9 and to 35

@@ -10,9 +10,9 @@ import numpy as np
 from click.testing import CliRunner
 from scipy import stats
 
-from ablift.cli import cli
-from ablift.engine import analyze, compute_input_hash, parse_payload
-from ablift.reporting import build_markdown_report
+from abwise.cli import cli
+from abwise.engine import analyze, compute_input_hash, parse_payload
+from abwise.reporting import build_markdown_report
 
 
 def _conv_strata_payload(

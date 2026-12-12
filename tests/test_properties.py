@@ -14,11 +14,11 @@ from typing import Any
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
-from ablift.engine import analyze, parse_payload
-from ablift.models import AnalysisResult
-from ablift.planning import fixed_horizon_duration_arpu, sequential_duration_arpu
-from ablift.power import power_analysis
-from ablift.stats import default_sequential_tau
+from abwise.engine import analyze, parse_payload
+from abwise.models import AnalysisResult
+from abwise.planning import fixed_horizon_duration_arpu, sequential_duration_arpu
+from abwise.power import power_analysis
+from abwise.stats import default_sequential_tau
 
 ALPHA = 0.05
 

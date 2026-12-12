@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from ablift import did as did_module
-from ablift import engine as engine_module
-from ablift.cli import cli
-from ablift.engine import MAX_POSTERIOR_DRAWS, sample_mean_posterior_from_moments
-from ablift.planning import _first_day_reaching, bayesian_duration_conversion
+from abwise import did as did_module
+from abwise import engine as engine_module
+from abwise.cli import cli
+from abwise.engine import MAX_POSTERIOR_DRAWS, sample_mean_posterior_from_moments
+from abwise.planning import _first_day_reaching, bayesian_duration_conversion
 
 CHECKOUT = "examples/checkout_test.csv"  # 3 variants
 GEO_COLUMNS = "unit=region,period=week,outcome=sales,treated=live"

@@ -1,4 +1,4 @@
-"""`--absolute-mde` for `ablift duration` and `ablift power` (#181)."""
+"""`--absolute-mde` for `abwise duration` and `abwise power` (#181)."""
 
 import json
 import math
@@ -9,15 +9,15 @@ from click.testing import CliRunner
 from statsmodels.stats.power import NormalIndPower
 from statsmodels.stats.proportion import samplesize_proportions_2indep_onetail
 
-from ablift.cli import cli
-from ablift.planning import (
+from abwise.cli import cli
+from abwise.planning import (
     bayesian_duration_arpu,
     fixed_horizon_duration_arpu,
     fixed_horizon_duration_conversion,
     sequential_duration_arpu,
     sequential_duration_conversion,
 )
-from ablift.power import power_analysis
+from abwise.power import power_analysis
 
 ZERO_ARPU = ["--metric", "arpu", "--baseline-mean", "0", "--baseline-sd", "5"]
 

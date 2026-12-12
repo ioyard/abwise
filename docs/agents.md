@@ -1,63 +1,63 @@
-# Using ablift from agents and automation
+# Using abwise from agents and automation
 
-Machine-readable contracts, a step-by-step playbook, exit codes, and how to read the output (`ablift schema` describes each field).
+Machine-readable contracts, a step-by-step playbook, exit codes, and how to read the output (`abwise schema` describes each field).
 
-For a thin, discoverable agent skill covering method selection, SRM-first workflow, `--columns`, and sharp edges, see [`skills/ablift/SKILL.md`](../skills/ablift/SKILL.md).
+For a thin, discoverable agent skill covering method selection, SRM-first workflow, `--columns`, and sharp edges, see [`skills/abwise/SKILL.md`](../skills/abwise/SKILL.md).
 
 ## Schema introspection
 
 Agents and CI pipelines can discover all supported input fields, enums, constraints, and output contracts directly as JSON Schema (Draft 2020-12) without scraping documentation:
 
 ```bash
-ablift schema analyze-input
-ablift schema analyze-output
-ablift schema validate-output
-ablift schema duration-input
-ablift schema duration-output
-ablift schema power-output
-ablift schema srm-input
-ablift schema srm-output
-ablift schema did-output
-ablift schema did-validate-output
-ablift schema doctor-output
-ablift schema sequential-state
-ablift schema group-sequential-state
-ablift schema bayesian-state
-ablift schema --all
-ablift schema analyze-output --output analyze-output.schema.json
+abwise schema analyze-input
+abwise schema analyze-output
+abwise schema validate-output
+abwise schema duration-input
+abwise schema duration-output
+abwise schema power-output
+abwise schema srm-input
+abwise schema srm-output
+abwise schema did-output
+abwise schema did-validate-output
+abwise schema doctor-output
+abwise schema sequential-state
+abwise schema group-sequential-state
+abwise schema bayesian-state
+abwise schema --all
+abwise schema analyze-output --output analyze-output.schema.json
 ```
 
 ## Agent playbook
 
-1. Inspect contracts programmatically with `ablift schema --all` (or `ablift schema analyze-input` / `analyze-output` / `validate-output` / `duration-input` / `duration-output` / `power-output` / `srm-input` / `srm-output` / `did-output` / `did-validate-output` / `doctor-output` / `sequential-state` / `group-sequential-state` / `bayesian-state`). For a starter input that matches its contract, run `ablift example-input [analyze|duration|srm|did]` (JSON, or a CSV panel for `did`) and pipe it into that command.
-2. Before running expensive inference or mutating a `--state` file, you can run a fast dry-run check with `ablift analyze <file> --method <method> --validate-only` (optionally with `--state <experiment>.state.json` to check continuity read-only without creating or writing the state file). For pre-period randomization checks before launching an experiment, run `ablift analyze <file> --method <method> --aa` and inspect `aa_check.passed` (see [A/A validation](methods.md#aa-validation---aa)).
-3. Run `ablift analyze <file> --method <sequential|fixed|group-sequential|bayesian>` (or `ablift analyze --input <file> --method <method>`) with a JSON, CSV, or XLSX file, or pipe JSON/CSV into `ablift analyze -` (or `ablift analyze --input -`) without temporary files. The method is required: without `--method`, a JSON `method` field or `[tool.ablift] method`, `analyze` exits 2 before reading the data. Stdin is only read when you pass `-`, so a run with no input exits 2 at once instead of waiting on an open stdin; stdin auto-detects JSON vs CSV when `--input-format` is omitted. Tag looks with `--look-id <id>` (or JSON `look_id`) so downstream logs can correlate runs alongside `analysis_settings.input_hash` and `analysis_settings.run_at`; note that supplying `--look-id` adds `fixed_horizon_peeking` to `risk_flags` with `--method fixed` (use `--method sequential --state` for repeated looks). Under `--method bayesian` a look ID alone flags nothing: pass `--state <experiment>.bayes.json` on every look, and `bayesian_repeated_looks` is added from the second distinct look on (see [Repeated Bayesian looks](methods.md#repeated-bayesian-looks)). Pass `--report report.md` for a Markdown summary, `--report - --output result.json` to print Markdown to stdout while writing JSON to a file (passing `--report -` without `--output FILE` exits with code 2), or `--text` to print only the Markdown report to stdout instead of the JSON (`--text` with `--output`, `--report` or `--validate-only` exits 2). The report states its settings in words (for example the Bayesian prior and decision policy); the exact values are in the JSON `analysis_settings`. Every `--output` also accepts `-` for stdout.
+1. Inspect contracts programmatically with `abwise schema --all` (or `abwise schema analyze-input` / `analyze-output` / `validate-output` / `duration-input` / `duration-output` / `power-output` / `srm-input` / `srm-output` / `did-output` / `did-validate-output` / `doctor-output` / `sequential-state` / `group-sequential-state` / `bayesian-state`). For a starter input that matches its contract, run `abwise example-input [analyze|duration|srm|did]` (JSON, or a CSV panel for `did`) and pipe it into that command.
+2. Before running expensive inference or mutating a `--state` file, you can run a fast dry-run check with `abwise analyze <file> --method <method> --validate-only` (optionally with `--state <experiment>.state.json` to check continuity read-only without creating or writing the state file). For pre-period randomization checks before launching an experiment, run `abwise analyze <file> --method <method> --aa` and inspect `aa_check.passed` (see [A/A validation](methods.md#aa-validation---aa)).
+3. Run `abwise analyze <file> --method <sequential|fixed|group-sequential|bayesian>` (or `abwise analyze --input <file> --method <method>`) with a JSON, CSV, or XLSX file, or pipe JSON/CSV into `abwise analyze -` (or `abwise analyze --input -`) without temporary files. The method is required: without `--method`, a JSON `method` field or `[tool.abwise] method`, `analyze` exits 2 before reading the data. Stdin is only read when you pass `-`, so a run with no input exits 2 at once instead of waiting on an open stdin; stdin auto-detects JSON vs CSV when `--input-format` is omitted. Tag looks with `--look-id <id>` (or JSON `look_id`) so downstream logs can correlate runs alongside `analysis_settings.input_hash` and `analysis_settings.run_at`; note that supplying `--look-id` adds `fixed_horizon_peeking` to `risk_flags` with `--method fixed` (use `--method sequential --state` for repeated looks). Under `--method bayesian` a look ID alone flags nothing: pass `--state <experiment>.bayes.json` on every look, and `bayesian_repeated_looks` is added from the second distinct look on (see [Repeated Bayesian looks](methods.md#repeated-bayesian-looks)). Pass `--report report.md` for a Markdown summary, `--report - --output result.json` to print Markdown to stdout while writing JSON to a file (passing `--report -` without `--output FILE` exits with code 2), or `--text` to print only the Markdown report to stdout instead of the JSON (`--text` with `--output`, `--report` or `--validate-only` exits 2). The report states its settings in words (for example the Bayesian prior and decision policy); the exact values are in the JSON `analysis_settings`. Every `--output` also accepts `-` for stdout.
 4. For CSV/XLSX (or piped CSV), format data with positional columns (see [CSV/XLSX input](inputs.md#csvxlsx-input)), or map the headers of a wide export with `--columns variant=arm,visitors=users,conversions=orders` (see [Named columns](inputs.md#named-columns-for-wide-exports)).
-5. Inspect `srm.passed` (or run `ablift srm --visitors ...` when you only have visitor counts), `guardrails_passed`, top-level `risk_flags`, and `comparisons` (plus `bayesian_arms` in Bayesian mode).
+5. Inspect `srm.passed` (or run `abwise srm --visitors ...` when you only have visitor counts), `guardrails_passed`, top-level `risk_flags`, and `comparisons` (plus `bayesian_arms` in Bayesian mode).
 6. If `srm_detected`, `stratum_srm_detected`, `covariate_imbalance`, `covariate_leakage_suspected`, `duplicate_units`, `cross_arm_units`, `blank_outcome_imbalance` or `state_mismatch` is in `risk_flags`, resolve tracking, randomization, missingness, covariate or state-history issues before acting on lift estimates.
-7. If you want an opt-in rule-based decision summary (`ship_<variant>`, `continue_collecting_data`, `do_not_ship`, `stop_and_rollback`, `investigate_data_quality`), pass `--recommend` (or set `decision_policy.enabled = true`) and read `recommendation`. With `--method sequential`, re-running on cumulative data is always safe, however often you look. Pass `--state <experiment>.state.json` (with `--experiment-name` for CSV/XLSX files named per day) so ablift checks that each look continues the last one, pins `sequential_tau`, and keeps a crossed threshold significant; a look that breaks the state exits `1` with the offending field, and `--force` records it anyway with `state_mismatch` in `risk_flags`, which gates `--recommend` to `investigate_data_quality` on that look and every later one (see [Sequential looks](methods.md#sequential-looks---state)). Writing it also leaves a hidden `.<name>.lock` file beside it (the first 100 characters of the name): keep it there, and ignore it in version control. A run that finds the state file changed since it read it exits `1` and writes nothing; re-run that look.
-8. For planning questions, run `ablift duration --method <sequential|fixed|bayesian|group-sequential>` (flags, a file, or `-` for piped stdin; the method is required and should match the one you will analyze with, `--cuped-r-squared` scales expected variance by $1 - R^2$ when planning a CUPED-adjusted experiment, and `--icc` with `--cluster-size` multiplies it by the design effect when whole clusters are randomized; see [Cluster-randomized plans](duration.md#cluster-randomized-plans)). When the sample size is already fixed, run `ablift power --method <fixed|sequential>` (also accepting `--cuped-r-squared`) to get the power for a given lift, or the smallest detectable lift. Both read `cuped_r_squared` from `[tool.ablift]` in `./pyproject.toml` and report that file's path in `config_source` (`null` with `--no-config` or when no `[tool.ablift]` was loaded).
+7. If you want an opt-in rule-based decision summary (`ship_<variant>`, `continue_collecting_data`, `do_not_ship`, `stop_and_rollback`, `investigate_data_quality`), pass `--recommend` (or set `decision_policy.enabled = true`) and read `recommendation`. With `--method sequential`, re-running on cumulative data is always safe, however often you look. Pass `--state <experiment>.state.json` (with `--experiment-name` for CSV/XLSX files named per day) so abwise checks that each look continues the last one, pins `sequential_tau`, and keeps a crossed threshold significant; a look that breaks the state exits `1` with the offending field, and `--force` records it anyway with `state_mismatch` in `risk_flags`, which gates `--recommend` to `investigate_data_quality` on that look and every later one (see [Sequential looks](methods.md#sequential-looks---state)). Writing it also leaves a hidden `.<name>.lock` file beside it (the first 100 characters of the name): keep it there, and ignore it in version control. A run that finds the state file changed since it read it exits `1` and writes nothing; re-run that look.
+8. For planning questions, run `abwise duration --method <sequential|fixed|bayesian|group-sequential>` (flags, a file, or `-` for piped stdin; the method is required and should match the one you will analyze with, `--cuped-r-squared` scales expected variance by $1 - R^2$ when planning a CUPED-adjusted experiment, and `--icc` with `--cluster-size` multiplies it by the design effect when whole clusters are randomized; see [Cluster-randomized plans](duration.md#cluster-randomized-plans)). When the sample size is already fixed, run `abwise power --method <fixed|sequential>` (also accepting `--cuped-r-squared`) to get the power for a given lift, or the smallest detectable lift. Both read `cuped_r_squared` from `[tool.abwise]` in `./pyproject.toml` and report that file's path in `config_source` (`null` with `--no-config` or when no `[tool.abwise]` was loaded).
 
 **Agents that run experiment after experiment.** Each analysis controls errors for its own experiment only. A loop that keeps shipping the best arm and testing the next idea picks winners partly for their luck, so the shipped lifts it reports add up to more than the real gain (the winner's curse). To keep the loop honest, set a ROPE to filter out estimated gains too small to matter (see [Minimum meaningful lift](methods.md#minimum-meaningful-lift-rope-gating)); it checks the estimate, which is the number the winner's curse inflates, so it does not remove the bias. Re-test a surprising winner in a confirmation experiment before building on it, and measure the cumulative effect against a long-running holdout rather than summing each experiment's `absolute_lift`.
 
-When aggregating raw exposure and event tables in SQL before piping into `ablift`, start from the [reference SQL query](sql.md). For a complete dbt → S3 → LangGraph automation walkthrough with SRM validation, sequential analysis, audit reports, and a human approval gate, see the [end-to-end pipeline example](pipeline-example.md).
+When aggregating raw exposure and event tables in SQL before piping into `abwise`, start from the [reference SQL query](sql.md). For a complete dbt → S3 → LangGraph automation walkthrough with SRM validation, sequential analysis, audit reports, and a human approval gate, see the [end-to-end pipeline example](pipeline-example.md).
 
 Before running analyses in CI or an agent sandbox, check the environment:
 
 ```bash
-ablift doctor --strict   # JSON results; exit 1 if any check fails
-ablift doctor --text     # human-readable results
+abwise doctor --strict   # JSON results; exit 1 if any check fails
+abwise doctor --text     # human-readable results
 ```
 
-`doctor` prints JSON (`schema_version`, `ok` and a `checks` list, matching `ablift schema doctor-output`) like every other command.
+`doctor` prints JSON (`schema_version`, `ok` and a `checks` list, matching `abwise schema doctor-output`) like every other command.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | Success. A failed SRM or A/A check, or any `risk_flags` entry, still exits `0`: read the JSON. |
-| `1` | A value, data or state error: a setting that parses but is invalid or out of range (flag, input file or `[tool.ablift]`), data that cannot be read or analysed, an invalid [`[tool.ablift]`](inputs.md#reusable-project-config) table, a corrupt `--state` file or a look that does not continue it, or an output that cannot be written. |
-| `2` | A CLI invocation error: an option or value the parser rejects (unknown option, wrong type, not one of the choices), a missing file or a directory given as input, `analyze` with no method from `--method`, the input JSON or `[tool.ablift]`, flags that conflict or do not apply to the method or input shape (with `--method` given, flags that do not apply to that method are checked before the input is read, so a data error cannot mask them; conflicts that depend on the input shape are checked while reading it), a [`--columns` mapping](inputs.md#named-columns-for-wide-exports) that does not fit the file, required planning assumptions that are missing, or an `--output`, `--report` or `--state` path that is the same file as the input, another of those flags, or the `./pyproject.toml` the command reads (`analyze` without `--no-config`, `duration`, `power`). |
+| `1` | A value, data or state error: a setting that parses but is invalid or out of range (flag, input file or `[tool.abwise]`), data that cannot be read or analysed, an invalid [`[tool.abwise]`](inputs.md#reusable-project-config) table, a corrupt `--state` file or a look that does not continue it, or an output that cannot be written. |
+| `2` | A CLI invocation error: an option or value the parser rejects (unknown option, wrong type, not one of the choices), a missing file or a directory given as input, `analyze` with no method from `--method`, the input JSON or `[tool.abwise]`, flags that conflict or do not apply to the method or input shape (with `--method` given, flags that do not apply to that method are checked before the input is read, so a data error cannot mask them; conflicts that depend on the input shape are checked while reading it), a [`--columns` mapping](inputs.md#named-columns-for-wide-exports) that does not fit the file, required planning assumptions that are missing, or an `--output`, `--report` or `--state` path that is the same file as the input, another of those flags, or the `./pyproject.toml` the command reads (`analyze` without `--no-config`, `duration`, `power`). |
 
 Errors print `Error: ...` on stderr without a traceback and write no results. `doctor --strict` is the one other exit `1`: a check failed, and the JSON says which.
 
@@ -84,7 +84,7 @@ Look identity fields in `analysis_settings`:
 
 `analysis_settings.group_sequential` is `null` unless `--method group-sequential` was used. With it, it holds `spending`, `max_n_total`, `look_number`, `n_total`, `final_look` (no later look is allowed), `alpha_per_comparison`, `previous_looks`, and per treatment `information_fractions`, `alpha_spent` (cumulative), `critical_values` (this look's boundary on `|z|`; `null` when the look has no alpha to spend), `repeated_p_values` (this look's own), `first_crossing_look` (`null` until it crosses) and `running_intervals` (the intersection of the repeated confidence intervals across looks). See [Group-sequential tests](methods.md#group-sequential-tests).
 
-`analysis_settings.config_source` is the absolute path of the `pyproject.toml` whose `[tool.ablift]` table was applied, or `null` when there was none (no `pyproject.toml` in the current directory, no `[tool.ablift]` table, or `--no-config`). `ablift analyze` reads that file from the directory it runs in, so pass `--no-config` when you want results that depend only on the input and flags.
+`analysis_settings.config_source` is the absolute path of the `pyproject.toml` whose `[tool.abwise]` table was applied, or `null` when there was none (no `pyproject.toml` in the current directory, no `[tool.abwise]` table, or `--no-config`). `abwise analyze` reads that file from the directory it runs in, so pass `--no-config` when you want results that depend only on the input and flags.
 
 `srm` includes `passed`, `p_value`, `observed`, `expected`, `expected_proportions` (normalized to sum to `1.0`), and `reason`.
 
@@ -141,13 +141,13 @@ Flags fall into two main categories: **gating** flags (broken assignment, data i
 - `bayesian_arms`: stratum-weighted multi-arm posterior summary in Bayesian mode (`null` otherwise)
 - `risk_flags`: stratified risk flags (`stratum_srm_detected`, `subgroup_interaction_detected`), also merged into top-level `risk_flags`. A stratum fails SRM when its `srm.p_value < 0.001 / S` for `S` strata (Bonferroni, so adding strata does not block clean experiments more often), against the same `expected_split` as the pooled check; `srm.reason` states the cutoff.
 
-`ablift analyze --validate-only` skips inference and emits JSON matching `ablift schema validate-output`: `schema_version`, `valid` (`true`), `experiment_name`, `method`, `primary_metric`, `control_variant`, `variants` (`name`, `visitors`, `is_control`), `input_hash`, `look_id`, `run_at`, `config_source`, `srm`, `cuped` (or `null`), `arpu_tail_diagnostics` (or `null`), and `risk_flags` (including `stratum_srm_detected` when any stratum fails SRM). Cannot be combined with `--report`, `--text`, `--aa`, `--recommend` or the flags that imply it (`--prob-threshold`, `--max-expected-loss`, `--max-relative-expected-loss`), which exit `2`.
+`abwise analyze --validate-only` skips inference and emits JSON matching `abwise schema validate-output`: `schema_version`, `valid` (`true`), `experiment_name`, `method`, `primary_metric`, `control_variant`, `variants` (`name`, `visitors`, `is_control`), `input_hash`, `look_id`, `run_at`, `config_source`, `srm`, `cuped` (or `null`), `arpu_tail_diagnostics` (or `null`), and `risk_flags` (including `stratum_srm_detected` when any stratum fails SRM). Cannot be combined with `--report`, `--text`, `--aa`, `--recommend` or the flags that imply it (`--prob-threshold`, `--max-expected-loss`, `--max-relative-expected-loss`), which exit `2`.
 
-`ablift did` output matches `ablift schema did-output`. Besides `effect`, `panel` and `pre_trend` it has `leave_one_out`: one refit per unit with that unit removed (`refits`, `skipped_units`, `estimate_min`, `estimate_max`, `most_influential_unit`, `estimate_without_most_influential`, `sign_changes`, `significance_changes`, `overturning_units`). `influential_unit` is added to `risk_flags` when a significant estimate flips sign, or stops being significant and falls inside the full panel's margin, without one unit, or when an inconclusive estimate becomes significant without one unit and that refit's interval excludes the full-panel estimate (the units are listed in `overturning_units`); see [Difference-in-differences](methods.md#difference-in-differences-for-geo-and-switchback-panels).
+`abwise did` output matches `abwise schema did-output`. Besides `effect`, `panel` and `pre_trend` it has `leave_one_out`: one refit per unit with that unit removed (`refits`, `skipped_units`, `estimate_min`, `estimate_max`, `most_influential_unit`, `estimate_without_most_influential`, `sign_changes`, `significance_changes`, `overturning_units`). `influential_unit` is added to `risk_flags` when a significant estimate flips sign, or stops being significant and falls inside the full panel's margin, without one unit, or when an inconclusive estimate becomes significant without one unit and that refit's interval excludes the full-panel estimate (the units are listed in `overturning_units`); see [Difference-in-differences](methods.md#difference-in-differences-for-geo-and-switchback-panels).
 
-`ablift did --report report.md` writes a Markdown summary beside the JSON, with the same `--report -`, `--output FILE` and `--text` rules as `analyze`; decide from the JSON.
+`abwise did --report report.md` writes a Markdown summary beside the JSON, with the same `--report -`, `--output FILE` and `--text` rules as `analyze`; decide from the JSON.
 
-`ablift did --validate-only` is the same dry run for geo and switchback panels. It estimates no effect and emits JSON matching `ablift schema did-validate-output`: `schema_version`, `valid` (`true`), `method` (`did`), `design`, `alpha`, `panel` and `pre_trend` (both as in `ablift schema did-output`) and `risk_flags` (`pre_trend_violation`, `pre_trend_untested`, `few_clusters`, `negative_weights`, `zero_variance`). A valid panel exits `0` even with flags; `zero_variance` here means only that all units move identically over time (see [Difference-in-differences](methods.md#difference-in-differences-for-geo-and-switchback-panels)). Cannot be combined with `--report` or `--text`.
+`abwise did --validate-only` is the same dry run for geo and switchback panels. It estimates no effect and emits JSON matching `abwise schema did-validate-output`: `schema_version`, `valid` (`true`), `method` (`did`), `design`, `alpha`, `panel` and `pre_trend` (both as in `abwise schema did-output`) and `risk_flags` (`pre_trend_violation`, `pre_trend_untested`, `few_clusters`, `negative_weights`, `zero_variance`). A valid panel exits `0` even with flags; `zero_variance` here means only that all units move identically over time (see [Difference-in-differences](methods.md#difference-in-differences-for-geo-and-switchback-panels)). Cannot be combined with `--report` or `--text`.
 
 Each entry in `comparisons` has:
 - `control_rate`, `treatment_rate`, `absolute_lift`, `relative_lift` (`absolute_lift / |control_rate|`, using the unadjusted control mean under CUPED). `relative_lift`, `relative_ci_low` and `relative_ci_high` are `null` when the control mean is 0 (or within summation rounding of 0), since a change relative to 0 is undefined; use `absolute_lift` and `ci_low`/`ci_high` then
@@ -179,7 +179,7 @@ Each entry in `comparisons` has:
 
 By default each secondary metric is corrected only across its own treatments, so with many secondary metrics some come out significant by chance (about 40% of null fixed-horizon experiments with one treatment and 10 independent metrics at `alpha = 0.05`). Do not report a lone significant secondary metric as a finding: call it exploratory, or set `secondary_correction: "bh"` and quote only comparisons still `significant` after false discovery rate control across all secondary metrics (see [Multiple comparisons](methods.md#multiple-comparisons)). Bayesian runs have no such correction, so the same caution applies to their secondary posteriors.
 
-`recommendation` is `null` by default across all methods. `group-sequential` does not support one yet: `--recommend` exits `2`, and `decision_policy.enabled` from the input file or `[tool.ablift]` exits `1` (pass `--no-recommend`, or `--no-config` for a project config). When opted in via `--recommend` or `decision_policy.enabled = true`, it contains:
+`recommendation` is `null` by default across all methods. `group-sequential` does not support one yet: `--recommend` exits `2`, and `decision_policy.enabled` from the input file or `[tool.abwise]` exits `1` (pass `--no-recommend`, or `--no-config` for a project config). When opted in via `--recommend` or `decision_policy.enabled = true`, it contains:
 - `action` (`ship_<variant>`, `continue_collecting_data`, `do_not_ship`, `stop_and_rollback`, `investigate_data_quality`)
 - `rationale`
 - `evidence`: the statistic the recommendation was decided on, as `{"kind": ..., "value": ...}`. `kind` names what `value` is, so you never need `method` to read it:

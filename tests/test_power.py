@@ -1,4 +1,4 @@
-"""`ablift power`: achieved power and minimum detectable effect for a fixed sample size."""
+"""`abwise power`: achieved power and minimum detectable effect for a fixed sample size."""
 
 from typing import Any
 
@@ -8,12 +8,12 @@ from click.testing import CliRunner
 from statsmodels.stats.power import NormalIndPower
 from statsmodels.stats.proportion import proportions_ztest
 
-from ablift.cli import cli
-from ablift.planning import (
+from abwise.cli import cli
+from abwise.planning import (
     fixed_horizon_duration_conversion,
     sequential_duration_arpu,
 )
-from ablift.power import power_analysis
+from abwise.power import power_analysis
 
 
 def run(*args: str):

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 
 class AnalyzeCliTests(unittest.TestCase):
@@ -159,9 +159,9 @@ class AnalyzeExpectedSplitCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pyproject_path = Path(tmp) / "pyproject.toml"
             pyproject_path.write_text(
-                "[tool.ablift]\n"
+                "[tool.abwise]\n"
                 'method = "sequential"\n'
-                "[tool.ablift.expected_split]\n"
+                "[tool.abwise.expected_split]\n"
                 "control = 0.5\n"
                 "v1 = 0.5\n",
                 encoding="utf-8",

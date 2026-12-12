@@ -4,16 +4,19 @@ name: Release
 # PyPI publishing uses trusted publishing (OIDC): no API token is stored in the repo.
 # One-time setup on pypi.org: add a trusted publisher for this repository with
 # workflow "release.yml" and environment "pypi".
+# A tag like ablift-v1.0.1 instead publishes packaging/ablift-stub, the old name's
+# placeholder that only points to abwise; the ablift project on PyPI needs the same publisher.
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "ablift-v*"]
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -63,7 +66,7 @@ jobs:
       - name: Check the PyPI description has no links to main
         run: |
           unzip -p dist/*.whl '*/METADATA' > metadata.txt
-          if grep -nE 'ablift/ablift/((blob|tree)/)?main/' metadata.txt; then
+          if grep -nE 'ioyard/abwise/((blob|tree)/)?main/' metadata.txt; then
             echo "The packaged README still links to main." >&2
             exit 1
           fi
@@ -72,9 +75,9 @@ jobs:
         run: |
           uv venv /tmp/smoke
           uv pip install --python /tmp/smoke/bin/python dist/*.whl
-          /tmp/smoke/bin/ablift --version
-          /tmp/smoke/bin/ablift doctor --strict
-          /tmp/smoke/bin/ablift analyze --input examples/conversion_multivariant.csv \
+          /tmp/smoke/bin/abwise --version
+          /tmp/smoke/bin/abwise doctor --strict
+          /tmp/smoke/bin/abwise analyze --input examples/conversion_multivariant.csv \
             --method sequential > /dev/null
 
       - uses: actions/upload-artifact@v7
@@ -87,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/ablift/
+      url: https://pypi.org/project/abwise/
     permissions:
       id-token: write
     steps:
@@ -123,8 +126,27 @@ jobs:
           if [[ "$version" =~ (a|b|rc|\.dev)[0-9]+$ ]]; then
             flags+=(--prerelease)
             if ! grep -q '[^[:space:]]' notes.md; then
-              echo "Pre-release $version. Install with \`pip install --pre ablift\`. See CHANGELOG.md." > notes.md
+              echo "Pre-release $version. Install with \`pip install --pre abwise\`. See CHANGELOG.md." > notes.md
             fi
           fi
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \
             --notes-file notes.md "${flags[@]}"
+
+  publish-ablift-stub:
+    if: startsWith(github.ref_name, 'ablift-v')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ablift/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Check tag matches the stub version
+        run: |
+          version=$(grep -m1 '^version' packaging/ablift-stub/pyproject.toml | cut -d'"' -f2)
+          test "ablift-v$version" = "$GITHUB_REF_NAME"
+      - name: Build the stub
+        run: uv build --out-dir dist packaging/ablift-stub
+      - uses: pypa/gh-action-pypi-publish@release/v1

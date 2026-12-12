@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 # 3.0% vs 3.1% on 1M visitors per arm: significant, but a +3.3% relative lift.
 TRIVIAL = "variant,visitors,conversions\ncontrol,1000000,30000\ntreatment,1000000,31000\n"
@@ -159,7 +159,7 @@ def test_valid_rope_bounds_are_accepted(flag: str, bounds: str, expected: list[f
 
 def test_relative_rope_from_config_gates_fixed(tmp_path: Path, monkeypatch) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        "[tool.ablift]\nrelative_rope = [-0.05, 0.05]\n", encoding="utf-8"
+        "[tool.abwise]\nrelative_rope = [-0.05, 0.05]\n", encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(

@@ -1,6 +1,6 @@
 """The analyze JSON input contract: whatever the published schema rejects, ``analyze`` rejects.
 
-``ablift schema analyze-input`` is the contract agents code against. Issue #155 showed the
+``abwise schema analyze-input`` is the contract agents code against. Issue #155 showed the
 parser accepting inputs the schema forbids and computing wrong answers from them. This test
 mutates schema-valid inputs one field at a time, keeps the mutants the schema itself rejects,
 and requires ``analyze`` to reject every one with a clean error (exit 1 or 2, no traceback).
@@ -17,9 +17,9 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.cli_config import example_payload
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.cli_config import example_payload
+from abwise.schemas import get_schema
 
 SCHEMA = get_schema("analyze-input")
 
@@ -451,7 +451,7 @@ def test_null_means_omitted_through_the_python_api(seed_name, path):
     # The CLI drops nulls while merging config; parse_payload must not rely on that.
     from dataclasses import asdict
 
-    from ablift.parsing import parse_payload, validate_input
+    from abwise.parsing import parse_payload, validate_input
 
     with_null, without = _null_and_omitted(seed_name, path)
     parsed_null, parsed_without = parse_payload(with_null), parse_payload(without)

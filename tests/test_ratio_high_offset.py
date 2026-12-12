@@ -21,9 +21,9 @@ import pytest
 from click.testing import CliRunner
 from scipy import stats as scipy_stats
 
-from ablift.cli import cli
-from ablift.connectors import build_payload_from_rows
-from ablift.engine import analyze, parse_payload
+from abwise.cli import cli
+from abwise.connectors import build_payload_from_rows
+from abwise.engine import analyze, parse_payload
 
 METHODS = ("fixed", "sequential", "bayesian")
 EPS = float(np.finfo(float).eps)

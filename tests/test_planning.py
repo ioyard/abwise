@@ -3,8 +3,8 @@ import unittest
 import numpy as np
 import pytest
 
-from ablift.engine import msprt_statistic, two_proportion_test
-from ablift.planning import (
+from abwise.engine import msprt_statistic, two_proportion_test
+from abwise.planning import (
     bayesian_duration_arpu,
     bayesian_duration_conversion,
     fixed_horizon_duration_conversion,

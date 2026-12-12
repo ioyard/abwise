@@ -11,9 +11,9 @@ import statsmodels.api as sm
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
-from ablift.stats import (
+from abwise.cli import cli
+from abwise.schemas import get_schema
+from abwise.stats import (
     COVARIATE_LEAKAGE_R_SQUARED,
     CupedSums,
     compute_cross_fitted_cuped,

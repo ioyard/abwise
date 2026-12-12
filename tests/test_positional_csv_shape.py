@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner
 from openpyxl import Workbook
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 
 def run(*args: str, input: str | None = None) -> tuple[int, str]:

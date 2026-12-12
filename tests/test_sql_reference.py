@@ -1,4 +1,4 @@
-"""Verify that the reference SQL queries in docs/sql.md run and feed into ablift."""
+"""Verify that the reference SQL queries in docs/sql.md run and feed into abwise."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 SQL_DOC = Path(__file__).resolve().parents[1] / "docs" / "sql.md"
 

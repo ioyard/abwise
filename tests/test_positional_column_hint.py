@@ -12,7 +12,7 @@ import shlex
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 LEAD = "Columns without --columns are read by position"
 

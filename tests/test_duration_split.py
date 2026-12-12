@@ -14,9 +14,9 @@ import pytest
 from click.testing import CliRunner
 from statsmodels.stats.power import NormalIndPower
 
-from ablift.cli import cli
-from ablift.engine import msprt_statistic, sequential_conversion_se
-from ablift.planning import (
+from abwise.cli import cli
+from abwise.engine import msprt_statistic, sequential_conversion_se
+from abwise.planning import (
     bayesian_duration_arpu,
     bayesian_duration_conversion,
     fixed_horizon_duration_arpu,
@@ -24,7 +24,7 @@ from ablift.planning import (
     sequential_duration_arpu,
     sequential_duration_conversion,
 )
-from ablift.power import power_analysis
+from abwise.power import power_analysis
 
 
 def _independent_fixed_two_proportion_n(

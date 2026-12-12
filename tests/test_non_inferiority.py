@@ -18,8 +18,8 @@ from statsmodels.stats.proportion import confint_proportions_2indep
 from statsmodels.stats.proportion import test_proportions_2indep as score_test
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.schemas import get_schema
 
 
 def run(csv: str, *args: str) -> Result:
@@ -295,7 +295,7 @@ def test_a_margin_outside_0_and_1_is_a_value_error(margin: str) -> None:
 
 
 def test_the_engine_rejects_what_the_cli_rejects() -> None:
-    from ablift.engine import analyze, parse_payload
+    from abwise.engine import analyze, parse_payload
 
     base = {
         "primary_metric": "arpu",
@@ -447,22 +447,22 @@ def test_input_schema_documents_the_margin() -> None:
     assert field["exclusiveMinimum"] == 0 and field["exclusiveMaximum"] == 1
 
 
-def test_the_margin_can_come_from_tool_ablift() -> None:
+def test_the_margin_can_come_from_tool_abwise() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():
         with open("pyproject.toml", "w", encoding="utf-8") as fh:
-            fh.write('[tool.ablift]\nmethod = "fixed"\nnon_inferiority_margin = 0.1\n')
+            fh.write('[tool.abwise]\nmethod = "fixed"\nnon_inferiority_margin = 0.1\n')
         result = runner.invoke(cli, ["analyze", "-", "--recommend"], input=three_arms())
         data = payload(result)
     assert data["analysis_settings"]["non_inferiority"]["margin"] == 0.1
     assert data["recommendation"]["action"] == "ship_same"
 
 
-def test_a_tool_ablift_margin_with_another_method_is_rejected() -> None:
+def test_a_tool_abwise_margin_with_another_method_is_rejected() -> None:
     runner = CliRunner()
     with runner.isolated_filesystem():
         with open("pyproject.toml", "w", encoding="utf-8") as fh:
-            fh.write("[tool.ablift]\nnon_inferiority_margin = 0.1\n")
+            fh.write("[tool.abwise]\nnon_inferiority_margin = 0.1\n")
         result = runner.invoke(cli, ["analyze", "-", "--method", "sequential"], input=three_arms())
     assert result.exit_code == 2, result.output
     assert "non_inferiority_margin only applies to method 'fixed'" in result.stderr

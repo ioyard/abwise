@@ -6,7 +6,7 @@ import numpy as np
 from scipy.stats import chisquare
 from statsmodels.stats.proportion import proportions_ztest
 
-from ablift.engine import (
+from abwise.engine import (
     analyze,
     evaluate_srm,
     mean_and_var_from_aggregates,
@@ -14,7 +14,7 @@ from ablift.engine import (
     parse_payload,
     two_proportion_test,
 )
-from ablift.models import VariantInput
+from abwise.models import VariantInput
 
 
 class EngineTests(unittest.TestCase):

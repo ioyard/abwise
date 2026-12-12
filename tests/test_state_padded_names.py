@@ -1,4 +1,4 @@
-"""Ledgers written by ablift 0.8.0, which kept padded variant names, still continue (#264)."""
+"""Ledgers written by abwise 0.8.0, which kept padded variant names, still continue (#264)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 METHODS = {
     "sequential": ["--method", "sequential"],

@@ -11,7 +11,7 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "ablift"
+name = "abwise"
 version = "1.0.0"
 source = { editable = "." }
 default-groups = ["lint", "test"]

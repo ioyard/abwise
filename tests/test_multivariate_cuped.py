@@ -13,10 +13,10 @@ import pytest
 from click.testing import CliRunner
 from scipy import stats as scipy_stats
 
-from ablift.cli import cli
-from ablift.engine import analyze, compute_input_hash, validate_analysis_input
-from ablift.models import AnalysisInput, VariantInput
-from ablift.planning import (
+from abwise.cli import cli
+from abwise.engine import analyze, compute_input_hash, validate_analysis_input
+from abwise.models import AnalysisInput, VariantInput
+from abwise.planning import (
     bayesian_duration_arpu,
     bayesian_duration_conversion,
     fixed_horizon_duration_arpu,
@@ -24,9 +24,9 @@ from ablift.planning import (
     sequential_duration_arpu,
     sequential_duration_conversion,
 )
-from ablift.power import power_analysis
-from ablift.reporting import build_markdown_report
-from ablift.stats import (
+from abwise.power import power_analysis
+from abwise.reporting import build_markdown_report
+from abwise.stats import (
     CupedSums,
     MultiCupedSums,
     _centre_rows,
@@ -1526,7 +1526,7 @@ class TestBalanceRobustness:
             self._diag(x, folds=folds)
 
     def test_f_survival_matches_scipy(self) -> None:
-        from ablift.stats import f_survival
+        from abwise.stats import f_survival
 
         for df1, df2 in [(1, 1), (2, 3), (3, 14), (5, 1000), (25, 40), (4, 2_000_000)]:
             for f in (1e-6, 0.3, 1.0, 4.0, 30.0, 500.0):
@@ -1548,7 +1548,7 @@ class TestCommaCovariateHeader:
     ) -> None:
         path = self._csv(tmp_path)
         (tmp_path / "pyproject.toml").write_text(
-            '[tool.ablift]\nmethod = "fixed"\n[tool.ablift.columns]\nvariant = "variant"\n'
+            '[tool.abwise]\nmethod = "fixed"\n[tool.abwise.columns]\nvariant = "variant"\n'
             'outcome = "revenue"\ncovariate = "spend, usd"\n',
             encoding="utf-8",
         )
@@ -1576,7 +1576,7 @@ class TestCupedConfig:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (tmp_path / "pyproject.toml").write_text(
-            "[tool.ablift]\ncuped_r_squared = 0.5\n[tool.ablift.decision_policy]\n"
+            "[tool.abwise]\ncuped_r_squared = 0.5\n[tool.abwise.decision_policy]\n"
             "enabled = true\nmax_relative_expected_loss = 0.1\n",
             encoding="utf-8",
         )
@@ -1605,13 +1605,13 @@ class TestCupedConfig:
         y, x = _make_multivariate_dataset(n_control=50, n_treat=50, betas=(1.0,))
         _write_row_csv(tmp_path / "rows.csv", y, x, cov_names=["pre"])
         (tmp_path / "pyproject.toml").write_text(
-            '[tool.ablift]\nmethod = "fixed"\ncovariate_column = "pre"\n', encoding="utf-8"
+            '[tool.abwise]\nmethod = "fixed"\ncovariate_column = "pre"\n', encoding="utf-8"
         )
         monkeypatch.chdir(tmp_path)
         res = _run("analyze", "rows.csv", "--cuped-folds", "5")
         assert res.exit_code == 0, res.output
         (tmp_path / "pyproject.toml").write_text(
-            "[tool.ablift]\ncuped_folds = 5\n", encoding="utf-8"
+            "[tool.abwise]\ncuped_folds = 5\n", encoding="utf-8"
         )
         res = _run("analyze", "-", input='{"experiment_name": "x", "variants": []}')
         assert res.exit_code == 2, res.output

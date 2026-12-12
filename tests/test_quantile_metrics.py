@@ -14,11 +14,11 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
-from ablift.models import ComparisonResult
-from ablift.schemas import get_schema
-from ablift.stats import (
+from abwise.cli import cli
+from abwise.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
+from abwise.models import ComparisonResult
+from abwise.schemas import get_schema
+from abwise.stats import (
     QUANTILE_BRACKET_Z,
     _quantile_bracket,
     min_quantile_sample,

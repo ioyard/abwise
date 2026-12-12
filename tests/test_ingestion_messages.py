@@ -3,13 +3,13 @@
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 AGG = "variant,visitors,conversions\ncontrol,100,10\ntreatment,100,20\n"
 
 
 def run(tmp_path, content, *args, name="in.csv", stdin=None):
-    """Run ``ablift analyze`` on ``content`` (text or bytes) and return (exit code, stderr)."""
+    """Run ``abwise analyze`` on ``content`` (text or bytes) and return (exit code, stderr)."""
     path = tmp_path / name
     if isinstance(content, str):
         content = content.encode()

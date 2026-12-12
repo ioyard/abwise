@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
 
 
 def _conv_variants(n: int, counts: dict[str, int]) -> list[dict[str, Any]]:
@@ -324,7 +324,7 @@ def test_scale_mismatch_not_emitted_when_explicit_or_in_scale_or_recommend_off()
 
 
 def test_bayesian_duration_arpu_defaults_to_one_percent_relative_expected_loss():
-    from ablift.planning import bayesian_duration_arpu
+    from abwise.planning import bayesian_duration_arpu
 
     def plan(
         mean: float = 120.0,
@@ -367,14 +367,14 @@ def test_bayesian_duration_arpu_defaults_to_one_percent_relative_expected_loss()
 
 
 def test_bayesian_duration_arpu_zero_baseline_without_threshold_requires_absolute_loss():
-    from ablift.planning import bayesian_duration_arpu
+    from abwise.planning import bayesian_duration_arpu
 
     with pytest.raises(ValueError, match="max_expected_loss"):
         bayesian_duration_arpu(0.0, None, 20_000, baseline_sd=5.0, absolute_mde=0.25)
 
 
 def test_bayesian_duration_ratio_clustered_defaults_to_relative_while_conversion_stays_absolute():
-    from ablift.planning import ClusterDesign, bayesian_duration_conversion
+    from abwise.planning import ClusterDesign, bayesian_duration_conversion
 
     clustered = bayesian_duration_conversion(
         0.04,
@@ -402,7 +402,7 @@ def test_duration_cli_and_analyze_share_arpu_default_threshold():
 
     from click.testing import CliRunner
 
-    from ablift.cli import cli
+    from abwise.cli import cli
 
     res = CliRunner().invoke(
         cli,
@@ -472,7 +472,7 @@ def _three_arm_ni_payload(
 
 
 def test_three_arm_fixed_with_inconclusive_guardrail_leader_ships_clean_runner_up():
-    from ablift.models import GUARDRAIL_HOLD_NOTE
+    from abwise.models import GUARDRAIL_HOLD_NOTE
 
     payload = _three_arm_ni_payload(
         "fixed",
@@ -496,7 +496,7 @@ def test_three_arm_fixed_with_inconclusive_guardrail_leader_ships_clean_runner_u
 
 
 def test_fixed_runner_up_report_matches_ship_action_and_omits_guardrail_hold_note():
-    from ablift.models import GUARDRAIL_HOLD_NOTE
+    from abwise.models import GUARDRAIL_HOLD_NOTE
 
     payload = _three_arm_ni_payload(
         "fixed",
@@ -522,7 +522,7 @@ def test_fixed_runner_up_report_matches_ship_action_and_omits_guardrail_hold_not
 def test_three_arm_sequential_and_bayesian_hold_inconclusive_leader_and_name_clean_runner_up(
     method: str,
 ):
-    from ablift.models import GUARDRAIL_HOLD_NOTE
+    from abwise.models import GUARDRAIL_HOLD_NOTE
 
     payload = _three_arm_ni_payload(
         method,
@@ -547,7 +547,7 @@ def test_three_arm_sequential_and_bayesian_hold_inconclusive_leader_and_name_cle
 
 
 def test_three_arm_fixed_holds_when_no_clean_qualifying_runner_up_exists():
-    from ablift.models import GUARDRAIL_HOLD_NOTE
+    from abwise.models import GUARDRAIL_HOLD_NOTE
 
     payload = _three_arm_ni_payload(
         "fixed",
@@ -591,7 +591,7 @@ def test_three_arm_sequential_and_bayesian_hold_without_naming_non_qualifying_ar
 
 
 def test_bayesian_clean_runner_up_failing_multi_arm_loss_gate_is_not_named_as_qualifying():
-    from ablift.models import GUARDRAIL_HOLD_NOTE
+    from abwise.models import GUARDRAIL_HOLD_NOTE
 
     # runner_up beats control cleanly on both pairwise thresholds and passes the guardrail,
     # yet trails leader by ~1 pp so its multi-arm expected loss against {control, leader,

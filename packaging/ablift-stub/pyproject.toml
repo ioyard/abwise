@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ablift"
+version = "1.0.1"
+description = "ablift has been renamed to abwise. Install abwise instead."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+ablift = "ablift:main"
+
+[project.urls]
+Homepage = "https://github.com/ioyard/abwise"

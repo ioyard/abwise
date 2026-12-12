@@ -12,8 +12,8 @@ import json
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload
 
 METHODS = ("fixed", "sequential", "bayesian")
 

@@ -11,13 +11,13 @@ from unittest.mock import patch
 
 import numpy as np
 
-from ablift import table as table_module
-from ablift.connectors import (
+from abwise import table as table_module
+from abwise.connectors import (
     build_payload_from_rows,
     detect_input_shape,
     read_csv_text,
 )
-from ablift.table import Numbers, Table, read_plain_csv
+from abwise.table import Numbers, Table, read_plain_csv
 
 
 def dict_reader_rows(text: str) -> list[dict]:
@@ -136,7 +136,7 @@ def test_overflowing_ratio_sums_fail_validation_without_numpy_warnings(tmp_path)
         [
             sys.executable,
             "-m",
-            "ablift.cli",
+            "abwise.cli",
             "analyze",
             str(path),
             "--no-config",

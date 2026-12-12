@@ -14,15 +14,15 @@ import numpy as np
 from click.testing import CliRunner
 from scipy import stats
 
-from ablift.cli import cli
-from ablift.engine import (
+from abwise.cli import cli
+from abwise.engine import (
     _parse_payload,
     analyze,
     compute_input_hash,
     sample_mean_posterior_from_moments,
     validate_input,
 )
-from ablift.models import (
+from abwise.models import (
     AnalysisInput,
     BayesianPriors,
     BetaPrior,
@@ -33,7 +33,7 @@ from ablift.models import (
     SecondaryMetricInput,
     VariantInput,
 )
-from ablift.reporting import build_markdown_report
+from abwise.reporting import build_markdown_report
 
 
 def _conv_variants() -> list[VariantInput]:
@@ -966,18 +966,18 @@ class CliConfigAndReportingTests(unittest.TestCase):
 
     def test_config_dual_priors_filtering_and_precedence(self):
         toml_body = (
-            "[tool.ablift]\n"
+            "[tool.abwise]\n"
             'method = "bayesian"\n'
             "samples = 3000\n\n"
-            "[tool.ablift.priors.beta]\n"
+            "[tool.abwise.priors.beta]\n"
             "alpha_prior = 2.0\n"
             "beta_prior = 18.0\n\n"
-            "[tool.ablift.priors.nig]\n"
+            "[tool.abwise.priors.nig]\n"
             "mu0 = 10.0\n"
             "kappa0 = 1.0\n"
             "alpha0 = 2.0\n"
             "beta0 = 50.0\n\n"
-            "[tool.ablift.rope]\n"
+            "[tool.abwise.rope]\n"
             "conversion_rate = [-0.01, 0.01]\n"
             "arpu = [-0.5, 0.5]\n"
         )
@@ -1304,7 +1304,7 @@ class CliConfigAndReportingTests(unittest.TestCase):
             try:
                 # Flat rope without config primary_metric applies to conversion_rate only
                 pyproject.write_text(
-                    '[tool.ablift]\nmethod = "bayesian"\nsamples = 2000\nrope = [-0.005, 0.005]\n',
+                    '[tool.abwise]\nmethod = "bayesian"\nsamples = 2000\nrope = [-0.005, 0.005]\n',
                     encoding="utf-8",
                 )
                 r_conv = self.runner.invoke(cli, ["analyze", str(conv_csv)])
@@ -1321,7 +1321,7 @@ class CliConfigAndReportingTests(unittest.TestCase):
 
                 # Flat rope with primary_metric = "arpu" applies to ARPU, drops on conversion_rate
                 pyproject.write_text(
-                    "[tool.ablift]\n"
+                    "[tool.abwise]\n"
                     'method = "bayesian"\n'
                     'primary_metric = "arpu"\n'
                     "samples = 2000\n"
@@ -1337,10 +1337,10 @@ class CliConfigAndReportingTests(unittest.TestCase):
                 self.assertEqual(r_conv_json.exit_code, 0, r_conv_json.output)
                 self.assertIsNone(json.loads(r_conv_json.stdout)["analysis_settings"]["rope"])
 
-                # Malformed [tool.ablift.rope] table (empty or unknown metric key) fails cleanly
+                # Malformed [tool.abwise.rope] table (empty or unknown metric key) fails cleanly
                 for bad_toml in (
-                    '[tool.ablift]\nmethod = "bayesian"\n[tool.ablift.rope]\n',
-                    '[tool.ablift]\nmethod = "bayesian"\n[tool.ablift.rope]\nrevenue = [-1, 1]\n',
+                    '[tool.abwise]\nmethod = "bayesian"\n[tool.abwise.rope]\n',
+                    '[tool.abwise]\nmethod = "bayesian"\n[tool.abwise.rope]\nrevenue = [-1, 1]\n',
                 ):
                     pyproject.write_text(bad_toml, encoding="utf-8")
                     r_bad_csv = self.runner.invoke(cli, ["analyze", str(conv_csv)])

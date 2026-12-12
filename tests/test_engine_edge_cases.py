@@ -1,4 +1,4 @@
-"""Edge-case and realistic-usage tests for ablift.engine and ablift.planning."""
+"""Edge-case and realistic-usage tests for abwise.engine and abwise.planning."""
 
 import math
 import unittest
@@ -9,8 +9,8 @@ import pytest
 from scipy.stats import fisher_exact, ttest_ind
 from statsmodels.stats.proportion import confint_proportions_2indep, proportions_ztest
 
-from ablift.connectors import build_payload_from_rows
-from ablift.engine import (
+from abwise.connectors import build_payload_from_rows
+from abwise.engine import (
     analyze,
     evaluate_guardrails,
     evaluate_srm,
@@ -18,8 +18,8 @@ from ablift.engine import (
     parse_payload,
     validate_input,
 )
-from ablift.models import VariantInput
-from ablift.planning import (
+from abwise.models import VariantInput
+from abwise.planning import (
     bayesian_duration_conversion,
     fixed_horizon_duration_conversion,
     sequential_duration_conversion,

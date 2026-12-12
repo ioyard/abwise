@@ -1,4 +1,4 @@
-"""`ablift srm`: the standalone sample ratio mismatch check from visitor counts."""
+"""`abwise srm`: the standalone sample ratio mismatch check from visitor counts."""
 
 import json
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 from click.testing import CliRunner
 from scipy.stats import chisquare
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 # (visitors, expected weights or None for an equal split)
 CASES = [

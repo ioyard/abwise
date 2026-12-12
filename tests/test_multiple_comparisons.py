@@ -20,10 +20,10 @@ from hypothesis import given
 from hypothesis import strategies as st
 from statsmodels.stats.multitest import multipletests
 
-from ablift.cli import cli
-from ablift.engine import _apply_correction, analyze, parse_payload
-from ablift.models import AnalysisResult, ComparisonResult
-from ablift.stats import adjust_p_values, e_bh_adjusted_p_values, e_value_threshold
+from abwise.cli import cli
+from abwise.engine import _apply_correction, analyze, parse_payload
+from abwise.models import AnalysisResult, ComparisonResult
+from abwise.stats import adjust_p_values, e_bh_adjusted_p_values, e_value_threshold
 
 ALPHA = 0.05
 P_VALUES = st.lists(
@@ -724,7 +724,7 @@ def test_cli_method_override_drops_the_files_ebh(tmp_path: Path) -> None:
 
 def test_project_config_correction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[tool.ablift]\ncorrection = "holm"\n')
+    (tmp_path / "pyproject.toml").write_text('[tool.abwise]\ncorrection = "holm"\n')
     (tmp_path / "in.json").write_text(json.dumps(conversion_payload("fixed", FIVE_ARMS)))
     runner = CliRunner()
     fixed = runner.invoke(cli, ["analyze", "in.json"])

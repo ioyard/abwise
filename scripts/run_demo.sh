@@ -7,7 +7,7 @@ EX="$ROOT_DIR/examples"
 OUT_DIR="$EX/out"
 mkdir -p "$OUT_DIR"
 
-run() { echo "+ ablift $*" >&2; uv run --project "$ROOT_DIR" ablift "$@"; }
+run() { echo "+ abwise $*" >&2; uv run --project "$ROOT_DIR" abwise "$@"; }
 
 run analyze --input "$EX/conversion_multivariant.csv" --method bayesian --random-seed 7 \
   --recommend --prob-threshold 0.95 --max-expected-loss 0.001 \

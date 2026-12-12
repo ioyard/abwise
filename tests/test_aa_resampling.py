@@ -19,7 +19,7 @@ from scipy import stats
 from statsmodels.stats.proportion import proportion_confint
 from test_schema import validate_json_schema
 
-from ablift.aa_resampling import (
+from abwise.aa_resampling import (
     VERDICT_LEVEL,
     _binomial_tails,
     allocate,
@@ -29,10 +29,10 @@ from ablift.aa_resampling import (
     split_resample_seed,
     wilson_interval,
 )
-from ablift.cli import cli
-from ablift.cli_config import _load_analysis_payload
-from ablift.engine import analyze, parse_payload
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.cli_config import _load_analysis_payload
+from abwise.engine import analyze, parse_payload
+from abwise.schemas import get_schema
 
 
 def _write_rows(path: Path, header: str, rows: list[str]) -> str:
@@ -194,7 +194,7 @@ def test_miscalibrated_analysis_is_caught(tmp_path):
 
 
 def test_failed_resampling_adds_risk_flag_and_report_line(tmp_path, monkeypatch):
-    import ablift.aa_resampling as aa
+    import abwise.aa_resampling as aa
 
     path = _conversion_csv(tmp_path)
     monkeypatch.setattr(aa, "null_p_value", lambda comp: 0.0)
@@ -376,7 +376,7 @@ def test_blank_arpu_outcomes_are_not_reassigned(tmp_path):
 
 def test_project_config_seed_seeds_fixed_resampling(tmp_path, monkeypatch):
     path = _revenue_csv(tmp_path, n=400)
-    (tmp_path / "pyproject.toml").write_text("[tool.ablift]\nrandom_seed = 123\n")
+    (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nrandom_seed = 123\n")
     monkeypatch.chdir(tmp_path)
     res = CliRunner().invoke(
         cli, ["analyze", path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
@@ -387,7 +387,7 @@ def test_project_config_seed_seeds_fixed_resampling(tmp_path, monkeypatch):
 
 def test_each_resample_analysis_draws_with_its_own_seed(tmp_path, monkeypatch):
     """#307: one shared seed would couple the posterior draws of every resample."""
-    import ablift.engine as engine
+    import abwise.engine as engine
 
     real = engine.analyze
 

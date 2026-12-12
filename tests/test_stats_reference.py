@@ -1,7 +1,7 @@
 """Statistical primitives checked against independent references (scipy, statsmodels, quadrature).
 
 Every expected value here comes from a library or a closed form computed in the test, never
-from an ablift helper, so a wrong formula in the code under test cannot also fix the expectation.
+from an abwise helper, so a wrong formula in the code under test cannot also fix the expectation.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import pytest
 from scipy import integrate, optimize, stats
 from statsmodels.stats.proportion import samplesize_proportions_2indep_onetail
 
-from ablift.engine import (
+from abwise.engine import (
     always_valid_ci_margin,
     analyze,
     chi2_survival,
@@ -29,8 +29,8 @@ from ablift.engine import (
     student_t_two_sided_p,
     welch_t_test_from_moments,
 )
-from ablift.frequentist import fisher_one_sided_p_value
-from ablift.planning import fixed_horizon_duration_conversion
+from abwise.frequentist import fisher_one_sided_p_value
+from abwise.planning import fixed_horizon_duration_conversion
 
 
 @pytest.mark.parametrize(("df", "x"), [(1, 1e-6), (3, 3.84), (10, 40.0), (15, 200.0)])
@@ -438,7 +438,7 @@ def test_arpu_small_n_posterior_is_data_dominated_and_matches_student_t(
     assert ci_mid == pytest.approx(comp.absolute_lift, abs=0.05 * se_diff)
 
     # 3. Direct arm-level draws match Student-t(n-1, mean, s/sqrt(n)) quantiles.
-    from ablift.bayesian import sample_mean_posterior_from_moments
+    from abwise.bayesian import sample_mean_posterior_from_moments
 
     draws_c = sample_mean_posterior_from_moments(
         n, float(x_c.mean()), ss_c, 200_000, np.random.default_rng(42)

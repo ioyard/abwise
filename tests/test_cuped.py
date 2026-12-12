@@ -12,12 +12,12 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.connectors import UsageOptionError, build_payload_from_rows
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
-from ablift.schemas import get_schema
-from ablift.stats import CupedSums, compute_cuped_adjustment, validate_cuped_aggregates
+from abwise.cli import cli
+from abwise.connectors import UsageOptionError, build_payload_from_rows
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
+from abwise.schemas import get_schema
+from abwise.stats import CupedSums, compute_cuped_adjustment, validate_cuped_aggregates
 
 
 def bayes_only(method, **settings):

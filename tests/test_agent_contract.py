@@ -19,7 +19,7 @@ import sys
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 ANSI = "\x1b["
 
@@ -201,7 +201,7 @@ def test_missing_input_exits_without_waiting_on_stdin(command, tmp_path):
     env = {**os.environ, "NO_COLOR": "1", "CLICOLOR": "0"}
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "ablift.cli", command],
+            [sys.executable, "-m", "abwise.cli", command],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -210,7 +210,7 @@ def test_missing_input_exits_without_waiting_on_stdin(command, tmp_path):
             env=env,
         )
     except subprocess.TimeoutExpired:
-        pytest.fail(f"ablift {command} with no input hung")
+        pytest.fail(f"abwise {command} with no input hung")
     assert proc.returncode == 2, proc.stderr
     assert proc.stdout == ""
     assert "Usage:" in proc.stderr
@@ -230,7 +230,7 @@ PLANNING_ARGS = ["--method", "fixed", "--metric", "conversion_rate", "--baseline
 PLANNING_ARGS += ["--relative-mde", "0.1"]
 DURATION = ["duration", *PLANNING_ARGS, "--daily-traffic", "2000"]
 POWER = ["power", *PLANNING_ARGS, "--n-per-variant", "5000"]
-CONFIG = {"pyproject.toml": '[tool.ablift]\nmethod = "fixed"\n'}
+CONFIG = {"pyproject.toml": '[tool.abwise]\nmethod = "fixed"\n'}
 
 
 @pytest.mark.parametrize(
@@ -281,14 +281,14 @@ def test_a_path_clash_is_a_usage_error(args, files, message):
 @pytest.mark.parametrize(
     ("config", "message"),
     [
-        ("[tool.ablift\n", "could not parse it"),
-        ('[tool.ablift]\nmethod = "fixed"\nalpha = "x"\n', "alpha must be"),
-        ("[tool.ablift]\nbogus = 1\n", "unknown key"),
+        ("[tool.abwise\n", "could not parse it"),
+        ('[tool.abwise]\nmethod = "fixed"\nalpha = "x"\n', "alpha must be"),
+        ("[tool.abwise]\nbogus = 1\n", "unknown key"),
     ],
     ids=["unparseable", "wrong-type", "unknown-key"],
 )
 def test_a_malformed_config_is_a_value_error(args, config, message):
-    """A broken ``[tool.ablift]`` table exits 1 and names the fix; it never half-runs."""
+    """A broken ``[tool.abwise]`` table exits 1 and names the fix; it never half-runs."""
     result = _run(args, files={**ANALYZE_FILE, "pyproject.toml": config})
     _assert_refusal(result, 1, message)
     assert "--no-config" in result.stderr
@@ -392,7 +392,7 @@ def _stripped_env():
 def test_discovery_works_offline_in_an_empty_directory(args, tmp_path):
     """Schemas, doctor and help need no config, HOME or network (``-I`` ignores cwd and PYTHON* vars)."""
     proc = subprocess.run(
-        [sys.executable, "-I", "-m", "ablift.cli", *args],
+        [sys.executable, "-I", "-m", "abwise.cli", *args],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -429,7 +429,7 @@ def test_no_ansi_on_a_tty_with_no_color_and_clicolor(args, exit_code):
     primary, secondary = pty.openpty()
     env = {**os.environ, "NO_COLOR": "1", "CLICOLOR": "0"}
     proc = subprocess.Popen(
-        [sys.executable, "-m", "ablift.cli", *args],
+        [sys.executable, "-m", "abwise.cli", *args],
         stdin=subprocess.DEVNULL,
         stdout=secondary,
         stderr=secondary,

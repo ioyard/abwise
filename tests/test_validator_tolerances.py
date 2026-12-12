@@ -16,8 +16,8 @@ import pytest
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
-from ablift.engine import analyze, parse_payload
-from ablift.stats import validate_cuped_aggregates, validate_ratio_aggregates
+from abwise.engine import analyze, parse_payload
+from abwise.stats import validate_cuped_aggregates, validate_ratio_aggregates
 
 RATIO_FIELDS = (
     "numerator_sum",

@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 COLUMNS = "variant=arm,outcome=revenue"
 ESTIMATE_KEYS = ("absolute_lift", "ci_low", "ci_high", "p_value")
@@ -237,7 +237,7 @@ def test_first_blank_keeps_a_sequential_look_valid(tmp_path: Path) -> None:
 
 
 def test_a_covariate_the_user_adds_between_looks_is_still_a_mismatch(tmp_path: Path) -> None:
-    # Only an indicator ablift adds is exempt; a user's own column of the same name is not.
+    # Only an indicator abwise adds is exempt; a user's own column of the same name is not.
     rows = _filled(ISSUE_179_ROWS, 0.0)
     path = _write_csv(tmp_path / "look.csv", ["arm", "revenue", "pre", "pre_missing"], rows)
     state = tmp_path / "state.json"
@@ -291,7 +291,7 @@ def test_invalid_config_value_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.ablift]\ncuped_missing = "indcator"\n', encoding="utf-8"
+        '[tool.abwise]\ncuped_missing = "indcator"\n', encoding="utf-8"
     )
     path = tmp_path / f"in{suffix}"
     if suffix == ".csv":

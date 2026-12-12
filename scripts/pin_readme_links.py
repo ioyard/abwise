@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-REPO = "ablift/ablift"
+REPO = "ioyard/abwise"
 _MAIN = re.compile(
     rf"(https://github\.com/{REPO}/(?:blob|tree)/|https://raw\.githubusercontent\.com/{REPO}/)main/"
 )

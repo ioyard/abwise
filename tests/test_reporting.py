@@ -1,7 +1,7 @@
 import unittest
 
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
 
 
 def _variants(*rows):
@@ -263,7 +263,7 @@ class GuardrailAndSrmSectionTests(unittest.TestCase):
         self.assertIn("- SRM expected proportions: 90.000%, 10.000%", report)
 
     def test_srm_perfectly_balanced_has_p_value_one(self):
-        # Regression (was a bug): ablift/engine.py:evaluate_srm uses a Wilson-Hilferty approximation that
+        # Regression (was a bug): abwise/engine.py:evaluate_srm uses a Wilson-Hilferty approximation that
         # returns p ~= 0.95 (not 1.0) when chi2 == 0 (perfectly balanced traffic).
         result = analyze(
             parse_payload(
@@ -311,7 +311,7 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("always-valid interval:", interim)
         self.assertIn("e-value", interim)
         self.assertIn("threshold", interim)
-        self.assertIn("ablift duration", interim)
+        self.assertIn("abwise duration", interim)
         self.assertIn("20,000 total visitors (10,000 / 10,000 across arms)", interim)
 
         ship = _exec_section(
@@ -404,7 +404,7 @@ class ExecutiveSummaryTests(unittest.TestCase):
             )
         )
         self.assertIn("- **Decision**: Keep running", keep)
-        self.assertIn("ablift duration", keep)
+        self.assertIn("abwise duration", keep)
 
     def test_zero_control_relative_lift_none_across_all_methods(self):
         for method in ("bayesian", "sequential", "fixed"):

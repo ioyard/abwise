@@ -1,4 +1,4 @@
-"""Edge-case tests for CSV/XLSX parsing and payload building in ablift.connectors."""
+"""Edge-case tests for CSV/XLSX parsing and payload building in abwise.connectors."""
 
 import datetime
 import tempfile
@@ -8,13 +8,13 @@ from pathlib import Path
 
 from openpyxl import Workbook
 
-from ablift.connectors import (
+from abwise.connectors import (
     UsageOptionError,
     build_duration_request_from_rows,
     build_payload_from_rows,
     read_table,
 )
-from ablift.engine import analyze, parse_payload
+from abwise.engine import analyze, parse_payload
 
 
 def agg(name, visitors, conversions, **extra):

@@ -6,9 +6,9 @@ from typing import Any
 import click
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.connectors import _DURATION_FIELDS, _SRM_FIELDS
-from ablift.models import (
+from abwise.cli import cli
+from abwise.connectors import _DURATION_FIELDS, _SRM_FIELDS
+from abwise.models import (
     SCHEMA_VERSION,
     AnalysisResult,
     AnalysisSettings,
@@ -23,8 +23,8 @@ from ablift.models import (
     StratifiedResult,
     StratumResult,
 )
-from ablift.planning import DurationPlan
-from ablift.schemas import JSON_SCHEMA_DRAFT, SCHEMA_NAMES, get_all_schemas, get_schema
+from abwise.planning import DurationPlan
+from abwise.schemas import JSON_SCHEMA_DRAFT, SCHEMA_NAMES, get_all_schemas, get_schema
 
 
 def _matches_type(value: Any, expected: str) -> bool:
@@ -430,7 +430,7 @@ class SchemaValidationAgainstRealPayloadsTests(unittest.TestCase):
         srm_fields = [f.name for f in dataclasses.fields(SrmResult)]
         self.assertEqual(sorted(analyze_srm["properties"]), sorted(srm_fields))
 
-    def test_srm_input_accepts_what_ablift_srm_reads(self):
+    def test_srm_input_accepts_what_abwise_srm_reads(self):
         for payload in (
             {"visitors": [50000, 48500]},
             {"visitors": [90400, 9600], "expected_split": [90, 10]},

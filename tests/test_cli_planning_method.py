@@ -7,7 +7,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 DURATION_ARGS = ["--baseline-rate", "0.04", "--relative-mde", "0.08", "--daily-traffic", "60000"]
 
@@ -85,7 +85,7 @@ def test_unrelated_unknown_option_keeps_the_stock_error():
 def test_power_help_points_bayesian_and_group_sequential_plans_at_duration():
     result = CliRunner().invoke(cli, ["power", "--help"])
     assert result.exit_code == 0
-    assert "ablift duration" in " ".join(result.output.split())
+    assert "abwise duration" in " ".join(result.output.split())
 
 
 def test_power_fixed_reports_the_cli_method_name():

@@ -1,7 +1,7 @@
 """Startup guard: light commands must not import heavy dependencies.
 
 numpy and openpyxl together cost about 0.2 s per call, which dominates agent loops that
-call ``ablift --help`` or ``ablift schema`` many times.
+call ``abwise --help`` or ``abwise schema`` many times.
 """
 
 import json
@@ -25,11 +25,11 @@ def _loaded_after(code: str) -> set[str]:
 
 @pytest.mark.parametrize("module", HEAVY)
 def test_importing_the_cli_skips_heavy_modules(module):
-    assert module not in _loaded_after("import ablift.cli")
+    assert module not in _loaded_after("import abwise.cli")
 
 
 def test_xlsx_support_loads_openpyxl_only_when_reading_a_workbook():
-    loaded = _loaded_after("import ablift.connectors")
+    loaded = _loaded_after("import abwise.connectors")
     assert "openpyxl" not in loaded
 
 
@@ -43,11 +43,11 @@ THREAD_VARIABLES = (
 
 
 def _blas_threads_at_numpy_import(*args: str, **user: str) -> dict[str, str | None]:
-    """The thread settings NumPy's BLAS reads when ``ablift ARGS`` loads it."""
+    """The thread settings NumPy's BLAS reads when ``abwise ARGS`` loads it."""
     env = {k: v for k, v in os.environ.items() if k not in THREAD_VARIABLES} | user
     probe = f"""
 import json, os, sys
-from ablift.cli import cli
+from abwise.cli import cli
 
 class Probe:
     def find_spec(self, name, path=None, target=None):
@@ -73,7 +73,7 @@ DID = (
 
 
 def test_did_runs_blas_on_one_thread_by_default():
-    # A threaded BLAS spins every core on ablift's small matrices for no speedup (issue #260).
+    # A threaded BLAS spins every core on abwise's small matrices for no speedup (issue #260).
     assert _blas_threads_at_numpy_import(*DID) == dict.fromkeys(THREAD_VARIABLES, "1")
 
 

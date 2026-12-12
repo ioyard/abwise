@@ -11,12 +11,12 @@ import numpy as np
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.connectors import build_payload_from_rows
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
-from ablift.schemas import get_schema
-from ablift.stats import delta_ratio_z_test, ratio_mean_and_var, validate_ratio_aggregates
+from abwise.cli import cli
+from abwise.connectors import build_payload_from_rows
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
+from abwise.schemas import get_schema
+from abwise.stats import delta_ratio_z_test, ratio_mean_and_var, validate_ratio_aggregates
 
 
 def bayes_only(method, **settings):

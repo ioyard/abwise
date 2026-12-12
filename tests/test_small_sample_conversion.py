@@ -5,7 +5,7 @@ import pytest
 from scipy.stats import fisher_exact
 from statsmodels.stats.proportion import confint_proportions_2indep
 
-from ablift.engine import analyze, parse_payload
+from abwise.engine import analyze, parse_payload
 
 
 def fixed(c: tuple[int, int], *treatments: tuple[int, int], alpha: float = 0.05):

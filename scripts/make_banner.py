@@ -1,33 +1,68 @@
-"""Draw the README banner: the ablift logo, wordmark, headline and install command.
+"""Draw the abwise logo and README banner: logo, wordmark, headline and install command.
 
-Writes a dark and a light version, which the README serves with ``<picture>`` so the banner
-matches the reader's GitHub theme. Text is drawn as pixel squares because GitHub serves SVGs as
-images, without web fonts. ``tests/test_docs.py`` fails when a checked-in file differs from
-what this script draws.
+Writes ``docs/logo.svg`` and a dark and a light banner, which the README serves with
+``<picture>`` so the banner matches the reader's GitHub theme. The logo and wordmark are small
+isometric cubes; the headline is pixel squares because GitHub serves SVGs as images, without web
+fonts. ``tests/test_docs.py`` fails when a checked-in file differs from what this script draws.
 
-Usage: uv run python scripts/make_banner.py   (rewrites docs/banner-dark.svg, docs/banner-light.svg)
+Usage: uv run python scripts/make_banner.py   (rewrites docs/logo.svg and docs/banner-*.svg)
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LOGO = ROOT / "docs" / "logo.svg"
 BANNERS = {theme: ROOT / "docs" / f"banner-{theme}.svg" for theme in ("dark", "light")}
 ALT = (
-    "ablift: A/B test statistics in one CLI, built for agents and pipelines. "
-    "Install with uv tool install ablift"
+    "abwise: A/B test statistics in one CLI, built for agents and pipelines. "
+    "Install with uv tool install abwise"
 )
 HEADLINE = ("A/B test statistics in one CLI", "built for agents and pipelines")
-INSTALL = "$ uv tool install ablift"
-W, H = 560, 230
-# theme: (wordmark, headline, install box, install text)
-PALETTE = {
-    "dark": ("#e8e9ff", "#b9bbe0", "#161b2e", "#fcae33"),
-    "light": ("#1f2328", "#59636e", "#0b1020", "#fcae33"),
+INSTALL = "$ uv tool install abwise"
+W, H = 560, 234
+TILE = "#101c24"
+# Cube faces, light to dark: (top, left, right). "ab" is Steel, "wise" and the accent Pine.
+STEEL = ("#deedea", "#99b8bc", "#587884")
+PINE = ("#30dd8e", "#00a757", "#067644")
+# The wordmark on a light page uses darker faces so it keeps its contrast.
+WORDMARK_FACES = {
+    "dark": (STEEL, PINE),
+    "light": (("#82a3ab", "#435e6b", "#243d49"), ("#23c47d", "#0b9054", "#086a41")),
 }
+# theme: (headline, install box, install text)
+PALETTE = {"dark": ("#b9cdd1", "#14262f", "#deedea"), "light": ("#3b5661", TILE, "#deedea")}
+# Cube spacing: each cube is drawn at this fraction of its 5-unit grid pitch.
+CUBE_SCALE = 0.68
+CUBE = (
+    "M-3.75 -2.25 0-4.375 3.75-2.25V2.25L0 4.375 -3.75 2.25Z",  # silhouette, left face colour
+    "M0-.125 3.75-2.25V2.25L0 4.375Z",  # right face
+    "M0-4.375 3.75-2.25 0-.125 -3.75-2.25Z",  # top face
+)
+# The "ab" monogram. Columns 4 and 5 are the stroke the two letters share.
+MONOGRAM = (
+    ".########.",
+    "##..##..##",
+    "##..##..##",
+    "#########.",
+    "##..##..##",
+    "##..##..##",
+    "##..#####.",
+)
+# The "abwise" wordmark: "a" for "ab" faces, "w" for "wise" faces.
+WORDMARK = (
+    ".aaaa..aaaaa..ww....ww.wwww..wwwww.wwwwww",
+    "aa..aa.aa..aa.ww....ww..ww..ww.....ww....",
+    "aa..aa.aa..aa.ww....ww..ww..ww.....ww....",
+    "aaaaaa.aaaaa..ww.ww.ww..ww...wwww..wwwww.",
+    "aa..aa.aa..aa.ww.ww.ww..ww......ww.ww....",
+    "aa..aa.aa..aa.ww.ww.ww..ww......ww.ww....",
+    "aa..aa.aaaaa...ww..ww..wwww.wwwww..wwwwww",
+)
 # A blinking cursor after the install command; still for readers who ask for reduced motion.
 STYLE = (
     "<style>.cursor{animation:blink 1.1s steps(1) infinite}@keyframes blink{50%{opacity:0}}"
@@ -109,32 +144,86 @@ def _n(v: float) -> str:
     return f"{round(v, 2):g}"
 
 
-def logo(x: float, y: float, size: float) -> str:
-    src = (ROOT / "docs" / "logo.svg").read_text(encoding="utf-8")
-    inner = src[src.index("<rect") : src.rindex("</svg>")]
-    return f'<g transform="translate({_n(x)} {_n(y)}) scale({_n(size / 64)})">{inner}</g>'
+def mix(a: str, b: str, t: float) -> str:
+    """The colour a fraction ``t`` of the way from ``a`` to ``b``."""
+    start, end = ([int(c[i : i + 2], 16) for i in (1, 3, 5)] for c in (a, b))
+    # Halves round up, as in the JavaScript the design was drawn with.
+    return "#" + "".join(
+        f"{math.floor(s + (e - s) * t + 0.5):02x}" for s, e in zip(start, end, strict=True)
+    )
+
+
+def cube(faces: Sequence[str]) -> str:
+    top, left, right = faces
+    return "".join(
+        f'<path d="{d}" fill="{c}"/>' for d, c in zip(CUBE, (left, right, top), strict=True)
+    )
+
+
+def logo_mark() -> str:
+    """The monogram on its tile, in a 64x64 box. The shared stroke blends Steel into Pine."""
+    body = f'<rect width="64" height="64" rx="16" fill="{TILE}"/>'
+    for y, row in enumerate(MONOGRAM):
+        for x, cell in enumerate(row):
+            if cell != "#":
+                continue
+            if x < 4:
+                faces: Sequence[str] = STEEL
+            elif x > 5:
+                faces = PINE
+            else:  # 0.5, 0 and 1 shift top, left and right so the blend reads as lit from the left
+                faces = [mix(STEEL[k], PINE[k], (x - 4 + (0.5, 0, 1)[k]) / 2) for k in range(3)]
+            at = f"translate({_n(9.5 + x * 5)} {_n(17 + y * 5)}) scale({CUBE_SCALE})"
+            body += f'<g transform="{at}">{cube(faces)}</g>'
+    return body
+
+
+def render_logo() -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" '
+        f'aria-label="abwise"><title>abwise</title>{logo_mark()}</svg>\n'
+    )
+
+
+def wordmark(theme: str, x: float, y: float, scale: float) -> str:
+    """The wordmark, one cube per cell on a 5-unit pitch, drawn by reference to two cubes."""
+    ab, wise = WORDMARK_FACES[theme]
+    defs = "".join(
+        f'<g id="{name}" transform="scale({CUBE_SCALE})">{cube(faces)}</g>'
+        for name, faces in (("ab", ab), ("wise", wise))
+    )
+    uses = "".join(
+        f'<use xlink:href="#{"ab" if cell == "a" else "wise"}" x="{c * 5}" y="{r * 5}"/>'
+        for r, row in enumerate(WORDMARK)
+        for c, cell in enumerate(row)
+        if cell != "."
+    )
+    return f'<defs>{defs}</defs><g transform="translate({_n(x)} {_n(y)}) scale({_n(scale)})">{uses}</g>'
 
 
 def render(theme: str) -> str:
     """The banner SVG for one GitHub theme, centred, on a transparent background."""
-    ink, muted, box, accent = PALETTE[theme]
-    left = (W - (84 + 22 + width("ablift", 9))) / 2
-    body = logo(left, 0, 84) + text("ablift", left + 106, 11, 9, ink)
+    muted, box, ink = PALETTE[theme]
+    body = f'<g transform="translate(42 3) scale({_n(86 / 64)})">{logo_mark()}</g>'
+    body += wordmark(theme, 153.5, 19, 1.8)
     for i, line in enumerate(HEADLINE):
-        body += text(line, (W - width(line, 3)) / 2, 112 + i * 28, 3, muted)
+        body += text(line, (W - width(line, 3)) / 2, 114 + i * 28, 3, muted)
     box_w = width(INSTALL + "  ", 3) + 52
     box_x = (W - box_w) / 2
-    body += rect(box_x, 176, box_w, 50, box, ' rx="10"')
-    body += text(INSTALL, box_x + 26, 190, 3, accent)
-    body += rect(box_x + 26 + width(INSTALL + " ", 3) + 3, 190, 15, 21, accent, ' class="cursor"')
+    body += rect(box_x, 180, box_w, 50, box, ' rx="10"')
+    body += text(INSTALL[0], box_x + 26, 194, 3, PINE[0])
+    body += text(INSTALL[1:], box_x + 26 + 6 * 3, 194, 3, ink)
+    body += rect(box_x + 26 + width(INSTALL + " ", 3) + 3, 194, 15, 21, PINE[0], ' class="cursor"')
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
-        f'role="img" aria-label="{escape(ALT, quote=True)}" shape-rendering="crispEdges">'
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+        f'viewBox="0 0 {W} {H}" role="img" aria-label="{escape(ALT, quote=True)}">'
         f"{STYLE}<title>{escape(ALT)}</title>{body}</svg>\n"
     )
 
 
 if __name__ == "__main__":
+    LOGO.write_text(render_logo(), encoding="utf-8")
+    print(LOGO.relative_to(ROOT))
     for theme, path in BANNERS.items():
         path.write_text(render(theme), encoding="utf-8")
         print(path.relative_to(ROOT))

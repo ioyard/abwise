@@ -1,7 +1,7 @@
 """Numerical edge cases that returned a wrong conclusion or hung (#407).
 
 Every expected value comes from scipy or an exact closed form computed here, never from an
-ablift helper.
+abwise helper.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 import scipy
 from scipy import stats
 
-from ablift.frequentist import (
+from abwise.frequentist import (
     _is_sparse_table,
     evaluate_srm,
     msprt_statistic,
@@ -22,8 +22,8 @@ from ablift.frequentist import (
     student_t_two_sided_p,
     two_proportion_test,
 )
-from ablift.models import VariantInput
-from ablift.stats import chi2_survival, f_survival
+from abwise.models import VariantInput
+from abwise.stats import chi2_survival, f_survival
 
 
 @pytest.mark.parametrize("df", [1, 2, 3, 10])

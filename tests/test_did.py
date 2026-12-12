@@ -1,4 +1,4 @@
-"""`ablift did`: difference-in-differences on geo and switchback panels."""
+"""`abwise did`: difference-in-differences on geo and switchback panels."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.weightstats import CompareMeans
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.did import PANEL_ROLES, Panel, analyze_panel, build_panel, validate_panel
-from ablift.reporting import render_did_report
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.did import PANEL_ROLES, Panel, analyze_panel, build_panel, validate_panel
+from abwise.reporting import render_did_report
+from abwise.schemas import get_schema
 
 HEADERS = {role: role for role in PANEL_ROLES}
 GEO_CSV = str(Path(__file__).resolve().parents[1] / "examples" / "geo_panel.csv")
@@ -662,7 +662,7 @@ def test_pathological_leave_one_out_is_refused_before_any_fit(panel):
 
 
 def test_cli_exits_1_when_the_panel_is_over_the_leave_one_out_limit(monkeypatch):
-    monkeypatch.setattr("ablift.did.MAX_LEAVE_ONE_OUT_CELLS", 100)
+    monkeypatch.setattr("abwise.did.MAX_LEAVE_ONE_OUT_CELLS", 100)
     for extra in ([], ["--validate-only"]):
         res = CliRunner().invoke(cli, [*GEO_ARGS, *extra])
         assert res.exit_code == 1

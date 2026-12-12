@@ -6,8 +6,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
 
 # A Python dict or list repr: `{'key': ...}`, `[{...`, `['a', ...`, `{}`, or a quoted key.
 _REPR = re.compile(r"\{'|\[\{|\['|\{\}|'\w+': ")

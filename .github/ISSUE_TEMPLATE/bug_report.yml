@@ -6,7 +6,7 @@ body:
     id: command
     attributes:
       label: Command
-      description: The exact `ablift ...` command you ran.
+      description: The exact `abwise ...` command you ran.
       render: bash
     validations:
       required: true
@@ -28,6 +28,6 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `ablift --version`.
+      description: Output of `abwise --version`.
     validations:
       required: true

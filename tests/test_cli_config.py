@@ -1,4 +1,4 @@
-"""`[tool.ablift]` project config: --no-config and analysis_settings.config_source."""
+"""`[tool.abwise]` project config: --no-config and analysis_settings.config_source."""
 
 import json
 import os
@@ -10,8 +10,8 @@ from pathlib import Path
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.schemas import get_schema
 
 CSV_BASIC = "variant,visitors,conversions\ncontrol,1000,40\nv1,1000,52\n"
 JSON_BASIC = {
@@ -53,7 +53,7 @@ class ProjectConfigTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_config_source_reports_applied_pyproject_path(self):
-        path = self.pyproject("[tool.ablift]\nalpha = 0.1\nsamples = 2000\n")
+        path = self.pyproject("[tool.abwise]\nalpha = 0.1\nsamples = 2000\n")
         for src in ("in.csv", "in.json"):
             with self.subTest(src=src):
                 settings = self.analyze("--input", src, "--method", "bayesian")["analysis_settings"]
@@ -62,20 +62,20 @@ class ProjectConfigTests(unittest.TestCase):
                 self.assertEqual(settings["samples"], 2000)
 
     def test_config_expected_split_error_names_pyproject(self):
-        path = self.pyproject("[tool.ablift]\nexpected_split = [0.5, 0.3, 0.2]\n")
+        path = self.pyproject("[tool.abwise]\nexpected_split = [0.5, 0.3, 0.2]\n")
         for src in ("in.csv", "in.json"):
             with self.subTest(src=src), chdir(self.dir):
                 result = CliRunner().invoke(cli, ["analyze", src, "--method", "fixed"])
                 self.assertEqual(result.exit_code, 1, result.output)
                 self.assertIn(
                     "expected_split length (3) must match number of variants (2). This "
-                    f"expected_split is set in [tool.ablift] in {path}: fix it there, override "
+                    f"expected_split is set in [tool.abwise] in {path}: fix it there, override "
                     "it with --expected-split, or pass --no-config.",
                     result.stderr,
                 )
 
     def test_expected_split_from_the_command_line_does_not_blame_pyproject(self):
-        self.pyproject("[tool.ablift]\nexpected_split = [0.5, 0.5]\n")
+        self.pyproject("[tool.abwise]\nexpected_split = [0.5, 0.5]\n")
         with chdir(self.dir):
             result = CliRunner().invoke(
                 cli, ["analyze", "in.csv", "--method", "fixed", "--expected-split", "1,1,1"]
@@ -85,7 +85,7 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertNotIn("pyproject", result.stderr)
 
     def test_no_config_ignores_pyproject_completely(self):
-        self.pyproject('[tool.ablift]\nalpha = 0.1\nsamples = 2000\nmethod = "fixed"\n')
+        self.pyproject('[tool.abwise]\nalpha = 0.1\nsamples = 2000\nmethod = "fixed"\n')
         for src in ("in.csv", "in.json"):
             with self.subTest(src=src):
                 # The config's method is ignored too, so no method is left.
@@ -100,7 +100,7 @@ class ProjectConfigTests(unittest.TestCase):
                 self.assertEqual(settings["samples"], 50000)
 
     def test_no_config_skips_malformed_pyproject(self):
-        self.pyproject("[tool.ablift\nthis is not toml")
+        self.pyproject("[tool.abwise\nthis is not toml")
         settings = self.analyze("--input", "in.csv", "--no-config", "--method", "bayesian")[
             "analysis_settings"
         ]
@@ -136,7 +136,7 @@ class DecisionPolicyLayerTests(unittest.TestCase):
 
     def test_input_files_policy_overrides_config_policy_field_by_field(self):
         (self.dir / "pyproject.toml").write_text(
-            "[tool.ablift.decision_policy]\nbayes_prob_beats_control = 0.5\n"
+            "[tool.abwise.decision_policy]\nbayes_prob_beats_control = 0.5\n"
             "max_expected_loss = 0.01\n",
             encoding="utf-8",
         )
@@ -147,7 +147,7 @@ class DecisionPolicyLayerTests(unittest.TestCase):
 
     def test_cli_flag_keeps_config_thresholds_for_tables(self):
         (self.dir / "pyproject.toml").write_text(
-            "[tool.ablift.decision_policy]\nmax_expected_loss = 1e-5\n", encoding="utf-8"
+            "[tool.abwise.decision_policy]\nmax_expected_loss = 1e-5\n", encoding="utf-8"
         )
         (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
         thresholds = self.policy("in.csv", "--method", "bayesian", "--prob-threshold", "0.9")[
@@ -172,7 +172,7 @@ class DecisionPolicyLayerTests(unittest.TestCase):
 
     def test_decision_thresholds_in_config_is_rejected(self):
         (self.dir / "pyproject.toml").write_text(
-            "[tool.ablift.decision_thresholds]\nmax_expected_loss = 1e-5\n", encoding="utf-8"
+            "[tool.abwise.decision_thresholds]\nmax_expected_loss = 1e-5\n", encoding="utf-8"
         )
         (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
         self.write_json()
@@ -230,7 +230,7 @@ class PlanningConfigSourceTests(unittest.TestCase):
 
     def test_config_source_names_the_pyproject_that_set_cuped_r_squared(self):
         path = self.dir / "pyproject.toml"
-        path.write_text("[tool.ablift]\ncuped_r_squared = 0.3\n", encoding="utf-8")
+        path.write_text("[tool.abwise]\ncuped_r_squared = 0.3\n", encoding="utf-8")
         for command in PLANNING_COMMANDS:
             with self.subTest(command=command):
                 out = self.plan(command)
@@ -239,7 +239,7 @@ class PlanningConfigSourceTests(unittest.TestCase):
 
     def test_config_source_is_null_with_no_config(self):
         (self.dir / "pyproject.toml").write_text(
-            "[tool.ablift]\ncuped_r_squared = 0.3\n", encoding="utf-8"
+            "[tool.abwise]\ncuped_r_squared = 0.3\n", encoding="utf-8"
         )
         for command in PLANNING_COMMANDS:
             with self.subTest(command=command):
@@ -247,7 +247,7 @@ class PlanningConfigSourceTests(unittest.TestCase):
                 self.assertIsNone(out["config_source"])
                 self.assertNotIn("cuped_r_squared", out["assumptions"])
 
-    def test_config_source_is_null_without_a_tool_ablift_table(self):
+    def test_config_source_is_null_without_a_tool_abwise_table(self):
         for body in (None, '[project]\nname = "x"\n'):
             if body is not None:
                 (self.dir / "pyproject.toml").write_text(body, encoding="utf-8")

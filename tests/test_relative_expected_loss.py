@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload
-from ablift.planning import bayesian_duration_arpu, bayesian_duration_conversion
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload
+from abwise.planning import bayesian_duration_arpu, bayesian_duration_conversion
 
 
 def _arpu_variants(n: int, means: tuple[float, ...], sd: float, scale: float = 1.0) -> list:
@@ -329,7 +329,7 @@ def test_cli_rejects_relative_flag_for_frequentist_methods(workdir):
 
 def test_cli_pyproject_relative_threshold(workdir):
     (workdir / "pyproject.toml").write_text(
-        "[tool.ablift.decision_policy]\nenabled = true\nmax_relative_expected_loss = 0.01\n",
+        "[tool.abwise.decision_policy]\nenabled = true\nmax_relative_expected_loss = 0.01\n",
         encoding="utf-8",
     )
     for src in ("arpu.json", "arpu.csv"):
@@ -340,7 +340,7 @@ def test_cli_pyproject_relative_threshold(workdir):
 
 def test_cli_pyproject_with_both_is_an_error(workdir):
     (workdir / "pyproject.toml").write_text(
-        "[tool.ablift.decision_policy]\nenabled = true\nmax_expected_loss = 0.5\n"
+        "[tool.abwise.decision_policy]\nenabled = true\nmax_expected_loss = 0.5\n"
         "max_relative_expected_loss = 0.01\n",
         encoding="utf-8",
     )
@@ -362,7 +362,7 @@ def test_cli_flag_replaces_the_other_threshold_from_config(
     workdir, config_key, flag, expected_kind
 ):
     (workdir / "pyproject.toml").write_text(
-        f"[tool.ablift.decision_policy]\nenabled = true\n{config_key}\n", encoding="utf-8"
+        f"[tool.abwise.decision_policy]\nenabled = true\n{config_key}\n", encoding="utf-8"
     )
     for src in ("arpu.json", "arpu.csv"):
         t = _cli_thresholds(src, "--primary-metric", "arpu", flag, "0.02")

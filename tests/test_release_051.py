@@ -4,9 +4,9 @@ import unittest
 
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.connectors import build_payload_from_rows, detect_input_shape
-from ablift.engine import analyze, parse_payload
+from abwise.cli import cli
+from abwise.connectors import build_payload_from_rows, detect_input_shape
+from abwise.engine import analyze, parse_payload
 
 
 def rows(header, *data):

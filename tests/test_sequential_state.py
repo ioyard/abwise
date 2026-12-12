@@ -1,4 +1,4 @@
-"""`ablift analyze --method sequential --state PATH`: look-by-look state for the mSPRT.
+"""`abwise analyze --method sequential --state PATH`: look-by-look state for the mSPRT.
 
 The always-valid guarantee assumes every look re-analyzes the cumulative data of one
 experiment with one fixed test. The state file records the experiment's configuration on the
@@ -15,8 +15,8 @@ import pytest
 from click.testing import CliRunner, Result
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.schemas import get_schema
 
 # (visitors, conversions) per arm, cumulative across looks.
 LOOK_1 = {"control": (10000, 400), "B": (10000, 520)}  # e-value ~118: crosses 1/alpha = 20
@@ -613,8 +613,8 @@ class TestDegenerateFirstLook:
 
     @pytest.mark.parametrize("bad", [-1.0, float("nan")])
     def test_a_tau_the_loader_would_reject_is_never_written(self, tmp_path, bad):
-        from ablift.engine import analyze, parse_payload
-        from ablift.state import LookHistory, StateError
+        from abwise.engine import analyze, parse_payload
+        from abwise.state import LookHistory, StateError
 
         data = write_input(tmp_path / "look.json", LOOK_1)
         inp = parse_payload(json.loads(Path(data).read_text(encoding="utf-8")))
@@ -838,7 +838,7 @@ class TestContradictoryTau:
             ],
         )
         assert_clean_failure(
-            result, 1, "not a usable ablift state file", "looks[1]", "sequential_tau"
+            result, 1, "not a usable abwise state file", "looks[1]", "sequential_tau"
         )
         assert (tmp_path / "checkout.state.json").read_bytes() == before
 
@@ -848,7 +848,7 @@ class TestContradictoryTau:
         state["looks"][0]["comparisons"]["B"]["sequential_tau"] = 0.5
         (tmp_path / "exp.state.json").write_text(json.dumps(state), encoding="utf-8")
         assert_clean_failure(
-            run_look(tmp_path, LOOK_2), 1, "not a usable ablift state file", "sequential_tau"
+            run_look(tmp_path, LOOK_2), 1, "not a usable abwise state file", "sequential_tau"
         )
 
     def test_a_sparse_look_that_shared_the_later_pinned_tau_did_not_pin_it(self, tmp_path):
@@ -936,7 +936,7 @@ class TestContradictoryTau:
         assert_clean_failure(
             run_look(tmp_path, LOOK_3),
             1,
-            "not a usable ablift state file",
+            "not a usable abwise state file",
             "looks[2].comparisons.B.sequential_tau is 0.5",
         )
         assert (tmp_path / "exp.state.json").read_bytes() == before

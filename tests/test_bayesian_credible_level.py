@@ -10,10 +10,10 @@ from click.testing import CliRunner
 from scipy import integrate, optimize, stats
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
+from abwise.schemas import get_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 

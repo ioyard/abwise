@@ -1,6 +1,6 @@
 # Inputs
 
-How to give `ablift analyze` your experiment data: which metric model to use, the JSON contract, positional CSV/XLSX layouts, named columns for wide exports, stdin, and project-level defaults.
+How to give `abwise analyze` your experiment data: which metric model to use, the JSON contract, positional CSV/XLSX layouts, named columns for wide exports, stdin, and project-level defaults.
 
 ## Choosing the metric model
 
@@ -23,16 +23,16 @@ Use `primary_metric: "arpu"` (average revenue per visitor) when you have row-lev
 For heavy-tailed row-level ARPU data (e.g. whale-dominated revenue):
 - Pass `--winsorize Q` (with `0.5 < Q < 1.0`, e.g. `--winsorize 0.99`) to cap outcomes at the **pooled** Q-quantile across all variants before analysis (preventing any arm from shifting its own cap). Cap value, capped counts, and variance reduction are recorded in `analysis_settings.input_interpretation.winsorization`. Passing `--winsorize` with aggregated inputs or non-ARPU metrics exits with a usage error (exit code 2).
 - Add `--winsorize-covariates` to also cap each CUPED covariate (`--covariate-column`) at its own pooled Q-quantile. A pre-period revenue covariate left raw keeps its whales while their outcome is capped, so on heavy-tailed revenue it usually predicts the capped outcome less well and CUPED removes less variance; compare `cuped.variance_reduction_pct` with and without the flag. The cap uses only pre-experiment values, so the covariate stays independent of assignment. With `--cuped-missing indicator`, blank cells take no part in the cap: it is the Q-quantile of the covariate's non-blank values, and the blanks are filled with 0 afterwards. Covariates that only hold 0 and 1 are left as they are. A cap that would make a covariate constant (pre-period revenue that is 0 for over 99% of users, capped at its 0.99 quantile of 0) exits 1 naming the covariate, because CUPED would then remove no variance with it. Each capped covariate's cap and counts are recorded in `winsorization.covariates`.
-- `ablift` automatically checks ARPU tail heaviness (exact skewness, max/mean ratio, and Kohavi's $355 g_1^2$ CLT rule for row-level data; CV $> 3.0$ for aggregated data) and attaches `heavy_tailed_revenue` to top-level `risk_flags` and `analysis_settings.input_interpretation.arpu_tail_diagnostics` when tails are heavy.
+- `abwise` automatically checks ARPU tail heaviness (exact skewness, max/mean ratio, and Kohavi's $355 g_1^2$ CLT rule for row-level data; CV $> 3.0$ for aggregated data) and attaches `heavy_tailed_revenue` to top-level `risk_flags` and `analysis_settings.input_interpretation.arpu_tail_diagnostics` when tails are heavy.
 - Optionally pass `--bootstrap-samples N` (`>= 100`, and at most 1,000,000,000 resampled rows in total, about 10 s of CPU; larger values are a usage error that states the maximum for your data) on row-level ARPU inputs to compute a percentile bootstrap confidence interval cross-check in `analysis_settings.input_interpretation.bootstrap_ci`. Its `confidence_level` is `1 - alpha_per_comparison` for `fixed`, `sequential` and `group-sequential` (the level of the comparison intervals) and `1 - alpha` for `bayesian` (the credible level); the report line states the level. Under `sequential` and `group-sequential` it is a single-look interval and does not hold across repeated looks, which the report line says. `--bootstrap-samples` cannot be combined with CUPED (`--covariate-column` or `covariate=` in `--columns`; exit code 2), because the bootstrap resamples the unadjusted outcome.
 
-Use `primary_metric: "ratio"` when your randomization unit (e.g. `visitors` / users) differs from the metric denominator — such as click-through rate (clicks / impressions), average order value (revenue / orders), or pages per session. `ablift` estimates the variance via the bivariate Delta method (Deng, Knoblich & Lu 2018) across randomization units so intra-user correlation is accounted for accurately across `bayesian`, `sequential`, and `fixed` modes, as well as statistical guardrails and secondary metrics.
+Use `primary_metric: "ratio"` when your randomization unit (e.g. `visitors` / users) differs from the metric denominator — such as click-through rate (clicks / impressions), average order value (revenue / orders), or pages per session. `abwise` estimates the variance via the bivariate Delta method (Deng, Knoblich & Lu 2018) across randomization units so intra-user correlation is accounted for accurately across `bayesian`, `sequential`, and `fixed` modes, as well as statistical guardrails and secondary metrics.
 
 Use a **quantile metric** (`quantile`) when the metric is a percentile of a skewed per-unit value, such as p95 page-load latency or median time to first action. It compares the arms' sample quantiles at the level you choose (`0.95` for a p95, `0.5` for the median), so it needs the values themselves: row-level CSV/XLSX/stdin for the primary metric, or a `values` list per arm in JSON, for the primary metric, a secondary metric or a statistical guardrail. A quantile has no sufficient statistics like the sums the other metrics aggregate. Quantile metrics run under `--method fixed` only (any other method is an error), and assume one value per randomization unit; see [Quantile metrics](methods.md#quantile-metrics) for the interval and its limits.
 
 ```bash
-ablift analyze examples/latency_rows.csv --method fixed --primary-metric quantile --quantile 0.95
-ablift analyze examples/latency_guardrail.json
+abwise analyze examples/latency_rows.csv --method fixed --primary-metric quantile --quantile 0.95
+abwise analyze examples/latency_guardrail.json
 ```
 
 For `primary_metric: "ratio"`, provide either:
@@ -47,19 +47,19 @@ For `primary_metric: "ratio"`, provide either:
 
 The input contract is strict about semantics, not source column names.
 
-For JSON input, `ablift schema analyze-input` is the contract: anything it rejects, `analyze` rejects with exit `1` or `2`, and no input produces a traceback (checked by `tests/test_input_contract.py`). For an optional field, `null` means the same as leaving the field out, so defaults, CLI flags and (for the settings it accepts) `[tool.ablift]` config still apply: this covers the top-level settings (`experiment_name`, `method`, `primary_metric`, `alpha`, `samples`, `random_seed`, `guardrails`, `secondary_metrics`, `strata`, `input_interpretation`, and `variants` when `strata` is given), the `decision_policy` thresholds, and a guardrail's or secondary metric's per-variant `visitors` and `is_control` (inherited from the primary arm). Any other value must match the schema: `method: ""` or `method: 0` is an error, not the default, and `is_control` must be a JSON boolean everywhere.
+For JSON input, `abwise schema analyze-input` is the contract: anything it rejects, `analyze` rejects with exit `1` or `2`, and no input produces a traceback (checked by `tests/test_input_contract.py`). For an optional field, `null` means the same as leaving the field out, so defaults, CLI flags and (for the settings it accepts) `[tool.abwise]` config still apply: this covers the top-level settings (`experiment_name`, `method`, `primary_metric`, `alpha`, `samples`, `random_seed`, `guardrails`, `secondary_metrics`, `strata`, `input_interpretation`, and `variants` when `strata` is given), the `decision_policy` thresholds, and a guardrail's or secondary metric's per-variant `visitors` and `is_control` (inherited from the primary arm). Any other value must match the schema: `method: ""` or `method: 0` is an error, not the default, and `is_control` must be a JSON boolean everywhere.
 
-`ablift` separates:
+`abwise` separates:
 - inference settings: method, metric, priors, alpha, posterior sample count, random seed
 - decision policy: opt-in rule-based recommendations (off by default across all methods)
 
-By default, `ablift analyze` returns statistical estimates (`comparisons`, `bayesian_arms`), `srm`, `guardrails`, `secondary_metrics`, and top-level `risk_flags`, leaving `recommendation` as `null`. Pass `--recommend` (or set `decision_policy.enabled = true` in JSON or `pyproject.toml`) to opt in to an automated recommendation under `bayesian`, `sequential`, or `fixed` (`group-sequential` does not support one yet: `--recommend` exits `2`, and a policy from the input file or `pyproject.toml` exits `1`). Use `--no-recommend` to disable a policy configured in the input file or `pyproject.toml`.
+By default, `abwise analyze` returns statistical estimates (`comparisons`, `bayesian_arms`), `srm`, `guardrails`, `secondary_metrics`, and top-level `risk_flags`, leaving `recommendation` as `null`. Pass `--recommend` (or set `decision_policy.enabled = true` in JSON or `pyproject.toml`) to opt in to an automated recommendation under `bayesian`, `sequential`, or `fixed` (`group-sequential` does not support one yet: `--recommend` exits `2`, and a policy from the input file or `pyproject.toml` exits `1`). Use `--no-recommend` to disable a policy configured in the input file or `pyproject.toml`.
 
 For analysis inputs:
 - at least 2 variants are required
-- variant names must be unique, non-empty strings. Surrounding whitespace is stripped on every input path (JSON, CSV, XLSX, including `expected_split` keys), so `" control"` is `control`. Names that differ only by case or Unicode form (`New_Checkout` vs `new_checkout`, composed vs decomposed `café`) are rejected rather than read as two arms, and names may not contain control characters such as NUL. `ablift srm` applies the same rules to named arms
+- variant names must be unique, non-empty strings. Surrounding whitespace is stripped on every input path (JSON, CSV, XLSX, including `expected_split` keys), so `" control"` is `control`. Names that differ only by case or Unicode form (`New_Checkout` vs `new_checkout`, composed vs decomposed `café`) are rejected rather than read as two arms, and names may not contain control characters such as NUL. `abwise srm` applies the same rules to named arms
 - exactly 1 variant must have `is_control: true` (a JSON boolean; `"true"` as a string is rejected)
-- `method` must be `bayesian`, `sequential`, `fixed`, or `group-sequential`, with no default: set it here, with `--method` or with `[tool.ablift] method`, or `analyze` exits `2` (`group-sequential` needs `--state` and, at the first look, `--max-n-total`; see [Group-sequential tests](methods.md#group-sequential-tests))
+- `method` must be `bayesian`, `sequential`, `fixed`, or `group-sequential`, with no default: set it here, with `--method` or with `[tool.abwise] method`, or `analyze` exits `2` (`group-sequential` needs `--state` and, at the first look, `--max-n-total`; see [Group-sequential tests](methods.md#group-sequential-tests))
 - `primary_metric` must be `conversion_rate`, `arpu`, `ratio`, or `quantile`
 - `visitors` must be a positive integer (at least `2` for `ratio`)
 - a `quantile` metric (primary, secondary or statistical guardrail) needs its level, `quantile` in `(0, 1)`, and `method: "fixed"`; each arm needs a non-empty `values` list of finite numbers (`visitors` defaults to their count and must equal it when given), enough of them to bracket the quantile (at least 8 for the median, 73 for p95, 381 for p99), and, when values tie, at least 7 distinct values around the quantile (see [ties and rounding](methods.md#quantile-metrics)). `values` is rejected for any other metric, and a quantile primary metric cannot be stratified or CUPED-adjusted
@@ -67,7 +67,7 @@ For analysis inputs:
 - `alpha` must be in `[1e-10, 1)` (below `1e-10` the normal quantile at `1 - alpha/2` cannot be computed accurately); `sequential_tau` (top-level, per secondary metric or per statistical guardrail) must be a positive finite number, and is only valid for `sequential`
 - for `arpu`, each variant must also include `revenue_sum` and `revenue_sum_squares`, with `revenue_sum_squares` at least `revenue_sum**2 / visitors` (the sum of each user's squared revenue, not a variance); a shortfall beyond rounding is rejected
 - for `ratio`, each variant must include `numerator_sum`, `numerator_sum_squares`, `denominator_sum`, `denominator_sum_squares`, and `numerator_denominator_sum`
-- every sum and sum of squares (ARPU, ratio and CUPED fields) must be a finite number no larger than `1e150` in magnitude, so that squaring it cannot overflow; rescale larger values (for example to thousands of the unit), which leaves statistical results unchanged (for Bayesian decisions, use `max_relative_expected_loss` or rescale `max_expected_loss`). Counts (`visitors`, `conversions`) above `1e150` are rejected too, in `ablift analyze` and `ablift srm`. An analysis whose inputs are still too extreme to compute exits `1` with an `Error:` naming the problem rather than emitting `NaN` or `Infinity`
+- every sum and sum of squares (ARPU, ratio and CUPED fields) must be a finite number no larger than `1e150` in magnitude, so that squaring it cannot overflow; rescale larger values (for example to thousands of the unit), which leaves statistical results unchanged (for Bayesian decisions, use `max_relative_expected_loss` or rescale `max_expected_loss`). Counts (`visitors`, `conversions`) above `1e150` are rejected too, in `abwise analyze` and `abwise srm`. An analysis whose inputs are still too extreme to compute exits `1` with an `Error:` naming the problem rather than emitting `NaN` or `Infinity`
 
 Bayesian defaults:
 - posterior sample count defaults to `50000`, and `samples × variants` may not exceed 20,000,000 (about 160 MB per array); larger values are rejected with the maximum for your variant count
@@ -83,12 +83,12 @@ Opt-in recommendations:
 
 Sequential defaults:
 - `alpha` defaults to `0.05`
-- `sequential_tau` (CLI `--sequential-tau`) is the mSPRT mixing parameter: the prior standard deviation of the effect on the absolute scale. It defaults to 10% of the average of the two arms' rates (conversion) or absolute means (ARPU and ratios), so a control of 0 does not collapse it (see [Units](methods.md)). `ablift duration` and `ablift power` use the same rule at the planned means (the baseline and the baseline with the MDE applied), so a plan is for the test `analyze` runs. Pass it explicitly if you expect much larger or smaller effects. An explicit value is in the metric's unit (dollars, say), so rescale it along with the data; only the default is unit-free.
-- `sequential_tau` and `--sequential-tau` apply to the primary metric only. Each secondary metric and statistical guardrail takes its own optional `sequential_tau` in the JSON payload, in its own metric's unit, or else the default for its own data; it never inherits the primary's. A conversion-rate guardrail's default is at least `0.01 * sqrt(p * (1 - p))` at the average rate `p` (1% of the per-user standard deviation), which only differs from the 10% rule below a ~1% rate: a rare error or crash rate rising from 3/10,000 to 40/10,000 now fails its guardrail, and with 10,000 users per arm a rise from a control of 0 is caught after about 23 events rather than 55. Only guardrails get this floor: `ablift duration` and `ablift power` plan with the 10% rule, so changing the primary or secondary default would make plans disagree with `analyze`, and guardrails are not planned. Set a guardrail's own `sequential_tau` to the size of rise you need to catch (for example `0.003` for 0.3 percentage points) to catch it sooner. Each sequential comparison reports the tau it used as `sequential_tau`.
+- `sequential_tau` (CLI `--sequential-tau`) is the mSPRT mixing parameter: the prior standard deviation of the effect on the absolute scale. It defaults to 10% of the average of the two arms' rates (conversion) or absolute means (ARPU and ratios), so a control of 0 does not collapse it (see [Units](methods.md)). `abwise duration` and `abwise power` use the same rule at the planned means (the baseline and the baseline with the MDE applied), so a plan is for the test `analyze` runs. Pass it explicitly if you expect much larger or smaller effects. An explicit value is in the metric's unit (dollars, say), so rescale it along with the data; only the default is unit-free.
+- `sequential_tau` and `--sequential-tau` apply to the primary metric only. Each secondary metric and statistical guardrail takes its own optional `sequential_tau` in the JSON payload, in its own metric's unit, or else the default for its own data; it never inherits the primary's. A conversion-rate guardrail's default is at least `0.01 * sqrt(p * (1 - p))` at the average rate `p` (1% of the per-user standard deviation), which only differs from the 10% rule below a ~1% rate: a rare error or crash rate rising from 3/10,000 to 40/10,000 now fails its guardrail, and with 10,000 users per arm a rise from a control of 0 is caught after about 23 events rather than 55. Only guardrails get this floor: `abwise duration` and `abwise power` plan with the 10% rule, so changing the primary or secondary default would make plans disagree with `analyze`, and guardrails are not planned. Set a guardrail's own `sequential_tau` to the size of rise you need to catch (for example `0.003` for 0.3 percentage points) to catch it sooner. Each sequential comparison reports the tau it used as `sequential_tau`.
 - You may look at results as often as you like: the false-positive rate stays at `alpha` for the decisions you take at the run where you stop. To act on rejections collected across several runs, keep the default `bonferroni` or use `holm`; see [what peeking covers](methods.md#multiple-comparisons).
 
 Fixed-horizon defaults (`--method fixed`):
-- `alpha` defaults to `0.05` (Bonferroni-adjusted across `n_variants - 1` comparisons, matching `ablift duration --method fixed`; pick another [correction](methods.md#multiple-comparisons) with `--correction`).
+- `alpha` defaults to `0.05` (Bonferroni-adjusted across `n_variants - 1` comparisons, matching `abwise duration --method fixed`; pick another [correction](methods.md#multiple-comparisons) with `--correction`).
 - **Single-look assumption:** fixed-horizon p-values and confidence intervals are only valid when evaluated **once** at the planned end of the test. Do not peek repeatedly with `--method fixed`; supplying `--look-id` (or JSON `look_id`) with `--method fixed` adds `fixed_horizon_peeking` to `risk_flags`. Use `--method sequential --state` for ongoing monitoring.
 
 Method-scoped CLI flag validation:
@@ -157,11 +157,11 @@ For **CUPED / CUPAC variance reduction** on `conversion_rate` or `arpu`:
 - **Single covariate (JSON):** include `covariate_sum`, `covariate_sum_squares`, and `outcome_covariate_sum` on every variant (using a strictly pre-experiment covariate `X`).
 - **Multiple covariates (JSON):** include `covariate_sums` (length-$p$ vector $\sum_i X_{i,j}$), `covariate_gram` (symmetric $p \times p$ matrix $\sum_i X_i X_i^\top$), and `outcome_covariate_sums` (length-$p$ vector $\sum_i Y_i X_{i,j}$) on every variant, plus optional top-level `covariate_names` (length-$p$ list of distinct non-empty strings for diagnostics). Single- and multi-covariate fields cannot be mixed in the same experiment.
 - **Row-level CSV/XLSX/stdin:** pass `--covariate-column <name|1-based-index>` for one covariate, or a comma-separated list (`--covariate-column pre_spend,pre_sessions` or `--covariate-column 3,4`) for multiple covariates. Add `--cuped-folds K` ($K \ge 2$, seeded by `--random-seed`) for K-fold cross-fitting to prevent overfitting with many covariates.
-- **Blank covariate cells (new users with no pre-period data):** a blank covariate cell is an error by default. Pass `--cuped-missing indicator` to keep those rows: `ablift` fills each blank with `0` and adds a 0/1 covariate `<column>_missing` marking the blanks of each covariate that has any (a covariate with no blank gets no indicator). With `--state`, the look where a covariate's first blank arrives adds its indicator without a `cuped_settings` mismatch: at the earlier looks that indicator would have been a constant 0, which CUPED gives no weight, so theta and the adjusted means are the ones those looks would have had with it (only the small-sample variance factor $(N - K)/(N - K - \text{rank})$ grows, by about $1/(N - K)$). From that look on, the state file expects the indicator. This is the missing-indicator method (Zhao & Ding, 2024): with the indicator in the model, the fill value does not change the in-sample estimate (with `--cuped-folds` it can, slightly, which is why the fill is fixed at 0), and like any CUPED adjustment the estimate is consistent as long as treatment does not change which users have a pre-period value. The covariate balance check tests the indicators too, so a missing rate that differs clearly between arms raises `covariate_imbalance`. Counts per covariate and arm are in `analysis_settings.input_interpretation.cuped_missing`. The same model by hand is `COALESCE(pre, 0)` plus `CASE WHEN pre IS NULL THEN 1 ELSE 0 END` as a second covariate.
+- **Blank covariate cells (new users with no pre-period data):** a blank covariate cell is an error by default. Pass `--cuped-missing indicator` to keep those rows: `abwise` fills each blank with `0` and adds a 0/1 covariate `<column>_missing` marking the blanks of each covariate that has any (a covariate with no blank gets no indicator). With `--state`, the look where a covariate's first blank arrives adds its indicator without a `cuped_settings` mismatch: at the earlier looks that indicator would have been a constant 0, which CUPED gives no weight, so theta and the adjusted means are the ones those looks would have had with it (only the small-sample variance factor $(N - K)/(N - K - \text{rank})$ grows, by about $1/(N - K)$). From that look on, the state file expects the indicator. This is the missing-indicator method (Zhao & Ding, 2024): with the indicator in the model, the fill value does not change the in-sample estimate (with `--cuped-folds` it can, slightly, which is why the fill is fixed at 0), and like any CUPED adjustment the estimate is consistent as long as treatment does not change which users have a pre-period value. The covariate balance check tests the indicators too, so a missing rate that differs clearly between arms raises `covariate_imbalance`. Counts per covariate and arm are in `analysis_settings.input_interpretation.cuped_missing`. The same model by hand is `COALESCE(pre, 0)` plus `CASE WHEN pre IS NULL THEN 1 ELSE 0 END` as a second covariate.
 
-`ablift` estimates a within-arm slope per arm (invariant to treatment effects, and never less precise than the unadjusted difference asymptotically, whatever the split), runs `fixed`, `sequential`, or `bayesian` inference on the CUPED-adjusted arm moments, reports diagnostics (`theta` for the control arm's slope, `theta_by_arm`, `r_squared`, `adjusted_r_squared`, `variance_reduction_pct` for the realised fall in the variance of the treatment-minus-control difference, `covariate_balance_p_value`, and per-covariate details when multivariate) in `analysis_settings.input_interpretation.cuped`, and flags `covariate_imbalance` if pre-experiment covariate balance fails (`p < 0.001`), which also makes an opted-in recommendation `investigate_data_quality`. It flags `covariate_leakage_suspected`, with the same effect on the recommendation, when a covariate copies the outcome column or the covariates explain at least 99% of the outcome's variance: pass only values measured before assignment, never the outcome column or anything the treatment could move (see [Covariate leakage check](methods.md#covariate-leakage-check)). See [CUPED and CUPAC variance reduction](methods.md#cuped-and-cupac-variance-reduction).
+`abwise` estimates a within-arm slope per arm (invariant to treatment effects, and never less precise than the unadjusted difference asymptotically, whatever the split), runs `fixed`, `sequential`, or `bayesian` inference on the CUPED-adjusted arm moments, reports diagnostics (`theta` for the control arm's slope, `theta_by_arm`, `r_squared`, `adjusted_r_squared`, `variance_reduction_pct` for the realised fall in the variance of the treatment-minus-control difference, `covariate_balance_p_value`, and per-covariate details when multivariate) in `analysis_settings.input_interpretation.cuped`, and flags `covariate_imbalance` if pre-experiment covariate balance fails (`p < 0.001`), which also makes an opted-in recommendation `investigate_data_quality`. It flags `covariate_leakage_suspected`, with the same effect on the recommendation, when a covariate copies the outcome column or the covariates explain at least 99% of the outcome's variance: pass only values measured before assignment, never the outcome column or anything the treatment could move (see [Covariate leakage check](methods.md#covariate-leakage-check)). See [CUPED and CUPAC variance reduction](methods.md#cuped-and-cupac-variance-reduction).
 
-Guardrails (`ablift example-input` prints a full multi-metric example). Statistical guardrails and secondary metrics accept an optional `sequential_tau` (sequential mode only; see Sequential defaults above); threshold guardrails do not:
+Guardrails (`abwise example-input` prints a full multi-metric example). Statistical guardrails and secondary metrics accept an optional `sequential_tau` (sequential mode only; see Sequential defaults above); threshold guardrails do not:
 
 - **Statistical per-variant guardrail** (recommended, especially for A/B/n tests): evaluates each treatment arm against control using the active inference method (`bayesian`, `sequential`, or `fixed`) so noisy small-sample fluctuations do not falsely block shipping, and a guardrail failure on one variant does not block shipping another winning variant. `visitors` and `is_control` are inherited from matching primary `variants` when omitted:
 
@@ -267,9 +267,9 @@ Sequential ARPU example (re-run it on cumulative data whenever new data arrives)
 
 ## CSV/XLSX input
 
-By default `ablift analyze` reads CSV and XLSX files using **positional columns**: column names are ignored, column order determines the role. The first row must be a header row. In `.xlsx`/`.xlsm` files, `--sheet` names the worksheet to read. Without it, ablift reads the only sheet that has data; a workbook with more than one such sheet is an input error (exit code 1) that lists their names, since the tab that was active when the file was saved is not a reliable choice. A header row or a note counts as data and so does a hidden sheet; chart sheets and sheets with only formatting or blank text do not. For wide exports with extra columns, name the columns you need with [`--columns`](#named-columns-for-wide-exports) instead. When a positional read fails because a column such as `variant` or `user_id` holds names where a number belongs, the error says the columns were read by position, and when the header names the variant and outcome columns, with or without a unit (for example `user_id,variant,converted`), it suggests the `--columns` mapping to rerun with. A row-level table with an extra text column (such as `country`) gets the same suggestion.
+By default `abwise analyze` reads CSV and XLSX files using **positional columns**: column names are ignored, column order determines the role. The first row must be a header row. In `.xlsx`/`.xlsm` files, `--sheet` names the worksheet to read. Without it, abwise reads the only sheet that has data; a workbook with more than one such sheet is an input error (exit code 1) that lists their names, since the tab that was active when the file was saved is not a reliable choice. A header row or a note counts as data and so does a hidden sheet; chart sheets and sheets with only formatting or blank text do not. For wide exports with extra columns, name the columns you need with [`--columns`](#named-columns-for-wide-exports) instead. When a positional read fails because a column such as `variant` or `user_id` holds names where a number belongs, the error says the columns were read by position, and when the header names the variant and outcome columns, with or without a unit (for example `user_id,variant,converted`), it suggests the `--columns` mapping to rerun with. A row-level table with an extra text column (such as `country`) gets the same suggestion.
 
-Each header must be distinct (blank header cells may repeat if the extra columns are empty), and in CSV every row must have one cell per header, so an unquoted comma (such as a thousands separator in `50,000`) cannot drop or shift a cell. A repeated header, or a row with too many or too few cells, exits with code 1; the row error names its line. Quote any cell that contains a comma. These rules also apply to `ablift duration --input` and `ablift did`.
+Each header must be distinct (blank header cells may repeat if the extra columns are empty), and in CSV every row must have one cell per header, so an unquoted comma (such as a thousands separator in `50,000`) cannot drop or shift a cell. A repeated header, or a row with too many or too few cells, exits with code 1; the row error names its line. Quote any cell that contains a comma. These rules also apply to `abwise duration --input` and `abwise did`.
 
 CSV files and piped CSV must be UTF-8 (in Excel, save as "CSV UTF-8 (Comma delimited)") and comma-separated, with the header on line 1. A UTF-16 or Windows-1252 file, a semicolon-, tab- or pipe-separated header, `#` comment lines, and a JSON document read as CSV each exit with code 1 and a message that names the problem and how to re-save the file.
 
@@ -290,7 +290,7 @@ A numeric cell holds a plain decimal, with an optional sign and exponent: `1200`
 Notes:
 - `is_control` is an optional boolean column anywhere after column 3. If its header contains "control", values may be `true`/`false`, `yes`/`no` or `1`/`0`. Under any other header it must use words (`true`/`false`, `yes`/`no`), with at least one of each, because a numeric 0/1 column could be a real metric. Without it, the variant named `control` (any case) is the control, or the first row when no variant has that name.
 - A single revenue column without sum of squares is rejected with a clear error, because variance cannot be estimated. Add `revenue_sum_squares`, or provide row-level data.
-- For a 4-column positional table (`name, visitors, revenue_sum, revenue_sum_squares [, is_control]`), if a header names a different recognized role (for example `conversions` in the `revenue_sum` slot, or swapped `revenue_sum`/`revenue_sum_squares`), `ablift` exits 1 and suggests `--columns` instead of silently reading it as ARPU. Matching headers and generic/unrecognized headers continue to work by position.
+- For a 4-column positional table (`name, visitors, revenue_sum, revenue_sum_squares [, is_control]`), if a header names a different recognized role (for example `conversions` in the `revenue_sum` slot, or swapped `revenue_sum`/`revenue_sum_squares`), `abwise` exits 1 and suggests `--columns` instead of silently reading it as ARPU. Matching headers and generic/unrecognized headers continue to work by position.
 - Any other number of metric columns is an error.
 
 ### Row-level input (one row per observation)
@@ -300,7 +300,7 @@ Notes:
 | variant name | outcome | is_control (boolean) |
 
 - Without `--primary-metric`, outcomes that are all 0/1 are analysed as `conversion_rate` (the tool counts visitors and conversions per variant), and any other numbers as `arpu`, computed exactly from the rows (`revenue_sum` and `revenue_sum_squares` per variant).
-- A requested `--primary-metric` (or `primary_metric` in `[tool.ablift]`) is always honoured, so `--primary-metric arpu` analyses a count such as orders per user as a mean even on an early look where every value is 0 or 1. Pin it this way with `--state`, whose state file rejects a later switch of metric.
+- A requested `--primary-metric` (or `primary_metric` in `[tool.abwise]`) is always honoured, so `--primary-metric arpu` analyses a count such as orders per user as a mean even on an early look where every value is 0 or 1. Pin it this way with `--state`, whose state file rejects a later switch of metric.
 - `--primary-metric conversion_rate` on outcomes other than 0/1 is a usage error (exit code 2).
 - A row whose outcome cell is blank (empty or only spaces), or for row-level ratio whose numerator or denominator is blank, is skipped on every metric: a blank is unmeasured, not `0`, so counting it as a non-converter would pull a rate toward zero. The skipped rows are not visitors, so the SRM check counts only the rows used (blanks concentrated in one arm can also raise `srm_detected`). A stratum with no row left is dropped, and an arm with no row left is an input error. Text such as `NULL`, `None` or `nan` is not blank: it is an error, unlike in a `unit` column. `analysis_settings.input_interpretation.blank_outcomes` gives the count per variant (`{"control": 3, "treatment": 0}`), `analysis_settings.input_interpretation.blank_outcome_check` reports the 2xK Pearson chi-square test of whether the blank rate differs across arms at `p < 0.001` (`passed`, `p_value`, `chi2_statistic`, `degrees_of_freedom`, `threshold`, `blank_counts`, `total_rows`, `blank_rates`), `risk_flags` gets `blank_outcomes`, and the report's Data Quality section prints the counts and balance test. `blank_outcomes` alone is diagnostic and does not gate; when the blank rate differs across arms (`p < 0.001`), `blank_outcome_imbalance` is added to `risk_flags`, gates `--recommend` to `investigate_data_quality`, and fails `--aa`. To count a blank as `0`, fill it before analysis (`COALESCE(outcome, 0)`). A blank covariate cell is a different case: see `--cuped-missing` above.
 - With `--primary-metric quantile --quantile Q` (and `--method fixed`) the analysis compares each arm's sample `Q`-quantile of the outcome instead. It cannot be combined with `--covariate-column`, `--stratum-column`, `--winsorize`, or `--bootstrap-samples`, and an aggregated table is an error.
@@ -309,12 +309,12 @@ Notes:
 
 ### Named columns for wide exports
 
-Warehouse and BI exports usually carry more columns than an analysis needs, such as `experiment_id, dt, country, variant_name, exposed_users, converters, revenue_sum`. Pass `--columns role=header,...` to say which header plays which role. `ablift` then reads only the mapped columns, in the positional order of the layout they describe, and ignores every other column, so the column order in the file no longer matters:
+Warehouse and BI exports usually carry more columns than an analysis needs, such as `experiment_id, dt, country, variant_name, exposed_users, converters, revenue_sum`. Pass `--columns role=header,...` to say which header plays which role. `abwise` then reads only the mapped columns, in the positional order of the layout they describe, and ignores every other column, so the column order in the file no longer matters:
 
 ```bash
-ablift analyze examples/warehouse_export.csv --method sequential \
+abwise analyze examples/warehouse_export.csv --method sequential \
   --columns variant=variant_name,visitors=exposed_users,conversions=converters,is_control=is_control
-ablift analyze examples/warehouse_export.csv --method sequential \
+abwise analyze examples/warehouse_export.csv --method sequential \
   --columns variant=variant_name,visitors=exposed_users,revenue_sum=revenue_sum,revenue_sum_squares=revenue_sum_squares
 ```
 
@@ -346,24 +346,24 @@ Rules:
 
 To run [stratified analysis and interaction tests](methods.md#stratified-analysis-and-interaction-tests) across 2 or more disjoint subgroups:
 
-- **CSV/XLSX (row-level or aggregated):** pass `--stratum-column NAME` (header name or 1-based column index) on positional tables, or map `stratum=HEADER` inside `--columns`. For aggregated tables, provide one row per `(stratum, variant)` pair (the stratum column may appear first or anywhere else in the table); `ablift` sums across strata to form the pooled totals automatically:
+- **CSV/XLSX (row-level or aggregated):** pass `--stratum-column NAME` (header name or 1-based column index) on positional tables, or map `stratum=HEADER` inside `--columns`. For aggregated tables, provide one row per `(stratum, variant)` pair (the stratum column may appear first or anywhere else in the table); `abwise` sums across strata to form the pooled totals automatically:
 
 ```bash
 printf 'segment,variant,visitors,conversions\nmobile,control,5000,200\nmobile,treatment,5000,260\ndesktop,control,5000,400\ndesktop,treatment,5000,410\n' \
-  | ablift analyze - --method fixed --stratum-column segment
+  | abwise analyze - --method fixed --stratum-column segment
 ```
 
-- **JSON input:** provide a top-level `strata` array of `{"name": "...", "variants": [...]}` objects (at least 2 strata with unique non-empty names, each containing the same variant names and control arm). Top-level `variants` may be omitted and will be aggregated by summing across strata; if both `variants` and `strata` are provided, `ablift` verifies that top-level totals match the summed strata and raises an error on mismatch:
+- **JSON input:** provide a top-level `strata` array of `{"name": "...", "variants": [...]}` objects (at least 2 strata with unique non-empty names, each containing the same variant names and control arm). Top-level `variants` may be omitted and will be aggregated by summing across strata; if both `variants` and `strata` are provided, `abwise` verifies that top-level totals match the summed strata and raises an error on mismatch:
 
 ```bash
 printf '{"method":"fixed","strata":[{"name":"mobile","variants":[{"name":"control","visitors":5000,"conversions":200,"is_control":true},{"name":"treatment","visitors":5000,"conversions":260,"is_control":false}]},{"name":"desktop","variants":[{"name":"control","visitors":5000,"conversions":400,"is_control":true},{"name":"treatment","visitors":5000,"conversions":410,"is_control":false}]}]}\n' \
-  | ablift analyze -
+  | abwise analyze -
 ```
 
 - `--stratum-column` is rejected on JSON inputs (use top-level `strata` instead) and cannot be combined with `--state`, `--covariate-column`, `--cuped-folds`, `--winsorize`, or `--bootstrap-samples` (exit code 2).
 - Every pair of strata gets an interaction contrast per treatment, so `strata × (strata − 1) / 2 × treatments` may not exceed 50,000 (at most 316 strata with one treatment, or 141 with five); more exits `1`. Merge strata into broader groups, and check that a `--stratum-column` holds a low-cardinality segment such as platform or country, not a unit ID.
 
-`ablift duration` does not take `--columns`: its input is a one-row table whose columns are already named (see [Duration planning](duration.md)).
+`abwise duration` does not take `--columns`: its input is a one-row table whose columns are already named (see [Duration planning](duration.md)).
 
 The JSON output records what was detected in `analysis_settings.input_interpretation`:
 
@@ -383,9 +383,9 @@ The JSON output records what was detected in `analysis_settings.input_interpreta
 
 `control_source` says how the control was chosen: `is_control_column`, `variant_name` (a variant named `control`) or `first_variant`. With `first_variant`, `control_inferred` is added to `risk_flags`: check that `control_variant` really is your control, or add an `is_control` column.
 
-### Panel input (`ablift did`)
+### Panel input (`abwise did`)
 
-`ablift did` reads its own long-format table, one row per unit (region, store, market) and period, from CSV, XLSX or CSV on stdin:
+`abwise did` reads its own long-format table, one row per unit (region, store, market) and period, from CSV, XLSX or CSV on stdin:
 
 | Role | Meaning |
 |---|---|
@@ -399,7 +399,7 @@ Columns with these names are used as they are; map other headers with `--columns
 The [leave-one-out check](methods.md#difference-in-differences-for-geo-and-switchback-panels) refits the panel once per unit, so its work grows with units² × periods. A panel over 1,000,000,000 (about 3,200 units over 100 periods, or 1,001 units over 1,000 periods) exits `1`, with or without `--validate-only`, whatever its treatment schedule: aggregate units into larger clusters or periods into coarser ones.
 
 ```bash
-ablift did examples/geo_panel.csv --columns unit=region,period=week,outcome=sales,treated=live
+abwise did examples/geo_panel.csv --columns unit=region,period=week,outcome=sales,treated=live
 ```
 
 Add `--validate-only` to check the panel and its [pre-flight diagnostics](methods.md#difference-in-differences-for-geo-and-switchback-panels) without estimating the effect, `--report report.md` for a Markdown summary beside the JSON, or `--text` to print the summary to stdout instead of the JSON.
@@ -421,53 +421,53 @@ Add `--validate-only` to check the panel and its [pre-flight diagnostics](method
 
 ## Stdin input
 
-`ablift analyze` takes a positional `INPUT` path (or `--input` as an alias, not both). Pass `-` to read stdin; `ablift duration`, `ablift srm` and `ablift did` take the same positional `INPUT` or `-`. Stdin is never read unless you ask for it with `-`, so a caller whose stdin is an open pipe (common for agents and CI jobs) gets an immediate usage error instead of a hang:
+`abwise analyze` takes a positional `INPUT` path (or `--input` as an alias, not both). Pass `-` to read stdin; `abwise duration`, `abwise srm` and `abwise did` take the same positional `INPUT` or `-`. Stdin is never read unless you ask for it with `-`, so a caller whose stdin is an open pipe (common for agents and CI jobs) gets an immediate usage error instead of a hang:
 
 ```bash
 # Analyze a file using the positional INPUT argument
-ablift analyze examples/checkout_test.csv --method sequential
+abwise analyze examples/checkout_test.csv --method sequential
 
 # Analyze piped JSON or CSV with '-' (format auto-detected)
-ablift example-input | ablift analyze - --method sequential
-cat examples/conversion_multivariant.csv | ablift analyze - --method sequential
+abwise example-input | abwise analyze - --method sequential
+cat examples/conversion_multivariant.csv | abwise analyze - --method sequential
 
 # Explicit --input - and --input-format still work
-cat examples/conversion_multivariant.csv | ablift analyze --input - --input-format csv --method sequential
+cat examples/conversion_multivariant.csv | abwise analyze --input - --input-format csv --method sequential
 
 # Plan duration from piped JSON or CSV (auto-detected if --input-format is omitted)
-echo '{"method": "sequential", "baseline_rate": 0.04, "relative_mde": 0.05, "daily_traffic": 50000}' | ablift duration -
-cat examples/duration_inputs.csv | ablift duration - --input-format csv
+echo '{"method": "sequential", "baseline_rate": 0.04, "relative_mde": 0.05, "daily_traffic": 50000}' | abwise duration -
+cat examples/duration_inputs.csv | abwise duration - --input-format csv
 
 # Check a split from piped JSON
-echo '{"visitors": [50000, 48500]}' | ablift srm -
+echo '{"visitors": [50000, 48500]}' | abwise srm -
 
-# Starter inputs for the other commands (ablift example-input TARGET)
-ablift example-input duration | ablift duration -
-ablift example-input srm | ablift srm -
-ablift example-input did | ablift did -
+# Starter inputs for the other commands (abwise example-input TARGET)
+abwise example-input duration | abwise duration -
+abwise example-input srm | abwise srm -
+abwise example-input did | abwise did -
 ```
 
 Notes:
 - When reading stdin in `analyze` or `duration`, omitting `--input-format` auto-detects JSON when the trimmed input starts with `{` or `[`, and treats other input as CSV. For piped CSV in `analyze`, `experiment_name` defaults to `"stdin"` unless `--experiment-name` is passed.
-- Running `ablift analyze` with no `INPUT` / `--input` exits with code 2, even when data is piped in (pass `-` to read it). Passing both a positional `INPUT` and `--input` also exits with code 2.
+- Running `abwise analyze` with no `INPUT` / `--input` exits with code 2, even when data is piped in (pass `-` to read it). Passing both a positional `INPUT` and `--input` also exits with code 2.
 - With `-`, empty or whitespace-only stdin is an input error (exit code 1, `Stdin input is empty.`).
 - `--input-format {json,csv}` can also be used with file paths when the extension does not indicate the format.
 - `--sheet` is only valid for `.xlsx`/`.xlsm` files and is rejected with exit code 2 on stdin.
 
 ## Reusable project config
 
-Use `[tool.ablift]` in `pyproject.toml` (read from the current directory) when you want one decision policy and one set of inference settings reused across analyses in the project. `ablift analyze` reads all analysis defaults; `ablift duration` and `ablift power` read only the optional `cuped_r_squared` planning default (which `analyze` ignores). All three check the whole table the same way (the other commands do not read it): a file that does not parse, a `tool` or `tool.ablift` that is not a table, an unknown key (a typo such as `methd`), or a value of the wrong TOML type exits `1` with an error naming the file and the key. Pass `--no-config` (on `analyze`, `duration` and `power`) to run without the file.
+Use `[tool.abwise]` in `pyproject.toml` (read from the current directory) when you want one decision policy and one set of inference settings reused across analyses in the project. `abwise analyze` reads all analysis defaults; `abwise duration` and `abwise power` read only the optional `cuped_r_squared` planning default (which `analyze` ignores). All three check the whole table the same way (the other commands do not read it): a file that does not parse, a `tool` or `tool.abwise` that is not a table, an unknown key (a typo such as `methd`), or a value of the wrong TOML type exits `1` with an error naming the file and the key. Pass `--no-config` (on `analyze`, `duration` and `power`) to run without the file.
 
 The keys and the value types they take are `experiment_name`, `method`, `primary_metric`, `correction`, `secondary_correction`, `cuped_missing`, `covariate_column` and `stratum_column` (strings); `alpha`, `quantile`, `sequential_tau`, `winsorize` and `cuped_r_squared` (numbers); `samples`, `random_seed`, `cuped_folds` and `bootstrap_samples` (integers); `winsorize_covariates` (boolean); `guardrails` and `secondary_metrics` (arrays); `priors` and `decision_policy` (tables); `rope` and `expected_split` (array or table); `relative_rope` (array); `non_inferiority_margin` (number); and `columns` (string or table). Each value is then checked the way the same field in a JSON input or CLI flag is.
 
 ```toml
-[tool.ablift]
+[tool.abwise]
 method = "bayesian"
 primary_metric = "conversion_rate"
 samples = 50000
 random_seed = 7
 
-[tool.ablift.decision_policy]
+[tool.abwise.decision_policy]
 enabled = true
 bayes_prob_beats_control = 0.95
 max_expected_loss = 0.001
@@ -478,7 +478,7 @@ For metrics on very different scales (a 0.03% funnel next to a $120 ARPU), set `
 A table of column roles makes `--columns` the project default for CSV/XLSX input. It may also be a string in the `--columns` format (`columns = "variant=arm,outcome=revenue"`). JSON input ignores it, and `--columns` on the command line replaces it whole rather than merging roles. To read a file positionally despite a configured mapping, pass `--no-config`, the only way to bypass it:
 
 ```toml
-[tool.ablift.columns]
+[tool.abwise.columns]
 variant = "variant_name"
 visitors = "exposed_users"
 conversions = "converters"
@@ -487,25 +487,25 @@ conversions = "converters"
 Precedence is:
 - CLI flags
 - input file
-- `pyproject.toml` `[tool.ablift]`
+- `pyproject.toml` `[tool.abwise]`
 - built-in defaults
 
-Method-scoped config values (`samples`, `random_seed`, `priors`, `sequential_tau`, `correction`, `secondary_correction`, and the `decision_policy` thresholds `bayes_prob_beats_control`, `max_expected_loss` and `max_relative_expected_loss`) only apply to runs of the method that uses them, so a project config tuned for Bayesian runs does not block `--method sequential` or `--method fixed`. A `[tool.ablift.decision_policy]` that turns recommendations on exits `1` under `group-sequential`, naming the file: pass `--no-recommend` or `--no-config`.
+Method-scoped config values (`samples`, `random_seed`, `priors`, `sequential_tau`, `correction`, `secondary_correction`, and the `decision_policy` thresholds `bayes_prob_beats_control`, `max_expected_loss` and `max_relative_expected_loss`) only apply to runs of the method that uses them, so a project config tuned for Bayesian runs does not block `--method sequential` or `--method fixed`. A `[tool.abwise.decision_policy]` that turns recommendations on exits `1` under `group-sequential`, naming the file: pass `--no-recommend` or `--no-config`.
 
-A project config may define both `[tool.ablift.priors.beta]` and `[tool.ablift.priors.nig]` alongside per-metric `[tool.ablift.rope]` tables. `ablift` selects only the config entries that match the active Bayesian metric and unit: `[tool.ablift.priors.beta]` for unadjusted `conversion_rate`, `[tool.ablift.priors.nig]` for `arpu` (raw or CUPED ARPU), and neither for `ratio` or CUPED `conversion_rate` (because currency-scale ARPU priors do not match 0–1 proportions; pass explicit JSON `priors.nig` or `--prior-nig` for CUPED `conversion_rate`). A flat `rope = [low, high]` list in `[tool.ablift]` applies only when the active metric matches the config's `primary_metric` (defaulting to `conversion_rate`); use `[tool.ablift.rope]` keyed by `conversion_rate`, `arpu`, and/or `ratio` when a project mixes metrics. Explicit `priors` or `rope` in a JSON input file or `--prior-beta` / `--prior-nig` / `--rope` on the CLI replace the project config's values whole and are strictly validated against the active metric family:
+A project config may define both `[tool.abwise.priors.beta]` and `[tool.abwise.priors.nig]` alongside per-metric `[tool.abwise.rope]` tables. `abwise` selects only the config entries that match the active Bayesian metric and unit: `[tool.abwise.priors.beta]` for unadjusted `conversion_rate`, `[tool.abwise.priors.nig]` for `arpu` (raw or CUPED ARPU), and neither for `ratio` or CUPED `conversion_rate` (because currency-scale ARPU priors do not match 0–1 proportions; pass explicit JSON `priors.nig` or `--prior-nig` for CUPED `conversion_rate`). A flat `rope = [low, high]` list in `[tool.abwise]` applies only when the active metric matches the config's `primary_metric` (defaulting to `conversion_rate`); use `[tool.abwise.rope]` keyed by `conversion_rate`, `arpu`, and/or `ratio` when a project mixes metrics. Explicit `priors` or `rope` in a JSON input file or `--prior-beta` / `--prior-nig` / `--rope` on the CLI replace the project config's values whole and are strictly validated against the active metric family:
 
 ```toml
-[tool.ablift.priors.beta]
+[tool.abwise.priors.beta]
 alpha_prior = 2.0
 beta_prior = 18.0
 
-[tool.ablift.priors.nig]
+[tool.abwise.priors.nig]
 mu0 = 10.0
 kappa0 = 1.0
 alpha0 = 2.0
 beta0 = 50.0
 
-[tool.ablift.rope]
+[tool.abwise.rope]
 conversion_rate = [-0.005, 0.005]
 arpu = [-0.5, 0.5]
 ```
@@ -513,12 +513,12 @@ arpu = [-0.5, 0.5]
 CLI overrides for Bayesian priors and ROPE:
 
 ```bash
-ablift analyze examples/checkout_test.csv --method bayesian --prior-beta 2,18 --rope 0.005
-ablift analyze examples/arpu_bayesian.csv --method bayesian --prior-nig 10,1,2,50 --rope=-0.25,0.25
+abwise analyze examples/checkout_test.csv --method bayesian --prior-beta 2,18 --rope 0.005
+abwise analyze examples/arpu_bayesian.csv --method bayesian --prior-nig 10,1,2,50 --rope=-0.25,0.25
 ```
 
-Every `analyze` output records the file that was applied in `analysis_settings.config_source` (its absolute path, or `null` when no `[tool.ablift]` table was found); `duration` and `power` report it as top-level `config_source`. Pass `--no-config` to ignore `pyproject.toml` entirely, for example when running from a directory whose project config is not meant for this analysis:
+Every `analyze` output records the file that was applied in `analysis_settings.config_source` (its absolute path, or `null` when no `[tool.abwise]` table was found); `duration` and `power` report it as top-level `config_source`. Pass `--no-config` to ignore `pyproject.toml` entirely, for example when running from a directory whose project config is not meant for this analysis:
 
 ```bash
-ablift analyze --input examples/checkout_test.csv --no-config --method sequential
+abwise analyze --input examples/checkout_test.csv --no-config --method sequential
 ```

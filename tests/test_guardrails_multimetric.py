@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from ablift.engine import analyze, parse_payload
+from abwise.engine import analyze, parse_payload
 
 
 def bayes_only(method, **settings):

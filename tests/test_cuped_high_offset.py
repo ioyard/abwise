@@ -18,10 +18,10 @@ import statsmodels.api as sm
 from click.testing import CliRunner
 from scipy import stats as scipy_stats
 
-from ablift.cli import cli
-from ablift.connectors import build_payload_from_rows
-from ablift.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
-from ablift.reporting import build_markdown_report
+from abwise.cli import cli
+from abwise.connectors import build_payload_from_rows
+from abwise.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
+from abwise.reporting import build_markdown_report
 
 ARMS = ("control", "treatment")
 OFFSETS = (1e9, 1e11)

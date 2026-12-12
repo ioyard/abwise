@@ -6,7 +6,7 @@ Reference values are computed with numpy from the per-user values the aggregates
 import numpy as np
 import pytest
 
-from ablift.stats import sum_of_squares_is_feasible
+from abwise.stats import sum_of_squares_is_feasible
 
 
 def _aggregates(values: np.ndarray) -> tuple[int, float, float]:

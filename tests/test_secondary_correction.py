@@ -17,10 +17,10 @@ import pytest
 from click.testing import CliRunner
 from statsmodels.stats.multitest import multipletests
 
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload, validate_input
-from ablift.models import AnalysisResult, ComparisonResult
-from ablift.stats import e_value_threshold
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload, validate_input
+from abwise.models import AnalysisResult, ComparisonResult
+from abwise.stats import e_value_threshold
 
 ALPHA = 0.05
 VISITORS = 20_000
@@ -172,7 +172,7 @@ def test_project_config_applies_and_bayesian_runs_ignore_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[tool.ablift]\nsecondary_correction = "bh"\n')
+    (tmp_path / "pyproject.toml").write_text('[tool.abwise]\nsecondary_correction = "bh"\n')
     (tmp_path / "in.json").write_text(json.dumps(payload("fixed")))
     runner = CliRunner()
     fixed = runner.invoke(cli, ["analyze", "in.json"])

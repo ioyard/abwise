@@ -1,10 +1,10 @@
 cff-version: 1.2.0
-message: If you use ablift in research or a publication, please cite it as below.
-title: "ablift: an A/B testing maths toolkit for agents and pipelines"
+message: If you use abwise in research or a publication, please cite it as below.
+title: "abwise: an A/B testing maths toolkit for agents and pipelines"
 type: software
 authors:
   - name: Fabio-RibeiroB
-repository-code: https://github.com/ablift/ablift
+repository-code: https://github.com/ioyard/abwise
 license: MIT
 keywords:
   - ab-testing
