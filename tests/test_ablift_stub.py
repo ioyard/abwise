@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -26,9 +27,11 @@ def test_stub_wheel_installs_a_command_that_points_to_abwise(tmp_path):
 
     venv = tmp_path / "venv"
     subprocess.run(["uv", "venv", "-q", str(venv)], check=True)
-    py = venv / "bin" / "python"
-    subprocess.run(["uv", "pip", "install", "-q", "--python", str(py), str(wheel)], check=True)
-    run = subprocess.run([str(venv / "bin" / "ablift"), "analyze"], capture_output=True, text=True)
+    subprocess.run(["uv", "pip", "install", "-q", "--python", str(venv), str(wheel)], check=True)
+    scripts = venv / ("Scripts" if sys.platform == "win32" else "bin")
+    command = shutil.which("ablift", path=str(scripts))
+    assert command is not None
+    run = subprocess.run([command, "analyze"], capture_output=True, text=True)
     assert run.returncode == 1
     assert run.stdout == ""
     assert "uv tool install abwise" in run.stderr
