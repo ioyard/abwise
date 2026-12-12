@@ -1179,7 +1179,7 @@ def render(data: dict[str, Any]) -> str:
         "at 5,000 per arm.",
         "",
         "The rules were posted on [issue #395]"
-        "(https://github.com/ablift/ablift/issues/395#issuecomment-7581001741) before any run. "
+        "(https://github.com/ioyard/abwise/issues/395#issuecomment-7581001741) before any run. "
         f"Only bins with at least {MIN_JUDGED_RUNS} runs are judged. For the matched-prior "
         "row, the observed win rate in each judged bin must be within three Monte Carlo SEs of "
         "the bin's mean reported probability `m`, with the SE taken at `m`: "
@@ -1187,7 +1187,7 @@ def render(data: dict[str, Any]) -> str:
         "the time. For both multiplicative rows, the observed win rate in each judged bin must "
         f"be within `max(3 SE, {MODEL_ERROR_FLOOR})` of the bin's mean posted baseline `b`, "
         "with the SE taken at `b`. The additive row's rule, [posted on issue #434]"
-        "(https://github.com/ablift/ablift/issues/434#issuecomment-7603109437) before its run, "
+        "(https://github.com/ioyard/abwise/issues/434#issuecomment-7603109437) before its run, "
         "is the same against the corrected baseline. The "
         f"{MODEL_ERROR_FLOOR} floor is the smallest model error worth "
         "acting on. At 0.95 it means 7% wrong calls instead of 5%, which is 40% more. No row "

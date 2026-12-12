@@ -169,8 +169,8 @@ def _slug(heading: str) -> str:
 
 
 REPO_URL = re.compile(
-    r"https://(?:github\.com/ablift/ablift/blob/main|"
-    r"raw\.githubusercontent\.com/ablift/ablift/main)/"
+    r"https://(?:github\.com/ioyard/abwise/blob/main|"
+    r"raw\.githubusercontent\.com/ioyard/abwise/main)/"
 )
 
 
@@ -183,7 +183,7 @@ def test_readme_links_work_on_pypi() -> None:
     ]
     assert not relative, (
         "README.md has relative links that break on PyPI; use "
-        "https://github.com/ablift/ablift/blob/main/<path> (or raw.githubusercontent "
+        "https://github.com/ioyard/abwise/blob/main/<path> (or raw.githubusercontent "
         f"for images): {relative}"
     )
 
@@ -354,14 +354,14 @@ def test_release_pins_readme_links_to_the_tag() -> None:
 
     readme = README.read_text(encoding="utf-8")
     pinned = pin(readme, "v9.9.9")
-    assert "ablift/ablift/blob/main/" in readme
-    assert not re.search(r"ablift/ablift/(?:(?:blob|tree)/)?main/", pinned)
-    assert "raw.githubusercontent.com/ablift/ablift/v9.9.9/docs/banner-dark.svg" in pinned
-    assert "raw.githubusercontent.com/ablift/ablift/v9.9.9/docs/banner-light.svg" in pinned
+    assert "ioyard/abwise/blob/main/" in readme
+    assert not re.search(r"ioyard/abwise/(?:(?:blob|tree)/)?main/", pinned)
+    assert "raw.githubusercontent.com/ioyard/abwise/v9.9.9/docs/banner-dark.svg" in pinned
+    assert "raw.githubusercontent.com/ioyard/abwise/v9.9.9/docs/banner-light.svg" in pinned
     assert "astral-sh/ruff/main/" in pinned  # other repos' links are left alone
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "/tree/main/docs" in project
-    assert not re.search(r"ablift/ablift/(?:blob|tree)/main/", pin(project, "v9.9.9"))
+    assert not re.search(r"ioyard/abwise/(?:blob|tree)/main/", pin(project, "v9.9.9"))
     workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     pin_step = workflow.index("scripts/pin_readme_links.py")
     assert pin_step < workflow.index("uv build"), "pin the README before building"
