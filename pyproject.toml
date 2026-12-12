@@ -58,6 +58,7 @@ Issues = "https://github.com/ioyard/abwise/issues"
 
 [project.scripts]
 abwise = "abwise.cli:cli"
+ablift = "abwise.cli:cli"  # deprecated alias, removed in 2.0
 
 [tool.uv]
 default-groups = ["test", "lint"]
