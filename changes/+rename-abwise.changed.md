@@ -1,0 +1,1 @@
+ablift is now abwise: install with `uv tool install abwise`, and rename `[tool.ablift]` in `pyproject.toml` to `[tool.abwise]`. If you installed ablift, run `uv tool uninstall ablift` first. The `ablift` package on PyPI now only points here.

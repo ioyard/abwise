@@ -4,16 +4,19 @@ name: Release
 # PyPI publishing uses trusted publishing (OIDC): no API token is stored in the repo.
 # One-time setup on pypi.org: add a trusted publisher for this repository with
 # workflow "release.yml" and environment "pypi".
+# A tag like ablift-v1.0.1 instead publishes packaging/ablift-stub, the old name's
+# placeholder that only points to abwise; the ablift project on PyPI needs the same publisher.
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "ablift-v*"]
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -128,3 +131,22 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \
             --notes-file notes.md "${flags[@]}"
+
+  publish-ablift-stub:
+    if: startsWith(github.ref_name, 'ablift-v')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ablift/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Check tag matches the stub version
+        run: |
+          version=$(grep -m1 '^version' packaging/ablift-stub/pyproject.toml | cut -d'"' -f2)
+          test "ablift-v$version" = "$GITHUB_REF_NAME"
+      - name: Build the stub
+        run: uv build --out-dir dist packaging/ablift-stub
+      - uses: pypa/gh-action-pypi-publish@release/v1
