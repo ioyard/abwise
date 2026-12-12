@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ioyard/abwise/main/docs/banner-dark.svg">
-    <img src="https://raw.githubusercontent.com/ioyard/abwise/main/docs/banner-light.svg" alt="ablift: A/B test statistics in one CLI, built for agents and pipelines. Install with uv tool install ablift" width="440">
+    <img src="https://raw.githubusercontent.com/ioyard/abwise/main/docs/banner-light.svg" alt="abwise: A/B test statistics in one CLI, built for agents and pipelines. Install with uv tool install ablift" width="440">
   </picture>
 </p>
 

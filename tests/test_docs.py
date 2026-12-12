@@ -313,8 +313,11 @@ def test_readme_demo_output_matches_current_cli_output() -> None:
 def test_readme_banner_matches_make_banner() -> None:
     """The README serves docs/banner-{dark,light}.svg; regenerate them with scripts/make_banner.py."""
     sys.path.insert(0, str(ROOT / "scripts"))
-    from make_banner import ALT, BANNERS, render
+    from make_banner import ALT, BANNERS, LOGO, render, render_logo
 
+    assert LOGO.read_text(encoding="utf-8") == render_logo(), (
+        "docs/logo.svg is stale: run `uv run python scripts/make_banner.py`"
+    )
     for theme, path in BANNERS.items():
         assert path.read_text(encoding="utf-8") == render(theme), (
             f"{path.name} is stale: run `uv run python scripts/make_banner.py`"
