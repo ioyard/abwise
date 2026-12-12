@@ -1,1 +1,1 @@
-ablift is now abwise: install with `uv tool install abwise`, and rename `[tool.ablift]` in `pyproject.toml` to `[tool.abwise]`. If you installed ablift, run `uv tool uninstall ablift` first. The `ablift` package on PyPI now only points here.
+ablift is now abwise, at https://github.com/ioyard/abwise (old `ablift/ablift` links redirect). Install with `uv tool install abwise` and rename `[tool.ablift]` in `pyproject.toml` to `[tool.abwise]`. If you installed ablift, run `uv tool uninstall ablift` first. The `ablift` package now only points here.
