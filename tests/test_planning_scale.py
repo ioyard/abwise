@@ -11,13 +11,13 @@ from typing import Any
 
 import pytest
 
-from ablift.planning import (
+from abwise.planning import (
     _msprt_power_for_variance,
     fixed_horizon_duration_arpu,
     sequential_duration_arpu,
     sequential_duration_conversion,
 )
-from ablift.power import power_analysis
+from abwise.power import power_analysis
 
 SCALES = [1e-160, 1e160]
 
@@ -102,7 +102,7 @@ def test_arpu_power_is_unit_free_and_finite(method, scale):
 def _cli(*args: str):
     from click.testing import CliRunner
 
-    from ablift.cli import cli
+    from abwise.cli import cli
 
     return CliRunner().invoke(cli, list(args))
 
@@ -155,7 +155,7 @@ def test_alpha_near_one_does_not_cancel_the_boundary():
 def test_boundary_satisfies_the_mixture_likelihood_ratio(alpha, x):
     # Lambda(c) = sqrt(v / (v + tau^2)) exp(tau^2 c^2 / (2 v (v + tau^2))) = 1 / alpha, checked
     # in logs with v = 1 and tau = 1 / x: log Lambda = -0.5 log1p(1/x^2) + c^2 / (2 (1 + x^2)).
-    from ablift.planning import _msprt_boundary
+    from abwise.planning import _msprt_boundary
 
     c = _msprt_boundary(1.0, 1.0 / x, alpha)
     assert math.isfinite(c) and c > 0
@@ -179,7 +179,7 @@ def test_fixed_arpu_plan_never_below_two_users():
 
 def test_boundary_just_below_float_max_is_finite():
     # log c in (709, 709.78): exp fits in a double, so the boundary must not become inf.
-    from ablift.planning import _msprt_boundary
+    from abwise.planning import _msprt_boundary
 
     c = _msprt_boundary(1e300, 2.5e-8, 0.05)  # true c = v / tau * sqrt(2 log 20) = 9.8e307
     assert math.isfinite(c) and c > 8e307

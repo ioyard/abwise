@@ -10,8 +10,8 @@ import openpyxl
 import pytest
 from click.testing import CliRunner, Result
 
-from ablift.cli import cli
-from ablift.connectors import read_table
+from abwise.cli import cli
+from abwise.connectors import read_table
 
 SHEET_XML = "xl/worksheets/sheet1.xml"
 
@@ -163,7 +163,7 @@ def test_corrupt_workbook_is_a_clean_error(
     result = invoke([*command, str(path)])
 
     assert result.exit_code == 1, result.output
-    # Click raised SystemExit itself: no exception escaped from ablift.
+    # Click raised SystemExit itself: no exception escaped from abwise.
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.stderr.startswith("Error: ")
     assert message.format(path=path) in result.stderr

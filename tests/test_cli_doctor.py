@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ablift.cli import _version_meets_minimum, run_doctor
+from abwise.cli import _version_meets_minimum, run_doctor
 
 
 class DoctorTests(unittest.TestCase):

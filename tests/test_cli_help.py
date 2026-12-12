@@ -6,7 +6,7 @@ import unittest
 import click
 from click.testing import CliRunner
 
-from ablift.cli import ANALYZE_EPILOG, SCHEMA_NAMES, SectionedCommand, SectionedOption, cli
+from abwise.cli import ANALYZE_EPILOG, SCHEMA_NAMES, SectionedCommand, SectionedOption, cli
 
 SECTIONED_COMMANDS = ("analyze", "duration")
 
@@ -55,7 +55,7 @@ class HelpHygieneTests(unittest.TestCase):
         analyze_examples = [
             line.strip()
             for line in ANALYZE_EPILOG.splitlines()
-            if re.search(r"(^|\|\s*)ablift analyze\b", line.strip())
+            if re.search(r"(^|\|\s*)abwise analyze\b", line.strip())
         ]
         self.assertTrue(analyze_examples, "expected analyze examples in ANALYZE_EPILOG")
         missing: list[str] = []
@@ -93,7 +93,7 @@ class HelpHygieneTests(unittest.TestCase):
         listed = [
             match.group(1)
             for line in examples.splitlines()
-            if (match := re.fullmatch(r"\s*ablift schema ([a-z][a-z-]*)\s*", line))
+            if (match := re.fullmatch(r"\s*abwise schema ([a-z][a-z-]*)\s*", line))
         ]
         self.assertEqual(listed, list(SCHEMA_NAMES))
 

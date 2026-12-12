@@ -11,10 +11,10 @@ from __future__ import annotations
 import pytest
 from scipy.stats import binom, chi2
 
-from ablift.engine import analyze, validate_analysis_input
-from ablift.frequentist import SRM_THRESHOLD, evaluate_srm
-from ablift.models import VariantInput
-from ablift.parsing import parse_payload
+from abwise.engine import analyze, validate_analysis_input
+from abwise.frequentist import SRM_THRESHOLD, evaluate_srm
+from abwise.models import VariantInput
+from abwise.parsing import parse_payload
 
 STRATUM_SIZE = 4000
 

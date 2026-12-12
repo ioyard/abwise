@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 COLUMNS = "variant=arm,outcome=revenue"
 ESTIMATE_KEYS = ("absolute_lift", "ci_low", "ci_high", "p_value")

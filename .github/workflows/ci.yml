@@ -84,7 +84,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
       - run: uv run pytest -n auto
-      - run: uv run ablift doctor --strict
+      - run: uv run abwise doctor --strict
       - run: make demo
 
   # macOS and Windows on one Python version (#230). A separate job so the Linux
@@ -92,7 +92,7 @@ jobs:
   # Windows gates every PR (it catches real path and encoding bugs, e.g. #339)
   # and runs in about 100 s. macOS runners queue for ~10 minutes on GitHub Free,
   # so macOS runs only on pushes to main, nightly and on demand (not on PRs or in
-  # the merge queue): ablift is pure Python and Linux covers POSIX on every PR.
+  # the merge queue): abwise is pure Python and Linux covers POSIX on every PR.
   test-os:
     strategy:
       fail-fast: false
@@ -110,7 +110,7 @@ jobs:
           python-version: "3.13"
       - run: uv sync --locked
       - run: uv run pytest -n auto
-      - run: uv run ablift doctor --strict
+      - run: uv run abwise doctor --strict
       # Calls the script directly: Windows runners have Git Bash but not make.
       - run: bash scripts/run_demo.sh
 
@@ -127,8 +127,8 @@ jobs:
         run: |
           uv venv /tmp/smoke
           uv pip install --python /tmp/smoke/bin/python dist/*.whl
-          /tmp/smoke/bin/ablift --version
-          /tmp/smoke/bin/ablift doctor --strict
+          /tmp/smoke/bin/abwise --version
+          /tmp/smoke/bin/abwise doctor --strict
 
   # 3.15 runs the built wheel only: the locked scipy and statsmodels test references
   # have no cp315 wheels yet. Fold 3.15 into the test matrix once they ship (#229).
@@ -145,6 +145,6 @@ jobs:
           uv venv --python 3.15 /tmp/smoke
           uv pip install --python /tmp/smoke/bin/python dist/*.whl
           /tmp/smoke/bin/python --version
-          /tmp/smoke/bin/ablift doctor --strict
-          /tmp/smoke/bin/ablift analyze --input examples/conversion_multivariant.csv \
+          /tmp/smoke/bin/abwise doctor --strict
+          /tmp/smoke/bin/abwise analyze --input examples/conversion_multivariant.csv \
             --method sequential > /dev/null

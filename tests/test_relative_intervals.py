@@ -21,10 +21,10 @@ from scipy import optimize
 from scipy import stats as sps
 from statsmodels.stats import proportion as sm_proportion
 
-from ablift.engine import analyze, parse_payload
-from ablift.frequentist import _frequentist_comparisons, student_t_ppf
-from ablift.reporting import build_markdown_report
-from ablift.stats import CupedArm, fieller_interval, welch_fieller_df
+from abwise.engine import analyze, parse_payload
+from abwise.frequentist import _frequentist_comparisons, student_t_ppf
+from abwise.reporting import build_markdown_report
+from abwise.stats import CupedArm, fieller_interval, welch_fieller_df
 
 
 def _fieller_by_root_finding(

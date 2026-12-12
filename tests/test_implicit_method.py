@@ -1,4 +1,4 @@
-"""`analyze` needs a method from --method, the input JSON or [tool.ablift]; it never picks one."""
+"""`analyze` needs a method from --method, the input JSON or [tool.abwise]; it never picks one."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.cli_config import example_payload
+from abwise.cli import cli
+from abwise.cli_config import example_payload
 
 CSV = "variant,visitors,conversions\ncontrol,30000,1200\ntreatment,30000,1410\n"
 METHODS = ("bayesian", "sequential", "group-sequential", "fixed")
-SOURCES = ("--method", '"method"', "[tool.ablift]")
+SOURCES = ("--method", '"method"', "[tool.abwise]")
 
 
 def _run(args: list[str], stdin: str | None = None):
@@ -75,7 +75,7 @@ def test_a_method_from_any_source_runs(
         payload["method"] = method
     else:
         (tmp_path / "pyproject.toml").write_text(
-            f'[tool.ablift]\nmethod = "{method}"\n', encoding="utf-8"
+            f'[tool.abwise]\nmethod = "{method}"\n', encoding="utf-8"
         )
     res = _run(args, json.dumps(payload))
     assert res.exit_code == 0, res.output

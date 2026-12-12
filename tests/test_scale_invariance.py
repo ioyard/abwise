@@ -12,7 +12,7 @@ import math
 
 import pytest
 
-from ablift.engine import analyze, parse_payload
+from abwise.engine import analyze, parse_payload
 
 # (cy, cx): the outcome and covariate unit changes. Micro-units and a mixed large/small pair.
 UNIT_PAIRS = ((1e-6, 1e-6), (1e3, 1e6))
@@ -638,7 +638,7 @@ def test_bayesian_arpu_single_visitor_treatment_cannot_ship_even_with_large_lift
 
 def test_bayesian_duration_arpu_never_plans_single_visitor_arms() -> None:
     """Planning must require at least 2 visitors per arm, matching analyze/recommend."""
-    from ablift.planning import bayesian_duration_arpu
+    from abwise.planning import bayesian_duration_arpu
 
     plan = bayesian_duration_arpu(
         baseline_mean=10.0,

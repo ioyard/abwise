@@ -7,7 +7,7 @@ import json
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 AGGREGATED = "variant,visitors,conversions\ntreatment,1000,60\ncontrol,1000,50\n"
 ROW_LEVEL = "variant,outcome\n" + "".join(

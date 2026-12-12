@@ -10,8 +10,8 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.schemas import get_schema
 
 
 def _run_cli(args: list[str], *, input_text: str | None = None) -> dict:
@@ -120,7 +120,7 @@ class TestChi2Contingency2xKReference:
     def test_matches_scipy_chi2_contingency_without_yates_correction(self) -> None:
         from scipy.stats import chi2_contingency
 
-        from ablift.stats import chi2_contingency_2xk
+        from abwise.stats import chi2_contingency_2xk
 
         tables = [
             ([0, 80], [1000, 920]),
@@ -141,7 +141,7 @@ class TestChi2Contingency2xKReference:
             assert p_value == pytest.approx(expected_p, rel=1e-10, abs=1e-15)
 
     def test_degenerate_all_zero_row_returns_zero_stat_and_unit_p_value(self) -> None:
-        from ablift.stats import chi2_contingency_2xk
+        from abwise.stats import chi2_contingency_2xk
 
         stat, p_value = chi2_contingency_2xk([0, 0, 0], [100, 100, 100])
         assert stat == 0.0

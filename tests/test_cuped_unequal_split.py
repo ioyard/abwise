@@ -19,9 +19,9 @@ import statsmodels.api as sm
 from click.testing import CliRunner
 from scipy import stats as scipy_stats
 
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload
-from ablift.stats import (
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload
+from abwise.stats import (
     CupedSums,
     MultiCupedSums,
     compute_cross_fitted_cuped,

@@ -14,11 +14,11 @@ import pytest
 from click.testing import CliRunner, Result
 from test_schema import validate_json_schema
 
-from ablift.bayesian_looks import BayesianLookHistory
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload, validate_analysis_input
-from ablift.schemas import get_schema
-from ablift.state import StateError
+from abwise.bayesian_looks import BayesianLookHistory
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload, validate_analysis_input
+from abwise.schemas import get_schema
+from abwise.state import StateError
 
 FLAG = "bayesian_repeated_looks"
 
@@ -177,7 +177,7 @@ class TestStateNeedsAChosenMethod:
             args += ["--method", "bayesian"]
         if where == "config":
             Path("pyproject.toml").write_text(
-                '[tool.ablift]\nmethod = "bayesian"\n', encoding="utf-8"
+                '[tool.abwise]\nmethod = "bayesian"\n', encoding="utf-8"
             )
         else:
             args.append("--no-config")
@@ -285,7 +285,7 @@ class TestStateFilesDoNotCross:
     def test_unstripped_names_in_an_older_ledger_are_the_same_arms(self, tmp_path: Path):
         state = tmp_path / "exp.bayes.json"
         assert _run(_write(tmp_path, "a.json", _payload()), "--state", str(state)).exit_code == 0
-        # ablift 0.8.0 recorded JSON variant names as written, padding included.
+        # abwise 0.8.0 recorded JSON variant names as written, padding included.
         ledger = json.loads(state.read_text(encoding="utf-8"))
         ledger["looks"][0]["visitors"] = {" control": 20000, "treatment ": 20000}
         state.write_text(json.dumps(ledger), encoding="utf-8")
@@ -618,7 +618,7 @@ class TestForce:
 
 
 class TestOldLedgers:
-    """Ledgers written by ablift 0.9.0 and 0.10.0 (#347) record no forced or mismatches."""
+    """Ledgers written by abwise 0.9.0 and 0.10.0 (#347) record no forced or mismatches."""
 
     @pytest.mark.parametrize("version", ["0.9.0", "0.10.0"])
     def test_an_old_ledger_loads_continues_and_takes_a_forced_look(

@@ -20,10 +20,10 @@ LOGO = ROOT / "docs" / "logo.svg"
 BANNERS = {theme: ROOT / "docs" / f"banner-{theme}.svg" for theme in ("dark", "light")}
 ALT = (
     "abwise: A/B test statistics in one CLI, built for agents and pipelines. "
-    "Install with uv tool install ablift"
+    "Install with uv tool install abwise"
 )
 HEADLINE = ("A/B test statistics in one CLI", "built for agents and pipelines")
-INSTALL = "$ uv tool install ablift"
+INSTALL = "$ uv tool install abwise"
 W, H = 560, 234
 TILE = "#101c24"
 # Cube faces, light to dark: (top, left, right). "ab" is Steel, "wise" and the accent Pine.

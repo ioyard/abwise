@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKOUT = str(ROOT / "examples" / "checkout_test.csv")

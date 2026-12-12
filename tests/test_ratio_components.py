@@ -9,8 +9,8 @@ import numpy as np
 from scipy import stats as sps
 from test_schema import validate_json_schema
 
-from ablift.engine import analyze, parse_payload
-from ablift.schemas import get_schema
+from abwise.engine import analyze, parse_payload
+from abwise.schemas import get_schema
 
 # The issue's example: revenue per session where revenue per user rose 1% (5.00 to 5.05) and
 # sessions per user rose 30% (2.0 to 2.6), so the ratio fell 22%.

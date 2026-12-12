@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail when ablift/ changed since BASE but no changes/ fragment was added.
+# Fail when abwise/ changed since BASE but no changes/ fragment was added.
 # Used by CI (lint job) and `make changelog-check`.
 #
 #   scripts/check_changelog_fragment.sh [BASE]   # BASE defaults to origin/main
@@ -13,8 +13,8 @@ if [ "${SKIP_CHANGELOG:-}" = "1" ]; then
   exit 0
 fi
 
-if ! git diff --name-only "$base"...HEAD | grep -q '^ablift/'; then
-  echo "No changes under ablift/ since $base; no fragment needed."
+if ! git diff --name-only "$base"...HEAD | grep -q '^abwise/'; then
+  echo "No changes under abwise/ since $base; no fragment needed."
   exit 0
 fi
 
@@ -24,7 +24,7 @@ fi
 
 cat >&2 <<MSG
 
-Changes under ablift/ need a changelog fragment (see changes/README.md):
+Changes under abwise/ need a changelog fragment (see changes/README.md):
   changes/<issue>.<type>.md  or  changes/+<slug>.<type>.md
   <type> is one of: added, changed, fixed, removed, docs
 

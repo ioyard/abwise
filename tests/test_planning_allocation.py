@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 
-from ablift.planning import allocate_split, apportion_n, fixed_horizon_duration_conversion
+from abwise.planning import allocate_split, apportion_n, fixed_horizon_duration_conversion
 
 
 def _old_apportion(n_total: int, proportions: list[float]) -> list[int]:
@@ -137,7 +137,7 @@ def test_allocate_split_stays_fast_and_valid_on_skewed_multi_arm_splits(weights)
     arms = allocate_split(50.0, proportions)
     assert time.perf_counter() - start < 10.0
     assert all(n >= max(2.0, 50.0 * p) for n, p in zip(arms, proportions, strict=True))
-    # Splitting the planned total again, as `ablift power` does, gives the same arms.
+    # Splitting the planned total again, as `abwise power` does, gives the same arms.
     assert apportion_n(sum(arms), proportions) == arms
 
 

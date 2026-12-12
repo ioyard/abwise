@@ -2,7 +2,7 @@
 
 The CLI rejects --samples/--random-seed/--sequential-tau for methods that ignore them;
 JSON input must be held to the same rule, output must not report unused values, and
-[tool.ablift] project defaults must never trip the rejection.
+[tool.abwise] project defaults must never trip the rejection.
 """
 
 import json
@@ -14,8 +14,8 @@ from pathlib import Path
 
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIANTS = [
@@ -70,7 +70,7 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
 
     def test_bayesian_pyproject_defaults_do_not_block_sequential(self):
         (self.dir / "pyproject.toml").write_text(
-            '[tool.ablift]\nmethod = "bayesian"\nsamples = 50000\nrandom_seed = 7\n',
+            '[tool.abwise]\nmethod = "bayesian"\nsamples = 50000\nrandom_seed = 7\n',
             encoding="utf-8",
         )
         (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
@@ -81,7 +81,7 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertIsNone(settings["random_seed"])
         self.assertEqual(settings["config_source"], str((self.dir / "pyproject.toml").resolve()))
 
-    def test_repo_root_has_no_tool_ablift_config(self):
+    def test_repo_root_has_no_tool_abwise_config(self):
         # Running from the repo checkout must behave like a run anywhere else (#319).
         args = ["--input", "examples/checkout_test.csv", "--samples", "2000"]
         res = self.invoke([*args, "--method", "bayesian"], ROOT)
@@ -94,7 +94,7 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
 
     def test_pyproject_method_scoped_defaults_never_trigger_rejection(self):
         (self.dir / "pyproject.toml").write_text(
-            '[tool.ablift]\nmethod = "sequential"\nsamples = 2000\nrandom_seed = 9\n'
+            '[tool.abwise]\nmethod = "sequential"\nsamples = 2000\nrandom_seed = 9\n'
             "sequential_tau = 0.01\n",
             encoding="utf-8",
         )

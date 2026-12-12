@@ -13,4 +13,4 @@ body:
     id: proposal
     attributes:
       label: Proposal
-      description: What should ablift do? Include references for any statistical method.
+      description: What should abwise do? Include references for any statistical method.

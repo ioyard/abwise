@@ -9,8 +9,8 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.schemas import get_schema
 
 BLANKS = ["", "  "]
 

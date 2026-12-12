@@ -9,7 +9,7 @@ from unittest.mock import patch
 from click.testing import CliRunner
 from openpyxl import Workbook
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 CSV_BASIC = "variant,visitors,conversions\ncontrol,1000,40\nv1,1000,52\n"
 
@@ -139,7 +139,7 @@ class PrecedenceTests(TmpDirCase):
     def test_flag_beats_input_file_beats_pyproject_beats_default(self):
         payload = dict(BASE_PAYLOAD, samples=3000, random_seed=11, method="bayesian")
         src = self.write_json("in.json", payload)
-        self.pyproject("[tool.ablift]\nsamples = 5000\nrandom_seed = 5\nalpha = 0.1\n")
+        self.pyproject("[tool.abwise]\nsamples = 5000\nrandom_seed = 5\nalpha = 0.1\n")
 
         settings = json.loads(self.run_in_dir(["analyze", "--input", src.name]).stdout)[
             "analysis_settings"
@@ -158,7 +158,7 @@ class PrecedenceTests(TmpDirCase):
     def test_decision_policy_layers(self):
         src = self.write("in.csv", CSV_BASIC)
         self.pyproject(
-            "[tool.ablift]\nsamples = 2000\n\n[tool.ablift.decision_policy]\n"
+            "[tool.abwise]\nsamples = 2000\n\n[tool.abwise.decision_policy]\n"
             "enabled = true\nbayes_prob_beats_control = 0.8\nmax_expected_loss = 0.01\n"
         )
         data = json.loads(
@@ -181,7 +181,7 @@ class PrecedenceTests(TmpDirCase):
     def test_no_recommend_disables_pyproject_policy(self):
         src = self.write("in.csv", CSV_BASIC)
         self.pyproject(
-            "[tool.ablift]\nsamples = 2000\n\n[tool.ablift.decision_policy]\n"
+            "[tool.abwise]\nsamples = 2000\n\n[tool.abwise.decision_policy]\n"
             "enabled = true\nbayes_prob_beats_control = 0.8\nmax_expected_loss = 0.01\n"
         )
         result = self.run_in_dir(
@@ -214,7 +214,7 @@ class PrecedenceTests(TmpDirCase):
 
     def test_malformed_pyproject_is_clean_error(self):
         src = self.write("in.csv", CSV_BASIC)
-        self.pyproject("[tool.ablift\n")
+        self.pyproject("[tool.abwise\n")
         result = self.run_in_dir(["analyze", "--input", src.name])
         self.assert_clean_error(result)
 
@@ -292,7 +292,7 @@ class AnalyzeErrorTests(TmpDirCase):
         self.assertIn("cannot exceed visitors", result.output)
 
     def test_json_array_instead_of_object(self):
-        # Regression (was a bug): ablift/cli.py _deep_merge(input_payload, defaults) raises an uncaught
+        # Regression (was a bug): abwise/cli.py _deep_merge(input_payload, defaults) raises an uncaught
         # TypeError for a top-level JSON array; expected a clean "Input must be a JSON
         # object." error with exit code 1 and no traceback.
         src = self.write("arr.json", "[1, 2, 3]")
@@ -339,7 +339,7 @@ class MetaCommandTests(TmpDirCase):
                 }
             ],
         }
-        with patch("ablift.cli.run_doctor", return_value=failing):
+        with patch("abwise.cli.run_doctor", return_value=failing):
             as_json = self.run_cli(["doctor", "--strict"])
             as_text = self.run_cli(["doctor", "--strict", "--text"])
             lenient = self.run_cli(["doctor"])

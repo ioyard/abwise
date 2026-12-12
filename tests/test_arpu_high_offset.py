@@ -16,11 +16,11 @@ import pytest
 from click.testing import CliRunner
 from scipy import stats as scipy_stats
 
-from ablift.bayesian import _snap_zero_variance_ties
-from ablift.cli import cli
-from ablift.connectors import build_payload_from_rows
-from ablift.engine import analyze, parse_payload
-from ablift.models import VariantInput
+from abwise.bayesian import _snap_zero_variance_ties
+from abwise.cli import cli
+from abwise.connectors import build_payload_from_rows
+from abwise.engine import analyze, parse_payload
+from abwise.models import VariantInput
 
 OFFSETS = (0.0, 1e7, 1e9)
 METHODS = ("fixed", "sequential", "bayesian")
@@ -54,7 +54,7 @@ def _run(rows: list[dict[str, Any]], method: str, **defaults: Any) -> dict[str, 
 
 
 def _welch(offset: float, alpha: float = 0.05) -> tuple[float, float, float]:
-    """scipy's Welch test on the same float64 values ablift reads."""
+    """scipy's Welch test on the same float64 values abwise reads."""
     c, t = ARMS["control"] + offset, ARMS["treatment"] + offset
     res = scipy_stats.ttest_ind(t, c, equal_var=False)
     ci = res.confidence_interval(1.0 - alpha)

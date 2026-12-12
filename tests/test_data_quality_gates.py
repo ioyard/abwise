@@ -6,7 +6,7 @@ import json
 
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 DIRTY = (
     "user_id,group,converted\n"

@@ -1,4 +1,4 @@
-"""`ablift analyze --columns`: named column mapping for wide CSV/XLSX exports (issue #37).
+"""`abwise analyze --columns`: named column mapping for wide CSV/XLSX exports (issue #37).
 
 A mapped table is narrowed to its mapped columns, in positional order, and handed to the
 positional pipeline, so its output must match the same data pre-narrowed byte for byte.
@@ -15,9 +15,9 @@ import pytest
 from click.testing import CliRunner, Result
 from openpyxl import Workbook
 
-from ablift.cli import cli
-from ablift.connectors import read_csv_text, resolve_column_mapping
-from ablift.table import Table
+from abwise.cli import cli
+from abwise.connectors import read_csv_text, resolve_column_mapping
+from abwise.table import Table
 
 WIDE_AGG = (
     "experiment_id,dt,country,variant_name,exposed_users,converters,revenue_sum,rev_sq,is_control\n"
@@ -336,7 +336,7 @@ def test_covariate_column_conflicting_with_covariate_role(tmp_path):
 
 
 # --------------------------------------------------------------------------------------------
-# Project config: [tool.ablift.columns]
+# Project config: [tool.abwise.columns]
 
 
 @contextmanager
@@ -358,7 +358,7 @@ def run_in(path: Path, *args: object) -> Result:
 
 
 CONFIG = """
-[tool.ablift.columns]
+[tool.abwise.columns]
 variant = "variant_name"
 visitors = "exposed_users"
 conversions = "converters"

@@ -14,15 +14,15 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.engine import (
+from abwise.cli import cli
+from abwise.engine import (
     always_valid_ci_margin,
     analyze,
     msprt_statistic,
     parse_payload,
     sequential_conversion_se,
 )
-from ablift.stats import default_guardrail_sequential_tau, default_sequential_tau
+from abwise.stats import default_guardrail_sequential_tau, default_sequential_tau
 
 N = 10_000
 # A tau tuned for an error rate rising by about 0.3 percentage points.

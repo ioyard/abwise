@@ -13,9 +13,9 @@ from typing import Any
 import numpy as np
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
+from abwise.cli import cli
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
 
 METHODS = ("bayesian", "fixed", "sequential")
 REL_FIELDS = ("relative_lift", "relative_ci_low", "relative_ci_high")

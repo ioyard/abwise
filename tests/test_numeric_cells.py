@@ -15,7 +15,7 @@ import pytest
 from click.testing import CliRunner
 from openpyxl import Workbook
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 BAD_CELLS = ["inf", "-inf", "Infinity", "1e400", "nan", "NaN", "1_000"]
 

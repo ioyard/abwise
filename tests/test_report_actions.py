@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from ablift.engine import analyze, parse_payload
-from ablift.reporting import build_markdown_report
+from abwise.engine import analyze, parse_payload
+from abwise.reporting import build_markdown_report
 
 
 def payload(method: str, control: tuple[int, int], treatment: tuple[int, int]) -> dict:

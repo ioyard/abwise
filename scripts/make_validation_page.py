@@ -1,6 +1,6 @@
 """Generate docs/validation.md: false-positive rates and interval coverage by method.
 
-Every row simulates experiments with a known truth and runs ablift's own analysis on them,
+Every row simulates experiments with a known truth and runs abwise's own analysis on them,
 in-process. The simulated experiments depend only on the scenario and the part,
 ``default_rng([BASE, crc32(scenario), part])``, so every method in both tables is run on the
 same experiments (a row with fewer runs uses the first ones), and adding or changing a row
@@ -36,12 +36,12 @@ from typing import Any
 
 import numpy as np
 
-from ablift.decision import evaluate_aa_check
-from ablift.engine import analyze, parse_payload
-from ablift.frequentist import _frequentist_comparisons
-from ablift.group_sequential import boundaries
-from ablift.models import AnalysisInput, VariantInput
-from ablift.stats import mean_and_var_from_aggregates
+from abwise.decision import evaluate_aa_check
+from abwise.engine import analyze, parse_payload
+from abwise.frequentist import _frequentist_comparisons
+from abwise.group_sequential import boundaries
+from abwise.models import AnalysisInput, VariantInput
+from abwise.stats import mean_and_var_from_aggregates
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs" / "validation.md"
@@ -579,7 +579,7 @@ def simulate(row_id: str, part: int, runs: int | None = None) -> dict[str, Any]:
     if row.method == "group-sequential":
         bounds, _ = boundaries([k / looks for k in range(1, looks + 1)], ALPHA, "obrien-fleming")
         critical = list(bounds)
-    # ablift reports no relative interval for group-sequential, so there is none to check.
+    # abwise reports no relative interval for group-sequential, so there is none to check.
     kinds = ("abs",) if row.method == "group-sequential" else ("abs", "rel")
     runs = row.runs if runs is None else runs
     counts: dict[str, Any] = {"runs": runs}
@@ -735,7 +735,7 @@ _EDGES_K = [round(e * BAYES_SAMPLES) for e in CALIBRATION_EDGES]
 def calibration_bin(p: float) -> int:
     """The index of the bin that holds a reported probability.
 
-    ablift reports ``probability_beats_control`` as k / BAYES_SAMPLES, so the bin is found on
+    abwise reports ``probability_beats_control`` as k / BAYES_SAMPLES, so the bin is found on
     the integer k, which makes the edges exact.
     """
     k = round(p * BAYES_SAMPLES)
@@ -995,9 +995,9 @@ def render(data: dict[str, Any]) -> str:
     lines = [
         "# Validation",
         "",
-        "This page shows how often each `ablift analyze` method reports a difference that is "
+        "This page shows how often each `abwise analyze` method reports a difference that is "
         "not there, and how often its intervals contain the true lift. Every number comes from "
-        "simulated experiments with a known truth, analysed by ablift's own code. It also shows "
+        "simulated experiments with a known truth, analysed by abwise's own code. It also shows "
         "what goes wrong when a method is used the wrong way, such as checking a fixed-horizon "
         "test every day.",
         "",
@@ -1022,8 +1022,8 @@ def render(data: dict[str, Any]) -> str:
         "- **Effect set:** the treatment is multiplied by 1.05 (a conversion rate of 5% becomes "
         "5.25%; every revenue value is 5% higher), so the true relative lift is 5% and the true "
         "absolute lift is 5% of the control mean. A run is covered when the interval contains "
-        "the true lift; a `null` bound (ablift found no finite bound) excludes nothing on its "
-        "side, so it cannot miss. Whether ablift could bound the interval is reported "
+        "the true lift; a `null` bound (abwise found no finite bound) excludes nothing on its "
+        "side, so it cannot miss. Whether abwise could bound the interval is reported "
         "separately: the **No finite bound** column counts runs with a `null` bound "
         "(absolute / relative), whether or not they are covered.",
         "",
@@ -1056,8 +1056,8 @@ def render(data: dict[str, Any]) -> str:
         "- **sequential** keeps `sequential_tau` at the first look's value for every later look, "
         "as `--state` does.",
         f"- **group-sequential** plans {LOOKS} equal looks with O'Brien-Fleming spending. Its "
-        "boundaries are computed once and passed to ablift's comparison code; the false-positive "
-        "rule is |z| at or above the look's boundary. ablift reports no relative interval for "
+        "boundaries are computed once and passed to abwise's comparison code; the false-positive "
+        "rule is |z| at or above the look's boundary. abwise reports no relative interval for "
         "group-sequential.",
         "",
         *_table(2, rows),
@@ -1169,7 +1169,7 @@ def render(data: dict[str, Any]) -> str:
         "",
         "The gap between the mean reported probability and the corrected baseline is the cost "
         "of the flat prior. The gap between the corrected baseline and the observed win rate is "
-        "model error that ablift and the baseline share, because both read the same `z`. It has "
+        "model error that abwise and the baseline share, because both read the same `z`. It has "
         "two sources. Skewed, zero-inflated revenue is one, because a large buyer raises both "
         "an arm's mean and its SE. The multiplicative design is the other. Multiplying the "
         "treatment by `1 + r` also scales its SD, and the baseline does not model that. At "
@@ -1230,7 +1230,7 @@ def render(data: dict[str, Any]) -> str:
         "- **bayesian** reports posterior probabilities and credible intervals. It makes no "
         "frequentist claim, so its rows are reported only. The false-positive rule is the A/A "
         "check's: P(treatment beats control) at or beyond 97.5% or 2.5%. Repeated looks inflate "
-        "it like they inflate the fixed test, and ablift flags them with "
+        "it like they inflate the fixed test, and abwise flags them with "
         "`bayesian_repeated_looks` when it can see them through `--state`.",
         "- **fixed with a non-inferiority margin** claims that a treatment exactly `M` worse "
         "is called non-inferior at most 2.5% of the time (`alpha / 2`, one treatment). It "

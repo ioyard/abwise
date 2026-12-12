@@ -1,7 +1,7 @@
 """Group-sequential boundaries (``--method group-sequential``) and their ``--state`` history.
 
 The boundary values come from published tables and from scipy's multivariate normal CDF, never
-from an ablift helper, so a wrong recursion cannot also fix the expectation.
+from an abwise helper, so a wrong recursion cannot also fix the expectation.
 """
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ from click.testing import CliRunner, Result
 from scipy import special, stats
 from test_schema import validate_json_schema
 
-from ablift import group_sequential
-from ablift.cli import cli
-from ablift.frequentist import _frequentist_comparisons
-from ablift.group_sequential import (
+from abwise import group_sequential
+from abwise.cli import cli
+from abwise.frequentist import _frequentist_comparisons
+from abwise.group_sequential import (
     MAX_LOOKS,
     GroupSequentialHistory,
     alpha_spent,
@@ -29,8 +29,8 @@ from ablift.group_sequential import (
     drift_for_power,
     repeated_p_value,
 )
-from ablift.models import AnalysisInput, VariantInput
-from ablift.schemas import get_schema
+from abwise.models import AnalysisInput, VariantInput
+from abwise.schemas import get_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 DAYS = [ROOT / "examples" / "sequential_looks" / f"day{d}.csv" for d in (1, 2, 3)]
@@ -558,7 +558,7 @@ def _simulated_rejection_rate(
 ) -> float:
     """Share of null experiments in which any treatment crosses its boundary at any look.
 
-    Each look runs ablift's own comparison code on cumulative data drawn under H0.
+    Each look runs abwise's own comparison code on cumulative data drawn under H0.
     """
     critical, _ = boundaries(fractions, 0.05 / (arms - 1), spending)
     sizes = [round(t * n_max) for t in fractions]
@@ -653,8 +653,8 @@ def test_aa_check_reads_a_crossed_boundary_as_a_false_positive(tmp_path: Path) -
     """#307: the Python API's A/A check must not read a group-sequential look as Bayesian."""
     from dataclasses import replace
 
-    from ablift.decision import evaluate_aa_check
-    from ablift.engine import analyze, effective_correction, parse_payload
+    from abwise.decision import evaluate_aa_check
+    from abwise.engine import analyze, effective_correction, parse_payload
 
     payload = json.loads(
         write_arms(

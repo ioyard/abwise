@@ -2,8 +2,8 @@
 
 import unittest
 
-from ablift.connectors import build_payload_from_rows, detect_input_shape
-from ablift.engine import analyze, parse_payload
+from abwise.connectors import build_payload_from_rows, detect_input_shape
+from abwise.engine import analyze, parse_payload
 
 
 def rows(header, *data):
@@ -118,7 +118,7 @@ class CodexReviewFindings(unittest.TestCase):
             parse_payload(payload)
 
     def test_fractional_counts_are_rejected_not_truncated(self):
-        from ablift.connectors import build_duration_request_from_rows
+        from abwise.connectors import build_duration_request_from_rows
 
         with self.assertRaisesRegex(ValueError, "n_variants.*whole number"):
             build_duration_request_from_rows(

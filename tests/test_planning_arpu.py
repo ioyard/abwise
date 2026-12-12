@@ -11,16 +11,16 @@ import numpy as np
 from click.testing import CliRunner
 from statsmodels.stats.power import NormalIndPower
 
-from ablift import planning
-from ablift.cli import cli
-from ablift.connectors import build_duration_request_from_rows, read_table
-from ablift.engine import msprt_statistic
-from ablift.planning import (
+from abwise import planning
+from abwise.cli import cli
+from abwise.connectors import build_duration_request_from_rows, read_table
+from abwise.engine import msprt_statistic
+from abwise.planning import (
     bayesian_duration_arpu,
     fixed_horizon_duration_arpu,
     sequential_duration_arpu,
 )
-from ablift.stats import default_sequential_tau
+from abwise.stats import default_sequential_tau
 
 
 class ArpuPlanningTests(unittest.TestCase):

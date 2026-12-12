@@ -14,8 +14,8 @@ import pytest
 from click.testing import CliRunner, Result
 from openpyxl import Workbook
 
-from ablift.cli import cli
-from ablift.connectors import build_payload_from_rows
+from abwise.cli import cli
+from abwise.connectors import build_payload_from_rows
 
 ISSUE_ROWS: list[list[object]] = [
     ["arm", "users", "conv"],

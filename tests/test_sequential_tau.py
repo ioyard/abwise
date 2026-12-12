@@ -15,17 +15,17 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.engine import (
+from abwise.cli import cli
+from abwise.engine import (
     adjusted_difference_se,
     analyze,
     msprt_statistic,
     parse_payload,
     sequential_conversion_se,
 )
-from ablift.planning import sequential_duration_arpu, sequential_duration_conversion
-from ablift.power import power_analysis
-from ablift.stats import default_guardrail_sequential_tau, default_sequential_tau
+from abwise.planning import sequential_duration_arpu, sequential_duration_conversion
+from abwise.power import power_analysis
+from abwise.stats import default_guardrail_sequential_tau, default_sequential_tau
 
 
 def _zero_vs_tiny_control(control_sum: float) -> dict:

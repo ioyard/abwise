@@ -8,7 +8,7 @@ from pathlib import Path
 
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 CSV = "variant,visitors,conversions\ncontrol,100000,5000\ntreatment,100000,5000\n"
 PAYLOAD = {
@@ -53,7 +53,7 @@ class MinimumSamplesTests(unittest.TestCase):
         self.assert_rejected(self.invoke("--input", "in.json"))
 
     def test_pyproject_below_minimum_exits_1(self):
-        (self.dir / "pyproject.toml").write_text("[tool.ablift]\nsamples = 10\n", encoding="utf-8")
+        (self.dir / "pyproject.toml").write_text("[tool.abwise]\nsamples = 10\n", encoding="utf-8")
         self.assert_rejected(self.invoke("in.csv", "--method", "bayesian"))
 
     def test_zero_and_negative_counts_name_the_minimum(self):
@@ -75,7 +75,7 @@ class MinimumSamplesTests(unittest.TestCase):
                 json.dumps(strata | {"samples": n}), encoding="utf-8"
             )
             (self.dir / "pyproject.toml").write_text(
-                f"[tool.ablift]\nsamples = {n}\n", encoding="utf-8"
+                f"[tool.abwise]\nsamples = {n}\n", encoding="utf-8"
             )
             flag = ["--samples", str(n), "--no-config"]
             paths = {

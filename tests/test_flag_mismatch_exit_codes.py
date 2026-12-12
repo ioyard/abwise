@@ -1,7 +1,7 @@
 """Exit codes for method and metric mismatches, and settings that would do nothing (#438).
 
 A flag that does not apply to the method is an invocation error (exit 2); a setting from
-the input file or ``[tool.ablift]`` that does not apply is an input error (exit 1). Either
+the input file or ``[tool.abwise]`` that does not apply is an input error (exit 1). Either
 way the run fails naming what to change, rather than ignoring the request.
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 VARIANTS = [
@@ -223,7 +223,7 @@ def test_method_flag_overriding_a_bayesian_files_method_drops_its_thresholds() -
     assert json.loads(result.stdout)["analysis_settings"]["decision_policy"]["thresholds"] is None
 
 
-# --- [tool.ablift] -----------------------------------------------------------------------------
+# --- [tool.abwise] -----------------------------------------------------------------------------
 
 
 def project(tmp_path: Path, toml: str) -> Path:
@@ -243,8 +243,8 @@ def test_config_bayesian_threshold_next_to_another_method_is_dropped_not_rejecte
     # non-Bayesian runs drop them, and an explicit --method bayesian still applies them.
     cwd = project(
         tmp_path,
-        f'[tool.ablift]\nmethod = "{method}"\n\n'
-        f"[tool.ablift.decision_policy]\nenabled = true\n{key} = {BAYESIAN_KEYS[key]}\n",
+        f'[tool.abwise]\nmethod = "{method}"\n\n'
+        f"[tool.abwise.decision_policy]\nenabled = true\n{key} = {BAYESIAN_KEYS[key]}\n",
     )
     own = analyze("in.csv", cwd=cwd)
     assert own.exit_code == 0, own.output
@@ -259,8 +259,8 @@ def test_config_bayesian_thresholds_do_not_block_other_methods(tmp_path: Path) -
     # docs/inputs.md: a project config tuned for Bayesian runs does not block sequential.
     cwd = project(
         tmp_path,
-        '[tool.ablift]\nmethod = "bayesian"\n\n'
-        "[tool.ablift.decision_policy]\nenabled = true\nbayes_prob_beats_control = 0.95\n"
+        '[tool.abwise]\nmethod = "bayesian"\n\n'
+        "[tool.abwise.decision_policy]\nenabled = true\nbayes_prob_beats_control = 0.95\n"
         "max_expected_loss = 0.001\n",
     )
     for method in ("sequential", "fixed"):
@@ -271,7 +271,7 @@ def test_config_bayesian_thresholds_do_not_block_other_methods(tmp_path: Path) -
 
 
 def config_recommends(tmp_path: Path, policy: str = "enabled = true\n") -> Path:
-    return project(tmp_path, f"[tool.ablift.decision_policy]\n{policy}")
+    return project(tmp_path, f"[tool.abwise.decision_policy]\n{policy}")
 
 
 @pytest.mark.parametrize("policy", ["enabled = true\n", "bayes_prob_beats_control = 0.95\n"])
@@ -289,7 +289,7 @@ def test_config_recommendation_with_group_sequential_names_the_config(
         result,
         1,
         str(cwd / "pyproject.toml"),
-        "[tool.ablift.decision_policy]",
+        "[tool.abwise.decision_policy]",
         "group-sequential",
         "--no-recommend",
         "--no-config",
@@ -323,7 +323,7 @@ def test_json_recommendation_with_group_sequential_names_the_field(tmp_path: Pat
     assert "pyproject.toml" not in result.stderr
 
 
-# --- relative_rope with strata from the input or [tool.ablift]: exit 1 --------------------------
+# --- relative_rope with strata from the input or [tool.abwise]: exit 1 --------------------------
 
 
 def test_json_strata_with_relative_rope_flag_stays_an_input_error() -> None:
@@ -337,7 +337,7 @@ def test_json_strata_with_relative_rope_flag_stays_an_input_error() -> None:
 def test_config_stratum_column_with_relative_rope_flag_stays_an_input_error(
     tmp_path: Path,
 ) -> None:
-    cwd = project(tmp_path, '[tool.ablift]\nstratum_column = "plat"\n')
+    cwd = project(tmp_path, '[tool.abwise]\nstratum_column = "plat"\n')
     (cwd / "in.csv").write_text(STRAT_CSV, encoding="utf-8")
     result = analyze("in.csv", "--method", "fixed", "--relative-rope", "0.02", cwd=cwd)
     fails(result, 1, "relative_rope", "stratified")

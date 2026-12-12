@@ -1,6 +1,6 @@
 # Reference SQL
 
-A portable ANSI SQL query that turns raw exposure and event tables into `ablift`'s aggregated CSV input for `arpu` and `conversion_rate`, plus an optional CUPED variant for JSON input. For a full dbt → S3 → LangGraph → `ablift` automation walkthrough using these SQL patterns, see the [end-to-end pipeline example](pipeline-example.md).
+A portable ANSI SQL query that turns raw exposure and event tables into `abwise`'s aggregated CSV input for `arpu` and `conversion_rate`, plus an optional CUPED variant for JSON input. For a full dbt → S3 → LangGraph → `abwise` automation walkthrough using these SQL patterns, see the [end-to-end pipeline example](pipeline-example.md).
 
 ## Expected tables
 
@@ -11,7 +11,7 @@ The queries below assume two warehouse tables:
 
 ## Aggregated CSV query
 
-This query outputs `ablift`'s 5-column positional aggregated CSV layout (`name, visitors, conversions, revenue_sum, revenue_sum_squares`; see [Aggregated input](inputs.md#aggregated-input-one-row-per-variant)). The same CSV works for both `arpu` (default) and `conversion_rate` (with `--primary-metric conversion_rate`).
+This query outputs `abwise`'s 5-column positional aggregated CSV layout (`name, visitors, conversions, revenue_sum, revenue_sum_squares`; see [Aggregated input](inputs.md#aggregated-input-one-row-per-variant)). The same CSV works for both `arpu` (default) and `conversion_rate` (with `--primary-metric conversion_rate`).
 
 ```sql
 WITH clean_units AS (
@@ -42,7 +42,7 @@ unit_metrics AS (
     GROUP BY u.user_id, u.variant
 ),
 variant_aggregates AS (
-    -- Aggregate per-unit metrics into ablift's positional CSV columns.
+    -- Aggregate per-unit metrics into abwise's positional CSV columns.
     SELECT
         variant AS name,
         COUNT(*) AS visitors,
@@ -64,7 +64,7 @@ ORDER BY
     name;
 ```
 
-Without an `is_control` column, `ablift` treats the first row as control. The `ORDER BY` places `'control'` first; if your control arm has another name, either adjust the `ORDER BY` or append a last column `CASE WHEN name = 'baseline' THEN 1 ELSE 0 END AS is_control`. Use `1`/`0` rather than a SQL boolean: `psql` prints booleans as `t`/`f`, which `ablift` does not accept, while `1`/`0` is accepted in a column whose header contains "control".
+Without an `is_control` column, `abwise` treats the first row as control. The `ORDER BY` places `'control'` first; if your control arm has another name, either adjust the `ORDER BY` or append a last column `CASE WHEN name = 'baseline' THEN 1 ELSE 0 END AS is_control`. Use `1`/`0` rather than a SQL boolean: `psql` prints booleans as `t`/`f`, which `abwise` does not accept, while `1`/`0` is accepted in a column whose header contains "control".
 
 The outcome window here is open-ended: every order after a unit's first exposure counts. For a fixed analysis window, add `AND o.ordered_at < <experiment_end>` (or a per-unit window such as 7 days after exposure; interval syntax differs between warehouses) to the `LEFT JOIN ... ON` condition, never to `WHERE`. An order whose `revenue` is `NULL` still counts as a conversion and adds `0` revenue; filter such orders in the `ON` condition if they are not real purchases.
 
@@ -98,29 +98,29 @@ GROUP BY exposure_week, variant
 ORDER BY exposure_week, CASE WHEN variant = 'control' THEN 0 ELSE 1 END;
 ```
 
-The `WHERE` filters units, not orders, so it is safe here; the window on orders stays in the `ON` condition. `DATE_TRUNC` and interval syntax differ between warehouses. For a test shorter than three weeks, truncate to `'day'` instead so there are enough cohorts to compare. Pass the result to `ablift analyze` with `--method fixed --stratum-column exposure_week`.
+The `WHERE` filters units, not orders, so it is safe here; the window on orders stays in the `ON` condition. `DATE_TRUNC` and interval syntax differ between warehouses. For a test shorter than three weeks, truncate to `'day'` instead so there are enough cohorts to compare. Pass the result to `abwise analyze` with `--method fixed --stratum-column exposure_week`.
 
-## Piping CSV into `ablift analyze`
+## Piping CSV into `abwise analyze`
 
-Pipe the query's CSV output (including the header row) straight into `ablift analyze --input - --input-format csv`:
+Pipe the query's CSV output (including the header row) straight into `abwise analyze --input - --input-format csv`:
 
 <!-- docs-test: skip -->
 ```bash
 # ARPU (default for the 5-column layout)
 psql "$DATABASE_URL" --csv -f query.sql \
-  | ablift analyze --input - --input-format csv --method sequential
+  | abwise analyze --input - --input-format csv --method sequential
 
 # Conversion rate from the same 5-column query
 psql "$DATABASE_URL" --csv -f query.sql \
-  | ablift analyze --input - --input-format csv --primary-metric conversion_rate --method sequential
+  | abwise analyze --input - --input-format csv --primary-metric conversion_rate --method sequential
 
 # SQLite (with CSV headers)
 sqlite3 -header -csv experiment.db < query.sql \
-  | ablift analyze --input - --input-format csv --method sequential
+  | abwise analyze --input - --input-format csv --method sequential
 
 # DuckDB
 duckdb -csv experiment.duckdb < query.sql \
-  | ablift analyze --input - --input-format csv --method sequential
+  | abwise analyze --input - --input-format csv --method sequential
 ```
 
 ## Optional CUPED variant

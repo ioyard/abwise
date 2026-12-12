@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 ORDERS = "arm,orders\n" + "".join(
     f"{arm},{value}\n"

@@ -1,12 +1,12 @@
-"""`ablift duration` also reports the plan in whole weeks (#180)."""
+"""`abwise duration` also reports the plan in whole weeks (#180)."""
 
 import json
 
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
-from ablift.planning import DurationPlan
+from abwise.cli import cli
+from abwise.planning import DurationPlan
 
 
 def duration(*args: str) -> dict:

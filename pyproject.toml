@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ablift"
+name = "abwise"
 version = "1.0.0"
 description = "Rigorous A/B test statistics in one CLI, built for agents and pipelines. JSON in, JSON out."
 readme = "README.md"
@@ -57,14 +57,14 @@ Changelog = "https://github.com/ioyard/abwise/blob/main/CHANGELOG.md"
 Issues = "https://github.com/ioyard/abwise/issues"
 
 [project.scripts]
-ablift = "ablift.cli:cli"
+abwise = "abwise.cli:cli"
 
 [tool.uv]
 default-groups = ["test", "lint"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["ablift*"]
+include = ["abwise*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -87,7 +87,7 @@ python-version = "3.11"
 extra-paths = ["scripts"]
 
 [tool.ty.src]
-include = ["ablift", "scripts", "tests"]
+include = ["abwise", "scripts", "tests"]
 
 [tool.towncrier]
 # Each PR adds changes/<issue>.<type>.md (or changes/+<slug>.<type>.md with no issue)

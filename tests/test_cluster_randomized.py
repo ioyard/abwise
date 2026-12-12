@@ -2,7 +2,7 @@
 with a design effect.
 
 Expected values come from statsmodels, scipy or closed forms computed here, never from the
-ablift helper under test.
+abwise helper under test.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from scipy import stats
 from statsmodels.stats.power import NormalIndPower
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.planning import (
+from abwise.cli import cli
+from abwise.planning import (
     ClusterDesign,
     bayesian_duration_conversion,
     fixed_horizon_duration_arpu,
@@ -29,9 +29,9 @@ from ablift.planning import (
     sequential_duration_arpu,
     sequential_duration_conversion,
 )
-from ablift.power import power_analysis
-from ablift.schemas import get_schema
-from ablift.stats import ratio_mean_and_var
+from abwise.power import power_analysis
+from abwise.schemas import get_schema
+from abwise.stats import ratio_mean_and_var
 
 Z975 = float(stats.norm.ppf(0.975))
 
@@ -116,7 +116,7 @@ def test_equal_size_design_effect_is_kish() -> None:
 
 
 def test_design_effect_matches_the_ratio_metric_variance() -> None:
-    """Simulated clusters: ablift's ratio variance is sigma**2 * DE / N members."""
+    """Simulated clusters: abwise's ratio variance is sigma**2 * DE / N members."""
     icc, cv = 0.2, 2 / 3  # unequal cluster sizes with a non-trivial ICC
     rng = np.random.default_rng(7)
     k = 20_000

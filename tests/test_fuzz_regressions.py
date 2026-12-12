@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 BASE: dict[str, Any] = {
     "variants": [
@@ -170,8 +170,8 @@ def test_analyze_rejects_string_probability_threshold():
 
 def test_python_api_accepts_numpy_counts_and_flags():
     np = pytest.importorskip("numpy")
-    from ablift.models import AnalysisInput, VariantInput
-    from ablift.parsing import validate_input
+    from abwise.models import AnalysisInput, VariantInput
+    from abwise.parsing import validate_input
 
     inp = AnalysisInput(
         experiment_name="np",

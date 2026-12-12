@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 CHECKOUT = str(Path(__file__).resolve().parents[1] / "examples" / "checkout_test.csv")
 
@@ -29,7 +29,7 @@ def assert_write_error(result: Result) -> None:
 
 def assert_clean_failure(result: Result, code: int) -> None:
     assert result.exit_code == code, result.output
-    # Click raised SystemExit itself: no exception escaped from ablift.
+    # Click raised SystemExit itself: no exception escaped from abwise.
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert "Error:" in result.output
     assert "Traceback" not in result.output

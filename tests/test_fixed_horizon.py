@@ -10,15 +10,15 @@ from scipy.stats import t as scipy_t
 from scipy.stats import ttest_ind
 from statsmodels.stats.proportion import confint_proportions_2indep, proportions_ztest
 
-from ablift.cli import cli
-from ablift.engine import (
+from abwise.cli import cli
+from abwise.engine import (
     analyze,
     parse_payload,
     student_t_ppf,
     student_t_two_sided_p,
 )
-from ablift.planning import fixed_horizon_duration_conversion
-from ablift.reporting import build_markdown_report
+from abwise.planning import fixed_horizon_duration_conversion
+from abwise.reporting import build_markdown_report
 
 
 class StudentTReferenceTests(unittest.TestCase):
@@ -530,8 +530,8 @@ class FixedHorizonCliTests(unittest.TestCase):
 
             # Works even when cwd has a pyproject.toml with Bayesian defaults.
             (Path(tmp) / "pyproject.toml").write_text(
-                '[tool.ablift]\nmethod = "bayesian"\nsamples = 2000\nrandom_seed = 9\n'
-                "[tool.ablift.decision_policy]\nenabled = true\n",
+                '[tool.abwise]\nmethod = "bayesian"\nsamples = 2000\nrandom_seed = 9\n'
+                "[tool.abwise.decision_policy]\nenabled = true\n",
                 encoding="utf-8",
             )
             old_cwd = os.getcwd()

@@ -1,4 +1,4 @@
-"""`ablift analyze` on aggregates of extreme magnitude: a clean result or an `Error:` (issue #86).
+"""`abwise analyze` on aggregates of extreme magnitude: a clean result or an `Error:` (issue #86).
 
 Every metric (conversion_rate, arpu, ratio, CUPED covariates) and method gets sums anywhere from
 1e-300 to the largest double. Each run must either exit 0 with JSON that holds no NaN or
@@ -20,9 +20,9 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
-from ablift.stats import CupedSums, compute_cuped_adjustment, ratio_mean_and_var
+from abwise.cli import cli
+from abwise.schemas import get_schema
+from abwise.stats import CupedSums, compute_cuped_adjustment, ratio_mean_and_var
 
 MAX = sys.float_info.max
 
@@ -94,7 +94,7 @@ def check_clean(payload: dict) -> None:
         warnings.simplefilter("error", RuntimeWarning)
         result = analyze(payload)
     assert result.exit_code in (0, 1), result.output
-    # Click raised SystemExit itself: no exception escaped from ablift.
+    # Click raised SystemExit itself: no exception escaped from abwise.
     assert result.exception is None or isinstance(result.exception, SystemExit), (
         repr(result.exception),
         result.output,

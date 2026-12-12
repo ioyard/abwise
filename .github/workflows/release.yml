@@ -72,9 +72,9 @@ jobs:
         run: |
           uv venv /tmp/smoke
           uv pip install --python /tmp/smoke/bin/python dist/*.whl
-          /tmp/smoke/bin/ablift --version
-          /tmp/smoke/bin/ablift doctor --strict
-          /tmp/smoke/bin/ablift analyze --input examples/conversion_multivariant.csv \
+          /tmp/smoke/bin/abwise --version
+          /tmp/smoke/bin/abwise doctor --strict
+          /tmp/smoke/bin/abwise analyze --input examples/conversion_multivariant.csv \
             --method sequential > /dev/null
 
       - uses: actions/upload-artifact@v7
@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/ablift/
+      url: https://pypi.org/project/abwise/
     permissions:
       id-token: write
     steps:
@@ -123,7 +123,7 @@ jobs:
           if [[ "$version" =~ (a|b|rc|\.dev)[0-9]+$ ]]; then
             flags+=(--prerelease)
             if ! grep -q '[^[:space:]]' notes.md; then
-              echo "Pre-release $version. Install with \`pip install --pre ablift\`. See CHANGELOG.md." > notes.md
+              echo "Pre-release $version. Install with \`pip install --pre abwise\`. See CHANGELOG.md." > notes.md
             fi
           fi
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \

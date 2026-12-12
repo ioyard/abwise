@@ -10,10 +10,10 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
-from ablift.models import AnalysisInput, DecisionPolicy, VariantInput
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
+from abwise.models import AnalysisInput, DecisionPolicy, VariantInput
+from abwise.schemas import get_schema
 
 SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
@@ -238,7 +238,7 @@ class TestValidateOnlyMode:
 
         runner = CliRunner()
         with (
-            patch("ablift.engine.analyze") as mocked_analyze,
+            patch("abwise.engine.analyze") as mocked_analyze,
             patch("numpy.random.default_rng") as mocked_rng,
         ):
             res = runner.invoke(cli, ["analyze", str(src), "--no-config", "--validate-only"])
@@ -645,7 +645,7 @@ class TestAaValidationMode:
 
         # Config-enabled decision_policy in pyproject.toml is also disabled under --aa
         (tmp_path / "pyproject.toml").write_text(
-            "[tool.ablift.decision_policy]\nenabled = true\n", encoding="utf-8"
+            "[tool.abwise.decision_policy]\nenabled = true\n", encoding="utf-8"
         )
         plain_src = tmp_path / "plain.json"
         plain_src.write_text(json.dumps(_base_conversion_payload(method="fixed")), encoding="utf-8")

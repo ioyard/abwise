@@ -13,9 +13,9 @@ from scipy import integrate, stats
 from statsmodels.stats.proportion import confint_proportions_2indep
 from statsmodels.stats.proportion import test_proportions_2indep as proportions_2indep_test
 
-from ablift.engine import analyze, compute_input_hash, parse_payload
-from ablift.models import AnalysisResult
-from ablift.reporting import build_markdown_report
+from abwise.engine import analyze, compute_input_hash, parse_payload
+from abwise.models import AnalysisResult
+from abwise.reporting import build_markdown_report
 
 METHODS = ["fixed", "sequential", "bayesian"]
 
@@ -258,8 +258,8 @@ def test_fixed_relative_margin_is_calibrated_at_the_boundary() -> None:
     """At the relative boundary the non-inferiority test passes about alpha of the time, even
     with a 100% margin. Comparing the interval for treatment - control with r times the
     observed control passed 0.12 of the time (independent review of issue #172)."""
-    from ablift.decision import _relative_contrast_interval
-    from ablift.models import AnalysisInput, VariantInput
+    from abwise.decision import _relative_contrast_interval
+    from abwise.models import AnalysisInput, VariantInput
 
     rng = np.random.default_rng(11)
     n, p_c, limit, alpha, reps = 200_000, 0.02, 1.0, 0.05, 20_000
@@ -370,8 +370,8 @@ def test_fisher_margin_zero_harm_test_is_one_sided() -> None:
 
 @pytest.mark.parametrize("x", [(2, 50, 9, 40)])
 def test_fisher_one_sided_p_matches_scipy(x: tuple[int, int, int, int]) -> None:
-    from ablift.decision import _fisher_one_sided_p
-    from ablift.models import VariantInput
+    from abwise.decision import _fisher_one_sided_p
+    from abwise.models import VariantInput
 
     c, t = VariantInput("c", x[1], x[0]), VariantInput("t", x[3], x[2])
     table = [[x[2], x[3] - x[2]], [x[0], x[1] - x[0]]]

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 JSON_PAYLOAD = {
     "experiment_name": "stdin_json_exp",
@@ -268,7 +268,7 @@ class StdinCliTests(unittest.TestCase):
         import sys
 
         proc = subprocess.Popen(
-            [sys.executable, "-m", "ablift.cli", "analyze"],
+            [sys.executable, "-m", "abwise.cli", "analyze"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -279,7 +279,7 @@ class StdinCliTests(unittest.TestCase):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-            self.fail("ablift analyze with no input hung on an open stdin pipe")
+            self.fail("abwise analyze with no input hung on an open stdin pipe")
         finally:
             assert proc.stdin is not None
             proc.stdin.close()

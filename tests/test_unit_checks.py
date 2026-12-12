@@ -8,8 +8,8 @@ import pytest
 from click.testing import CliRunner
 from test_schema import validate_json_schema
 
-from ablift.cli import cli
-from ablift.schemas import get_schema
+from abwise.cli import cli
+from abwise.schemas import get_schema
 
 HEADER = "user_id,group,converted\n"
 CLEAN = "".join(f"{i},{'control' if i % 2 else 'treatment'},{i % 3 == 0:d}\n" for i in range(40))

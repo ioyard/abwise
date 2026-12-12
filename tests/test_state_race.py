@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-import ablift.engine as engine
-from ablift.cli import cli
+import abwise.engine as engine
+from abwise.cli import cli
 
 LOOKS = Path(__file__).resolve().parents[1] / "examples" / "sequential_looks"
 METHODS = {
@@ -72,8 +72,8 @@ def test_sequential_runs_on_one_state_file_still_record_every_look(
 PARKED_LOOK = """
 import sys, time
 from pathlib import Path
-import ablift.engine as engine
-from ablift.cli import cli
+import abwise.engine as engine
+from abwise.cli import cli
 
 ready, go = Path(sys.argv[1]), Path(sys.argv[2])
 real_analyze = engine.analyze
@@ -87,7 +87,7 @@ def parked(*args, **kwargs):
     return result
 
 engine.analyze = parked
-cli.main(sys.argv[3:], prog_name="ablift")
+cli.main(sys.argv[3:], prog_name="abwise")
 """
 
 

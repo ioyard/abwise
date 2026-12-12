@@ -1,4 +1,4 @@
-"""Regression tests for out-of-range planning inputs in ``ablift power`` and ``ablift duration``.
+"""Regression tests for out-of-range planning inputs in ``abwise power`` and ``abwise duration``.
 
 Each input once crashed or produced a silently wrong answer (for example clamping the planned
 treatment rate or replacing ``--power 0`` with the default 0.8) and must now fail cleanly
@@ -10,7 +10,7 @@ import json
 import pytest
 from click.testing import CliRunner
 
-from ablift.cli import cli
+from abwise.cli import cli
 
 POWER = ["power", "--method", "fixed", "--n-per-variant", "1000"]
 DURATION = ["duration", "--relative-mde", "0.05", "--daily-traffic", "1000"]
@@ -228,7 +228,7 @@ def test_duration_rejects_a_json_integer_past_the_largest_double(field, metric):
 
 @pytest.mark.parametrize("coerce", ["_to_int", "_to_float_or_none", "to_finite_float"])
 def test_numeric_coercion_turns_overflow_into_an_input_error(coerce):
-    from ablift import connectors, table
+    from abwise import connectors, table
 
     func = getattr(connectors, coerce, None) or getattr(table, coerce)
     with pytest.raises(ValueError, match="'n' is too large to be a number"):
