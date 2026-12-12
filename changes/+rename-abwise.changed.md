@@ -1,1 +1,0 @@
-The package and command are now `abwise`: install with `uv tool install abwise`. The `ablift` command and `[tool.ablift]` in `pyproject.toml` still work, with a deprecation note, until 2.0. Use `[tool.abwise]` and `abwise` from now on.

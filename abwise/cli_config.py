@@ -352,22 +352,9 @@ def _load_project_config(use_config: bool = True) -> tuple[dict[str, Any], str |
     tool = data.get("tool", {})
     if not isinstance(tool, dict):
         raise fail(f"'tool' must be a table, got {_toml_type(tool)}")
-    if "abwise" in tool and "ablift" in tool:
-        raise fail(
-            "it has both [tool.abwise] and [tool.ablift]; the second is the old name of the "
-            "first. Keep [tool.abwise] and delete [tool.ablift]"
-        )
-    if "abwise" not in tool and "ablift" not in tool:
+    if "abwise" not in tool:
         return {}, None
-    if "abwise" in tool:
-        config = tool["abwise"]
-    else:
-        click.echo(
-            f"{pyproject_path}: [tool.ablift] is deprecated; rename it to [tool.abwise]. "
-            "The old name will stop working in 2.0.",
-            err=True,
-        )
-        config = tool["ablift"]
+    config = tool["abwise"]
     if not isinstance(config, dict):
         raise fail(f"'tool.abwise' must be a table, got {_toml_type(config)}")
     if "decision_thresholds" in config:

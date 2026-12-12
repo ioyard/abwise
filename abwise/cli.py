@@ -17,7 +17,6 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import click
 
@@ -369,20 +368,7 @@ def run_doctor() -> dict:
     return {"ok": all_passed, "checks": checks}
 
 
-LEGACY_COMMAND_NOTE = "ablift is now abwise; the ablift command will be removed in 2.0."
-
-
-class _CliGroup(click.Group):
-    """The root group; says so on stderr when it was started under the old `ablift` name."""
-
-    def main(self, *args: Any, **kwargs: Any) -> Any:
-        name = kwargs.get("prog_name") or Path(sys.argv[0]).name
-        if Path(name).stem == "ablift":
-            click.echo(LEGACY_COMMAND_NOTE, err=True)
-        return super().main(*args, **kwargs)
-
-
-@click.group(cls=_CliGroup)
+@click.group()
 @click.version_option(package_name="abwise", prog_name="abwise")
 def cli() -> None:
     """The A/B testing maths toolkit for agents: analysis, power, sample size and data-quality checks.

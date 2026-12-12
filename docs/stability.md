@@ -2,10 +2,6 @@
 
 From 1.0, abwise uses [semantic versioning](https://semver.org/): a patch release fixes bugs, a minor release adds features, and a breaking change waits for 2.0. This page says what counts as breaking for JSON, flags, exit codes and the statistics. A bug fix is not a breaking change, even when it changes a result or turns a wrong result into an error (see [Statistics](#statistics)).
 
-## The ablift name
-
-The project was called ablift before 1.1. Through 1.x the `ablift` command still runs abwise and prints a one-line note on stderr, and `[tool.ablift]` in `pyproject.toml` still works with a note (a file with both `[tool.abwise]` and `[tool.ablift]` exits 1). Both go in 2.0. The Python import name is `abwise`; the Python API is not part of what 1.x keeps stable.
-
 ## JSON
 
 Every JSON result carries `"schema_version": "1"` through 1.x.
