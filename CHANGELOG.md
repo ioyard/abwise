@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 <!-- towncrier release notes start -->
 
+## [1.1.0] - 2026-12-12
+
+Behaviour changes to act on when upgrading: the package, command and config table are renamed. Run `uv tool uninstall ablift && uv tool install abwise`, and rename `[tool.ablift]` to `[tool.abwise]`. Statistics, flags, JSON fields and exit codes are unchanged.
+
+### Changed
+
+- ablift is now abwise, at https://github.com/ioyard/abwise (old `ablift/ablift` links redirect). Install with `uv tool install abwise` and rename `[tool.ablift]` in `pyproject.toml` to `[tool.abwise]`. If you installed ablift, run `uv tool uninstall ablift` first. The `ablift` package now only points here.
+
+
 ## [1.0.0] - 2026-12-11
 
 From this release, [`docs/stability.md`](docs/stability.md) says what 1.x keeps stable: JSON fields, flags, exit codes and defaults change only in a major release.
