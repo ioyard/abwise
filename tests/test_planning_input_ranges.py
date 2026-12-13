@@ -304,20 +304,16 @@ ARPU_BAYES = ["duration", "--method", "bayesian", "--metric", "arpu", "--daily-t
         [*CONV_BAYES, "--absolute-mde", "-0.01"],
         [*ARPU_BAYES, "--baseline-mean", "10", "--baseline-sd", "5", "--relative-mde", "-0.5"],
         [*ARPU_BAYES, "--baseline-mean", "10", "--baseline-sd", "5", "--absolute-mde", "-1"],
-        # A negative baseline mean: +10% moves the treatment mean from -10 down to -11.
         [*ARPU_BAYES, "--baseline-mean", "-10", "--baseline-sd", "5", "--relative-mde", "0.1"],
     ],
 )
 def test_bayesian_duration_rejects_an_mde_that_makes_the_treatment_worse(args):
-    # #565: no simulated experiment ships a worse treatment, so every plan field was null
-    # with exit 0, read as "max_days too short".
     result = _run([*args, "--max-days", "36500"])
     _assert_clean_failure(result, "makes the treatment worse")
     assert result.exit_code == 1
 
 
 def test_bayesian_duration_plans_a_lift_on_a_negative_baseline_mean():
-    # -10% on a mean of -10 raises it to -9: an improvement, so the plan finds a day.
     result = _run([*ARPU_BAYES, "--baseline-mean", "-10", "--baseline-sd", "5",
                    "--relative-mde", "-0.1", "--max-days", "90"])  # fmt: skip
     assert result.exit_code == 0, result.output

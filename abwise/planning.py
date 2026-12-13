@@ -467,11 +467,6 @@ def _validate_bayesian_targets(
 def _reject_harmful_bayesian_mde(
     control: float, treatment: float, relative_mde: float | None, absolute_mde: float | None
 ) -> None:
-    """A Bayesian plan counts only simulated tests that ship the treatment, so it needs a gain.
-
-    With the treatment worse, assurance stays near 0 on every day and the plan was all null,
-    which read as a horizon too short (#565).
-    """
     if treatment > control:
         return
     name, mde = (
