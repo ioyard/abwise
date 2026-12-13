@@ -311,7 +311,7 @@ _MIN_DEPENDENCIES: tuple[tuple[str, str], ...] = (
 )
 
 
-# The canonical PEP 440 pattern (PEP 440, Appendix B), used with re.VERBOSE | re.IGNORECASE.
+# PEP 440, Appendix B.
 _PEP440_VERSION = re.compile(
     r"""
     v?
@@ -327,7 +327,6 @@ _PEP440_VERSION = re.compile(
 
 
 def _version_meets_minimum(installed: str, minimum: str) -> bool:
-    """Return True if PEP 440 version ``installed`` satisfies ``>= minimum`` (a final release)."""
     match = _PEP440_VERSION.fullmatch(installed.strip())
     if match is None:
         return False

@@ -21,7 +21,6 @@ class DoctorTests(unittest.TestCase):
         self.assertFalse(_version_meets_minimum("not-a-version", ">=1.0"))
 
     def test_version_meets_minimum_matches_pep440(self):
-        # packaging (a pytest dependency) is the PEP 440 reference.
         cases = [
             "1.25.2preview1",
             "1.25.2c1",
