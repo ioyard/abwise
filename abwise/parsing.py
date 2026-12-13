@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import numbers
-from dataclasses import asdict, replace
+from dataclasses import MISSING, asdict, fields, replace
 from typing import Any, TypeGuard, cast
 
 import numpy as np
@@ -253,14 +253,33 @@ def parse_payload(payload: dict) -> AnalysisInput:
 _ROW_ONLY_FIELDS = ("revenue_centred_ss", "ratio_centred_sums")
 
 
-def _variant(row: dict[str, Any]) -> VariantInput:
+def _where(path: str, row: Any) -> str:
+    name = row.get("name") if isinstance(row, dict) else None
+    return f"{path} ({name!r})" if isinstance(name, str) and name else path
+
+
+def _check_fields(row: dict[str, Any], cls: type, where: str) -> None:
+    known = {f.name: f for f in fields(cls)}
+    unknown = sorted(str(k) for k in row if k not in known)
+    if unknown:
+        plural = "s" if len(unknown) > 1 else ""
+        raise ValueError(f"{where}: unknown field{plural} {', '.join(repr(k) for k in unknown)}.")
+    for name, f in known.items():
+        if name not in row and f.default is MISSING and f.default_factory is MISSING:
+            raise ValueError(f"{where}: missing required field {name!r}.")
+
+
+def _variant(row: Any, path: str) -> VariantInput:
     """A variant from JSON, which may not carry the moments only raw rows can give."""
+    if not isinstance(row, dict):
+        raise ValueError(f"{path} must be a JSON object.")
     for key in _ROW_ONLY_FIELDS:
         if key in row:
             raise ValueError(
                 f"'{key}' is internal: it is computed from row-level data and cannot be "
                 "supplied in JSON."
             )
+    _check_fields(row, VariantInput, _where(path, row))
     counts = {
         key: _as_int_if_integral(row[key]) for key in ("visitors", "conversions") if key in row
     }
@@ -273,12 +292,13 @@ def _parse_submetric_variants(
     metric: str | None,
     primary_by_name: dict[str, VariantInput],
     label: str,
+    path: str,
 ) -> list[VariantInput]:
     if not isinstance(raw_variants, list) or not raw_variants:
         raise ValueError(f"{label} must provide a non-empty 'variants' list.")
 
     parsed: list[VariantInput] = []
-    for row in raw_variants:
+    for idx, row in enumerate(raw_variants):
         if not isinstance(row, dict):
             raise ValueError(f"{label} variants entries must be JSON objects.")
         row_copy: dict[str, Any] = _with_variant_name(row)
@@ -306,7 +326,7 @@ def _parse_submetric_variants(
             raise ValueError(
                 f"{label}: conversion_rate requires 'conversions' for variant {name!r}."
             )
-        parsed.append(_variant(row_copy))
+        parsed.append(_variant(row_copy, f"{path}.variants[{idx}]"))
     return parsed
 
 
@@ -558,7 +578,7 @@ def _parse_strata(
         if not isinstance(raw_variants, list) or not raw_variants:
             raise ValueError(f"Stratum {s_name!r} must provide a non-empty 'variants' list.")
         s_variants: list[VariantInput] = []
-        for row in raw_variants:
+        for v_idx, row in enumerate(raw_variants):
             if not isinstance(row, dict):
                 raise ValueError(f"Stratum {s_name!r} variants entries must be JSON objects.")
             row_copy: dict[str, Any] = _with_variant_name(row)
@@ -585,7 +605,9 @@ def _parse_strata(
                     f"Stratum {s_name!r}: conversion_rate requires 'conversions' for variant "
                     f"{v_name!r}."
                 )
-            s_variants.append(_variant(row_copy))
+            s_variants.append(
+                _variant(row_copy, f"{_where(f'strata[{idx}]', entry_dict)}.variants[{v_idx}]")
+            )
         parsed.append(StratumInput(name=s_name, variants=s_variants))
     return parsed
 
@@ -768,7 +790,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         if primary_metric == "quantile":
             raw_variants = _with_quantile_visitors(raw_variants)
         raw_variants = [_with_variant_name(row) for row in raw_variants]
-        variants = [_variant(row) for row in raw_variants]
+        variants = [_variant(row, f"variants[{i}]") for i, row in enumerate(raw_variants)]
         if primary_metric == "conversion_rate":
             for row in raw_variants:
                 if isinstance(row, dict) and row.get("conversions") is None:
@@ -784,7 +806,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         variants = _aggregate_variants_from_strata(strata)
         primary_by_name = {v.name: v for v in variants}
     else:
-        variants = [_variant(row) for row in payload["variants"]]
+        variants = [_variant(row, f"variants[{i}]") for i, row in enumerate(payload["variants"])]
         primary_by_name = {v.name: v for v in variants}
         strata = _parse_strata(
             raw_strata, primary_metric=primary_metric, primary_by_name=primary_by_name
@@ -795,16 +817,19 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         raise ValueError("'guardrails' must be a list.")
 
     guardrails: list[GuardrailInput] = []
-    for row in raw_guardrails or []:
+    for g_idx, row in enumerate(raw_guardrails or []):
         if not isinstance(row, dict):
             raise ValueError("Each guardrail entry must be a JSON object.")
         row = dict(row)
+        g_where = _where(f"guardrails[{g_idx}]", row)
+        _check_fields(row, GuardrailInput, g_where)
         if row.get("variants") is not None:
             row["variants"] = _parse_submetric_variants(
                 row["variants"],
                 metric=row.get("metric"),
                 primary_by_name=primary_by_name,
                 label=f"Guardrail {row.get('name') or '<unnamed>'!r}",
+                path=g_where,
             )
         guardrails.append(GuardrailInput(**row))
 
@@ -813,7 +838,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         raise ValueError("'secondary_metrics' must be a list.")
 
     secondary_metrics: list[SecondaryMetricInput] = []
-    for row in raw_secondary or []:
+    for m_idx, row in enumerate(raw_secondary or []):
         if not isinstance(row, dict):
             raise ValueError("Each secondary_metrics entry must be a JSON object.")
         unknown_keys = sorted(
@@ -829,6 +854,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
             metric=s_metric,
             primary_by_name=primary_by_name,
             label=f"Secondary metric {s_name!r}",
+            path=_where(f"secondary_metrics[{m_idx}]", row),
         )
         secondary_metrics.append(
             SecondaryMetricInput(

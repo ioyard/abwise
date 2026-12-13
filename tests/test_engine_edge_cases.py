@@ -133,8 +133,6 @@ class ValidateInputErrors(unittest.TestCase):
 
 
 class MalformedArmFields(unittest.TestCase):
-    """A bad key on a JSON arm names its path and field, not a Python constructor (#647)."""
-
     def payload(self, **extra):
         return {
             "experiment_name": "x",
