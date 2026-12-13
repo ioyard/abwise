@@ -128,9 +128,7 @@ def test_stray_text_column_suggests_a_mapping_without_it(tmp_path):
     ],
     ids=["extra-column", "wide"],
 )
-def test_unit_first_export_with_extra_columns_suggests_the_row_level_mapping(
-    tmp_path, text, want
-):
+def test_unit_first_export_with_extra_columns_suggests_the_row_level_mapping(tmp_path, text, want):
     path = tmp_path / "export.csv"
     path.write_text(text)
     failed = analyze(str(path))
