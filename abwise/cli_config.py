@@ -403,14 +403,20 @@ def _read_text_file(path: str) -> str:
     return decode_utf8(Path(path).read_bytes())
 
 
+def _first_line_if_not_json_at_all(raw: str, exc: json.JSONDecodeError) -> str | None:
+    head = raw.lstrip()
+    if exc.pos != len(raw) - len(head):
+        return None
+    return head.partition("\n")[0]
+
+
 def loads_json_input(raw: str) -> Any:
     """``loads_json`` for an input table, naming CSV that was read as JSON as such."""
     try:
         return loads_json(raw)
     except json.JSONDecodeError as exc:
-        head = raw.lstrip()
-        first_line = head[: head.find("\n")] if "\n" in head else head
-        if exc.pos == len(raw) - len(head) and "," in first_line:
+        first_line = _first_line_if_not_json_at_all(raw, exc)
+        if first_line is not None and "," in first_line:
             raise ValueError(
                 f"Input is not JSON: it starts with {first_line[:60]!r}, which looks like CSV. "
                 "Pass --input-format csv, or give the file a .csv extension."
@@ -434,10 +440,10 @@ def load_srm_json(input_path: str) -> Any:
     try:
         return loads_json(raw)
     except json.JSONDecodeError as exc:
-        head = raw.lstrip()
-        if exc.pos != len(raw) - len(head):
+        first_line = _first_line_if_not_json_at_all(raw, exc)
+        if first_line is None:
             raise
-        got = "CSV" if "," in head.partition("\n")[0] else "text that is not JSON"
+        got = "CSV" if "," in first_line else "text that is not JSON"
         raise ValueError(_srm_reads_json(got)) from exc
 
 
