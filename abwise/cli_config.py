@@ -403,9 +403,9 @@ def _read_text_file(path: str) -> str:
     return decode_utf8(Path(path).read_bytes())
 
 
-def _first_line_if_not_json_at_all(raw: str, exc: json.JSONDecodeError) -> str | None:
+def _first_line_if_not_json_at_all(raw: str) -> str | None:
     head = raw.lstrip()
-    if exc.pos != len(raw) - len(head):
+    if head.startswith(("{", "[")):
         return None
     return head.partition("\n")[0]
 
@@ -415,7 +415,7 @@ def loads_json_input(raw: str) -> Any:
     try:
         return loads_json(raw)
     except json.JSONDecodeError as exc:
-        first_line = _first_line_if_not_json_at_all(raw, exc)
+        first_line = _first_line_if_not_json_at_all(raw)
         if first_line is not None and "," in first_line:
             raise ValueError(
                 f"Input is not JSON: it starts with {first_line[:60]!r}, which looks like CSV. "
@@ -440,7 +440,7 @@ def load_srm_json(input_path: str) -> Any:
     try:
         return loads_json(raw)
     except json.JSONDecodeError as exc:
-        first_line = _first_line_if_not_json_at_all(raw, exc)
+        first_line = _first_line_if_not_json_at_all(raw)
         if first_line is None:
             raise
         got = "CSV" if "," in first_line else "text that is not JSON"
