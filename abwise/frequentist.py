@@ -979,8 +979,6 @@ def fisher_one_sided_p_value(x1: int, n1: int, x2: int, n2: int, *, higher: bool
     return min(1.0, max(0.0, 1.0 - other))
 
 
-# One stratum's 2x2 table: (control conversions, control visitors, treatment conversions,
-# treatment visitors).
 ConversionTable = tuple[int, int, int, int]
 
 
@@ -991,8 +989,6 @@ def is_sparse_strata(tables: list[ConversionTable]) -> bool:
     to_low = to_high = 0.0
     for x_c, n_c, x_t, n_t in tables:
         n, m = n_c + n_t, x_c + x_t
-        # E - max(0, m - n_c) and min(m, n_t) - E, written as expected cells so they do not
-        # cancel.
         to_low += n_t * m / n if m <= n_c else n_c * (n - m) / n
         to_high += n_c * m / n if m <= n_t else n_t * (n - m) / n
     return min(to_low, to_high) < 5.0
@@ -1017,8 +1013,6 @@ def stratified_exact_p_value(tables: list[ConversionTable]) -> float:
         def keep(k: int, n_t: int = n_t, n_c: int = n_c, m: int = m, top: float = top) -> bool:
             return _log_hypergeom_pmf(k, n_t, n_c, m) >= top - _NEGLIGIBLE_LOG_TERM
 
-        # Drop the tails too small to matter, but keep the observed count. A sparse table's
-        # hypergeometric variance is below 5, so what remains is short.
         lo, hi = mode, mode
         while lo > k_min and keep(lo - 1):
             lo -= 1
@@ -1050,7 +1044,6 @@ def stratified_score_test(
         diff += w * ((x_t * n_c - x_c * n_t) / (n_c * n_t))
         var += (w * w) * (m / n) * ((n - m) / n) * (1 / n_c + 1 / n_t)
     if var == 0.0:
-        # Every stratum is at 0% or 100% in both arms: identical rates.
         return 1.0, 0.0
     z = diff / math.sqrt(var)
     return normal_two_sided_p(z), z

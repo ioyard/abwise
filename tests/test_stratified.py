@@ -158,7 +158,6 @@ class StratifiedMathAccuracyTests(unittest.TestCase):
         self.assertTrue(inter.omnibus_significant)
         self.assertIn("subgroup_interaction_detected", res.risk_flags)
 
-        # Stratum-weighted overall z-test vs scipy, each stratum's variance at its pooled rate.
         wt1, wt2 = 8000 / 20000, 12000 / 20000
         ov = res.stratified.overall[0]
         ov_lift = wt1 * d1 + wt2 * d2
@@ -1088,7 +1087,6 @@ def test_too_many_interaction_contrasts_is_a_clean_error():
 
 
 def _brute_force_stratified_exact_p(tables: list[tuple[int, int, int, int]]) -> float:
-    """Exact conditional test by enumerating every combination of per-stratum tables."""
     import itertools
 
     supports = []
@@ -1105,16 +1103,12 @@ def _brute_force_stratified_exact_p(tables: list[tuple[int, int, int, int]]) -> 
 
 
 class StratifiedFixedConversionTests(unittest.TestCase):
-    """The fixed stratum-weighted conversion overall mirrors the unstratified test (#459)."""
-
     def test_four_binary_observations_are_not_certain(self) -> None:
         spec = [("a", 1, 0, 1, 1), ("b", 1, 0, 1, 1)]
         res = analyze(parse_payload(_conv_strata_payload(strata_spec=spec, include_variants=True)))
         assert res.stratified is not None
         (ov,) = res.stratified.overall
         self.assertEqual(ov.absolute_lift, 1.0)
-        # Conditional on one success per stratum, 2 of the 4 equally likely placements give
-        # the observed |lift| of 1.
         self.assertAlmostEqual(ov.p_value or 0.0, 0.5, places=12)
         self.assertFalse(ov.significant)
         self.assertIsNone(ov.test_statistic)

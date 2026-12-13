@@ -384,8 +384,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             stat: float | None
             ci: tuple[float, float] | None
             if metric == "conversion_rate":
-                # As unstratified: the pooled z-test, Fisher's exact test generalised across
-                # strata when sparse, and Newcombe's interval combined across strata.
                 tables = [
                     (c.conversions, c.visitors, st[t_idx].conversions, st[t_idx].visitors)
                     for c, st in zip(stratum_controls, stratum_treatments_list, strict=True)
