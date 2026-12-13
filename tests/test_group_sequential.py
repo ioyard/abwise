@@ -480,6 +480,21 @@ def test_aa_still_rejects_state_under_other_methods(tmp_path: Path) -> None:
     assert not state.exists()
 
 
+def test_aa_flag_conflicts_exit_2_before_a_broken_input_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.abwise]\nmethod = "sequential"\n', encoding="utf-8"
+    )
+    broken = tmp_path / "broken.csv"
+    broken.write_text("variant,visitors\ncontrol,abc\n", encoding="utf-8")
+    state = tmp_path / "s.json"
+    result = CliRunner().invoke(cli, ["analyze", str(broken), "--aa", "--state", str(state)])
+    fails(result, 2, "--aa cannot be combined with --state")
+    assert not state.exists()
+
+
 def test_a_tampered_state_file_is_rejected(tmp_path: Path) -> None:
     ok(run_look(tmp_path, DAYS[0], "--max-n-total", "72000"))
     path = tmp_path / "gs.json"
