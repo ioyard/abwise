@@ -753,12 +753,6 @@ def _resolve_stratum_column(
 def _reject_stratum_shift(
     table: Table, stratum_col: str | None, slots: Sequence[tuple[str, str]]
 ) -> None:
-    """Exit 2 when removing the stratum moved a column with no numbers into a numeric slot.
-
-    The other columns are read by position once the stratum is taken out, so pointing
-    ``--stratum-column`` at the variant or outcome column moves the real stratum into the
-    outcome slot, where the not-a-number error would blame a column that holds valid data.
-    """
     if stratum_col is None or table.roles is not None:
         return
     cols = list(table.columns)
