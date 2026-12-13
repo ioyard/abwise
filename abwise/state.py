@@ -354,7 +354,6 @@ class LookHistory:
             added = _new_missing_indicators(before, current, inp)
             if _cuped_changed(before, _without_covariates(current, added)):
                 out.append(f"cuped_settings: {before!r} in the state file, {current!r} now")
-        # Absent in files written before winsorization was recorded.
         if "winsorization" in self._data:
             before, current = self._data["winsorization"], _winsorization(inp)
             if before != current:
@@ -696,7 +695,6 @@ def _cuped_settings(inp: AnalysisInput) -> dict[str, Any] | None:
 
 
 def _winsorization(inp: AnalysisInput) -> dict[str, Any] | None:
-    """The look's ``--winsorize`` quantile and whether it capped the covariates; None without."""
     applied = inp.winsorization
     if applied is None:
         return None
@@ -711,7 +709,6 @@ def _describe_winsorization(settings: dict[str, Any] | None) -> str:
 
 
 def _winsorization_problem(data: dict[str, Any]) -> str | None:
-    """Why ``data``'s optional ``winsorization`` is malformed, or None."""
     settings = data.get("winsorization")
     if settings is None:
         return None

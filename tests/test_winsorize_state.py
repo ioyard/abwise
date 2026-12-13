@@ -1,11 +1,3 @@
-"""A ``--state`` look must cap revenue the way the earlier looks did (#500).
-
-``--winsorize`` and ``--winsorize-covariates`` change the metric and the CUPED adjustment, so
-a sequential or group-sequential look that drops, adds or changes them mixes capped and
-uncapped looks in one test. The state file records them at the first look and later looks
-are checked against them like any other setting.
-"""
-
 from __future__ import annotations
 
 import json
@@ -36,7 +28,6 @@ def _rows(n: int, seed: int) -> list[tuple[str, float, float]]:
 
 @pytest.fixture
 def looks(tmp_path: Path) -> tuple[Path, Path]:
-    """Two cumulative row-level looks: the second holds the first's rows plus later ones."""
     first = _rows(4000, 1)
     second = first + _rows(4000, 2)
     paths = []
