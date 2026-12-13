@@ -383,6 +383,15 @@ cli.add_command(duration)
 cli.add_command(power)
 
 
+def _stripped_label(value: str | None, flag: str) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        raise click.ClickException(f"{flag} must be a non-empty string.")
+    return stripped
+
+
 @cli.command(cls=SectionedCommand, epilog=ANALYZE_EPILOG)
 @click.argument(
     "input_arg",
@@ -787,11 +796,8 @@ def analyze(
     from .engine import parse_payload
     from .parsing import ExpectedSplitError
 
-    if look_id is not None:
-        stripped_look_id = look_id.strip()
-        if not stripped_look_id:
-            raise click.ClickException("--look-id must be a non-empty string.")
-        look_id = stripped_look_id
+    experiment_name = _stripped_label(experiment_name, "--experiment-name")
+    look_id = _stripped_label(look_id, "--look-id")
 
     if validate_only and aa:
         raise click.UsageError("--validate-only cannot be combined with --aa.")
