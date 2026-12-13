@@ -139,6 +139,25 @@ def test_conversion_absolute_mde_must_keep_the_rate_inside_zero_one():
         fixed_horizon_duration_conversion(0.04, None, 50_000, absolute_mde=0.0)
 
 
+@pytest.mark.parametrize("mde", [["--relative-mde", "1e-18"], ["--absolute-mde", "1e-19"]])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["duration", "--method", "fixed", "--daily-traffic", "1000"],
+        ["duration", "--method", "sequential", "--daily-traffic", "1000"],
+        ["duration", "--method", "bayesian", "--daily-traffic", "1000"],
+        ["power", "--method", "fixed", "--n-per-variant", "10000"],
+        ["power", "--method", "sequential", "--n-per-variant", "10000"],
+    ],
+)
+def test_a_conversion_mde_that_rounds_away_is_a_clean_error(command, mde):
+    # 0.1 * (1 + 1e-18) and 0.1 + 1e-19 both round to 0.1 (#458).
+    result = invoke(*command, "--baseline-rate", "0.1", *mde)
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert "rounds to the baseline_rate" in result.output
+
+
 def test_zero_baseline_needs_baseline_sd_not_cv():
     result = invoke(
         "duration", "--method", "fixed", "--metric", "arpu", "--baseline-mean", "0",
