@@ -306,7 +306,7 @@ class AnalyzeErrorTests(TmpDirCase):
             ["analyze", "--input", src, "--method", "fixed", "--experiment-name", " checkout "]
         )
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(json.loads(result.output)["experiment_name"], "checkout")
+        self.assertEqual(json.loads(result.stdout)["experiment_name"], "checkout")
 
     def test_json_array_instead_of_object(self):
         # Regression (was a bug): abwise/cli.py _deep_merge(input_payload, defaults) raises an uncaught
