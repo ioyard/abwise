@@ -1,5 +1,3 @@
-"""Without --primary-metric, the input's shape picks the metric, and the output says so."""
-
 from __future__ import annotations
 
 import json

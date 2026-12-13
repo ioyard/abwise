@@ -2499,7 +2499,6 @@ def build_payload_from_rows(
     else:
         covariate_column = (defaults or {}).get("covariate_column")
         stratum_column = (defaults or {}).get("stratum_column")
-        # Convert once, so the shape check and the builder share its cached column scans.
         table = Table.from_rows(rows)
         shape = detect_input_shape(
             table,
@@ -2514,7 +2513,6 @@ def build_payload_from_rows(
                 payload = _build_payload_from_aggregated(table, defaults)
         except _NotANumberCell as exc:
             raise ValueError(_positional_number_error(list(table.columns), exc)) from exc
-    # Without a requested metric the table's columns chose it (#468).
     source = "inferred" if primary_metric is None else "requested"
     payload["input_interpretation"]["primary_metric_source"] = source
     return payload
