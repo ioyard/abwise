@@ -1928,8 +1928,8 @@ def _build_payload_from_aggregated(
     )
     primary_metric = defaults.get("primary_metric") or inferred_metric
     if primary_metric == "quantile":
-        raise ValueError(
-            "primary_metric 'quantile' needs row-level input (name, outcome [, is_control], one "
+        raise UsageOptionError(
+            "--primary-metric quantile needs row-level input (name, outcome [, is_control], one "
             "row per unit): an aggregated table has no values to take a quantile of."
         )
     if primary_metric == "arpu" and revenue_cols is None:

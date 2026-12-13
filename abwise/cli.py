@@ -1043,6 +1043,17 @@ def analyze(
     # _load_analysis_payload exits 2 unless --method, the JSON or [tool.abwise] gave a method.
     effective_method = str(input_payload["method"])
     check_method_flags(effective_method)
+    # The input JSON may give the metric or the level a flag pairs with, so check the merge.
+    if quantile is not None and input_payload.get("primary_metric") != "quantile":
+        raise click.UsageError(
+            "--quantile only applies with --primary-metric quantile, not primary metric "
+            f"{input_payload.get('primary_metric') or 'conversion_rate'}."
+        )
+    if primary_metric == "quantile" and input_payload.get("quantile") is None:
+        raise click.UsageError(
+            "--primary-metric quantile needs --quantile, the level in (0, 1) (0.95 for a p95, "
+            "0.5 for the median)."
+        )
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 
