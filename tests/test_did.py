@@ -466,7 +466,34 @@ def test_a_significant_result_that_rests_on_one_unit_is_flagged():
         assert overturned == (refit["unit"] == "u6")
     # Without u0 the estimate falls but so does its standard error: the result still stands.
     assert loo["refits"][0]["significant"]
-    assert "`u6`" in render_did_report(result)
+    assert "the result rests on one unit: without `u6` the estimate" in render_did_report(result)
+
+
+def test_several_units_that_each_overturn_the_result_are_named_as_alternatives():
+    outcome = np.array(
+        [
+            [77.8013, 75.3834, 76.7672, 75.6223],
+            [73.4308, 79.5162, 83.8410, 80.7145],
+            [77.3750, 78.3321, 79.3702, 80.3928],
+            [94.5805, 92.7406, 92.1947, 93.4184],
+            [135.4312, 131.8972, 139.8539, 141.9494],
+            [61.9726, 74.7133, 72.6906, 71.4554],
+            [118.2200, 123.2487, 125.3435, 126.8899],
+            [124.0469, 131.7734, 135.0980, 137.4856],
+            [96.8643, 101.2604, 104.5148, 101.7376],
+            [89.5969, 90.4146, 92.9778, 95.3050],
+        ]
+    )
+    treated = np.outer(np.arange(10) < 5, np.arange(4) >= 1)
+    result = analyze_panel(_panel(outcome, treated))
+    loo = result["leave_one_out"]
+    assert result["effect"]["significant"]
+    assert loo["overturning_units"] == ["u0", "u3", "u5", "u7"]
+    by_unit = {refit["unit"]: refit for refit in loo["refits"]}
+    assert not any(by_unit[unit]["significant"] for unit in loo["overturning_units"])
+    report = render_did_report(result)
+    assert "rests on one unit" not in report
+    assert "without any one of `u0`, `u3`, `u5` or `u7` the estimate is no longer" in report
 
 
 def test_losing_a_cluster_alone_does_not_flag_the_result():
