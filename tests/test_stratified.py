@@ -162,8 +162,8 @@ class StratifiedMathAccuracyTests(unittest.TestCase):
         ov = res.stratified.overall[0]
         ov_lift = wt1 * d1 + wt2 * d2
         q1, q2 = 520 / 8000, 1200 / 12000
-        v1_null = q1 * (1 - q1) * (2 / 4000)
-        v2_null = q2 * (1 - q2) * (2 / 6000)
+        v1_null = q1 * (1 - q1) * (2 / 4000) * 8000 / 7999
+        v2_null = q2 * (1 - q2) * (2 / 6000) * 12000 / 11999
         ov_se = math.sqrt(wt1**2 * v1_null + wt2**2 * v2_null)
         ov_z = ov_lift / ov_se
         self.assertAlmostEqual(ov.absolute_lift, ov_lift, places=12)
@@ -1150,9 +1150,11 @@ class StratifiedFixedConversionTests(unittest.TestCase):
                 self.assertAlmostEqual(stratified_exact_p_value(table), fisher, places=12)
                 if 0 < x_c + x_t < n_c + n_t:
                     z_ref, p_ref = proportions_ztest([x_t, x_c], [n_t, n_c])
+                    # The conditional variance is the pooled one times n / (n - 1).
+                    z_ref *= math.sqrt((n_c + n_t - 1) / (n_c + n_t))
                     p, z_stat = stratified_score_test([1.0], table)
                     self.assertAlmostEqual(z_stat, z_ref, places=10)
-                    self.assertAlmostEqual(p, p_ref, places=12)
+                    self.assertAlmostEqual(p, float(2.0 * stats.norm.sf(abs(z_ref))), places=12)
                 low, high = confint_proportions_2indep(x_t, n_t, x_c, n_c, method="newcomb")
                 ci = stratified_newcombe_ci([1.0], table, z)
                 self.assertAlmostEqual(ci[0], low, places=10)
@@ -1176,7 +1178,7 @@ class StratifiedFixedConversionTests(unittest.TestCase):
                 )
                 self.assertIsNone(ov.test_statistic)
 
-    def test_interval_combines_wilson_intervals_across_strata(self) -> None:
+    def test_interval_is_newcombe_over_stratified_wilson_intervals(self) -> None:
         from statsmodels.stats.proportion import proportion_confint
 
         spec = [("a", 1, 0, 1, 1), ("b", 40, 3, 60, 9), ("c", 500, 40, 500, 41)]
@@ -1184,17 +1186,28 @@ class StratifiedFixedConversionTests(unittest.TestCase):
         assert res.stratified is not None
         (ov,) = res.stratified.overall
         total = sum(n_c + n_t for _, n_c, _, n_t, _ in spec)
-        lift = low_sq = high_sq = 0.0
-        for _, n_c, x_c, n_t, x_t in spec:
-            w = (n_c + n_t) / total
-            l_c, u_c = proportion_confint(x_c, n_c, alpha=0.05, method="wilson")
-            l_t, u_t = proportion_confint(x_t, n_t, alpha=0.05, method="wilson")
-            p_c, p_t = x_c / n_c, x_t / n_t
-            lift += w * (p_t - p_c)
-            low_sq += w * w * ((p_t - l_t) ** 2 + (u_c - p_c) ** 2)
-            high_sq += w * w * ((u_t - p_t) ** 2 + (p_c - l_c) ** 2)
-        self.assertAlmostEqual(ov.ci_low or 0.0, lift - math.sqrt(low_sq), places=12)
-        self.assertAlmostEqual(ov.ci_high or 0.0, lift + math.sqrt(high_sq), places=12)
+        weights = [(n_c + n_t) / total for _, n_c, _, n_t, _ in spec]
+        arms = []
+        for x_i, n_i in ((2, 1), (4, 3)):
+            rate = sum(w * s[x_i] / s[n_i] for w, s in zip(weights, spec, strict=True))
+            size = 1.0 / sum(w * w / s[n_i] for w, s in zip(weights, spec, strict=True))
+            low, high = proportion_confint(rate * size, size, alpha=0.05, method="wilson")
+            arms.append((rate, low, high))
+        (p_c, l_c, u_c), (p_t, l_t, u_t) = arms
+        lift = p_t - p_c
+        self.assertAlmostEqual(ov.ci_low or 0.0, lift - math.hypot(p_t - l_t, u_c - p_c), places=12)
+        self.assertAlmostEqual(
+            ov.ci_high or 0.0, lift + math.hypot(u_t - p_t, p_c - l_c), places=12
+        )
+
+    def test_four_observations_get_the_pooled_interval(self) -> None:
+        spec = [("a", 1, 0, 1, 1), ("b", 1, 0, 1, 1)]
+        res = analyze(parse_payload(_conv_strata_payload(strata_spec=spec, include_variants=True)))
+        assert res.stratified is not None
+        (ov,), (pooled,) = res.stratified.overall, res.comparisons
+        # Equal strata with equal arms: stratifying adds nothing, so it must not narrow.
+        self.assertAlmostEqual(ov.ci_low or 0.0, pooled.ci_low or 0.0, places=12)
+        self.assertAlmostEqual(ov.ci_high or 0.0, pooled.ci_high or 0.0, places=12)
 
 
 if __name__ == "__main__":

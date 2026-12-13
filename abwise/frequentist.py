@@ -8,6 +8,8 @@ from collections.abc import Callable
 from statistics import NormalDist
 from typing import TYPE_CHECKING, NamedTuple
 
+import numpy as np
+
 from .comparison import (
     _comparison,
     _mean_rounding_error,
@@ -839,7 +841,10 @@ def welch_t_test_from_moments(
 
 
 def _wilson_interval(x: int, n: int, z: float) -> tuple[float, float]:
-    p = x / n
+    return _wilson_bounds(x / n, n, z)
+
+
+def _wilson_bounds(p: float, n: float, z: float) -> tuple[float, float]:
     denom = 1.0 + z * z / n
     center = (p + z * z / (2.0 * n)) / denom
     half = z * math.sqrt(p * (1.0 - p) / n + z * z / (4.0 * n * n)) / denom
@@ -1013,23 +1018,18 @@ def stratified_exact_p_value(tables: list[ConversionTable]) -> float:
     across strata. The statistic is their sum, and the two-sided p-value sums the totals no
     likelier than the observed one, as ``fisher_exact_p_value`` does.
     """
-    pmf = [1.0]
+    pmf = np.ones(1)
     offset = observed = 0
     for x_c, n_c, x_t, n_t in tables:
         m = x_c + x_t
         top = _log_hypergeom_pmf(_hypergeom_mode(n_t, n_c, m), n_t, n_c, m)
         lo, hi = _non_negligible_support(n_t, n_c, m, x_t)
-        stratum = [math.exp(_log_hypergeom_pmf(k, n_t, n_c, m) - top) for k in range(lo, hi + 1)]
-        scale = sum(stratum)
-        combined = [0.0] * (len(pmf) + len(stratum) - 1)
-        for i, a in enumerate(pmf):
-            for j, b in enumerate(stratum):
-                combined[i + j] += a * b / scale
-        pmf = combined
+        stratum = np.exp([_log_hypergeom_pmf(k, n_t, n_c, m) - top for k in range(lo, hi + 1)])
+        pmf = np.convolve(pmf, stratum / stratum.sum())
         offset += lo
         observed += x_t
     threshold = pmf[observed - offset] * (1.0 + 1e-7)
-    return min(1.0, sum(p for p in pmf if p <= threshold))
+    return min(1.0, float(pmf[pmf <= threshold].sum()))
 
 
 def _non_negligible_support(white: int, black: int, drawn: int, observed: int) -> tuple[int, int]:
@@ -1050,13 +1050,15 @@ def stratified_score_test(
     weights: list[float], tables: list[ConversionTable]
 ) -> tuple[float, float]:
     """``(p, z)`` for the stratum-weighted difference in rates, with each stratum's variance
-    taken at its pooled rate under the null. With one stratum this is ``two_proportion_test``.
+    the conditional (hypergeometric) one given its margins, as in the Cochran-Mantel-Haenszel
+    test. With one stratum this is ``two_proportion_test`` with its variance scaled by
+    ``n / (n - 1)``, which keeps strata of a few visitors from rejecting too often.
     """
     diff = var = 0.0
     for w, (x_c, n_c, x_t, n_t) in zip(weights, tables, strict=True):
         n, m = n_c + n_t, x_c + x_t
         diff += w * ((x_t * n_c - x_c * n_t) / (n_c * n_t))
-        var += (w * w) * (m / n) * ((n - m) / n) * (1 / n_c + 1 / n_t)
+        var += (w * w) * (m / n) * ((n - m) / (n - 1)) * (1 / n_c + 1 / n_t)
     every_stratum_all_or_nothing = var == 0.0
     if every_stratum_all_or_nothing:
         return 1.0, 0.0
@@ -1067,19 +1069,22 @@ def stratified_score_test(
 def stratified_newcombe_ci(
     weights: list[float], tables: list[ConversionTable], z: float
 ) -> tuple[float, float]:
-    """Interval for the stratum-weighted difference in rates: the MOVER of Zou & Donner (2008)
-    over every arm's Wilson interval. With one stratum this is ``newcombe_diff_ci``. Each
-    Wilson interval has positive width, so the interval never collapses to a point.
+    """Newcombe's interval for the stratum-weighted difference in rates, built from each arm's
+    stratified Wilson interval (Yan & Su, 2010): the Wilson interval of the arm's weighted rate
+    at the effective size ``1 / sum(w^2 / n)``. With one stratum this is ``newcombe_diff_ci``.
+    A Wilson interval has positive width, so the interval never collapses to a point.
     """
-    diff = low_sq = high_sq = 0.0
-    for w, (x_c, n_c, x_t, n_t) in zip(weights, tables, strict=True):
-        p_c, p_t = x_c / n_c, x_t / n_t
-        l_c, u_c = _wilson_interval(x_c, n_c, z)
-        l_t, u_t = _wilson_interval(x_t, n_t, z)
-        diff += w * (p_t - p_c)
-        low_sq += (w * w) * ((p_t - l_t) ** 2 + (u_c - p_c) ** 2)
-        high_sq += (w * w) * ((u_t - p_t) ** 2 + (p_c - l_c) ** 2)
-    return diff - math.sqrt(low_sq), diff + math.sqrt(high_sq)
+    arms = []
+    for arm in ((0, 1), (2, 3)):
+        rate = sum(w * t[arm[0]] / t[arm[1]] for w, t in zip(weights, tables, strict=True))
+        size = 1.0 / sum(w * w / t[arm[1]] for w, t in zip(weights, tables, strict=True))
+        arms.append((rate, *_wilson_bounds(rate, size, z)))
+    (p_c, l_c, u_c), (p_t, l_t, u_t) = arms
+    diff = p_t - p_c
+    return (
+        diff - math.sqrt((p_t - l_t) ** 2 + (u_c - p_c) ** 2),
+        diff + math.sqrt((u_t - p_t) ** 2 + (p_c - l_c) ** 2),
+    )
 
 
 # Past this many nats below a tail's first term, the rest of the tail is too small to change
