@@ -130,6 +130,31 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         settings = json.loads(res.stdout)["analysis_settings"]
         self.assertEqual((settings["samples"], settings["random_seed"]), (None, None))
 
+    def test_method_flag_overrides_non_string_file_method(self):
+        # #462: an array or object method crashed with "unhashable type".
+        for file_method in ([], {}, ["fixed"]):
+            with self.subTest(file_method=file_method):
+                src = self.dir / "in.json"
+                src.write_text(
+                    json.dumps({"method": file_method, "variants": VARIANTS}), encoding="utf-8"
+                )
+                res = self.invoke(["--input", src, "--no-config", "--method", "fixed"], self.dir)
+                self.assertEqual(res.exit_code, 0, res.output)
+                self.assertEqual(json.loads(res.stdout)["method"], "fixed")
+
+    def test_overridden_file_with_array_correction_fails_cleanly(self):
+        src = self.dir / "in.json"
+        src.write_text(
+            json.dumps({"method": "fixed", "correction": ["holm"], "variants": VARIANTS}),
+            encoding="utf-8",
+        )
+        args = ["--input", src, "--no-config", "--method", "group-sequential"]
+        state = ["--state", self.dir / "looks.json", "--max-n-total", 4000]
+        res = self.invoke([*args, *state], self.dir)
+        self.assertIsInstance(res.exception, SystemExit, res.output)
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("correction must be one of", res.stderr)
+
     def test_bootstrap_keeps_random_seed_for_non_bayesian(self):
         src = self.dir / "rows.csv"
         src.write_text(ROW_ARPU_CSV, encoding="utf-8")
