@@ -283,10 +283,12 @@ def test_sequential_arpu_plan_does_not_depend_on_a_huge_baseline():
     assert back.power >= 0.8
 
 
-def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path):
-    # A rate difference from a conversion file is not a difference in ARPU means.
+@pytest.mark.parametrize("file_metric", [{"metric": "conversion_rate"}, {}])
+def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path, file_metric: dict):
+    # A rate difference from a conversion file is not a difference in ARPU means. A file
+    # with no metric is a conversion_rate file, so --metric arpu overrides it too (#568).
     path = tmp_path / "plan.json"
-    path.write_text(json.dumps({"method": "fixed", "metric": "conversion_rate",
+    path.write_text(json.dumps({"method": "fixed", **file_metric,
                                 "baseline_rate": 0.04, "absolute_mde": 0.002,
                                 "daily_traffic": 1000}))  # fmt: skip
     result = invoke(
