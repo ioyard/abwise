@@ -298,6 +298,18 @@ class PlanningConfigSourceTests(unittest.TestCase):
                 self.assertEqual(out["config_source"], str(path))
                 self.assertEqual(out["assumptions"]["cuped_r_squared"], 0.3)
 
+    def test_out_of_range_cuped_r_squared_names_pyproject(self):
+        path = self.dir / "pyproject.toml"
+        path.write_text("[tool.abwise]\ncuped_r_squared = 2.0\n", encoding="utf-8")
+        for command in PLANNING_COMMANDS:
+            with self.subTest(command=command), chdir(self.dir):
+                result = CliRunner().invoke(cli, PLANNING_COMMANDS[command])
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn("cuped_r_squared must be in [0, 1)", result.stderr)
+                self.assertIn(
+                    f"This cuped_r_squared is set in [tool.abwise] in {path}", result.stderr
+                )
+
     def test_config_source_is_null_with_no_config(self):
         (self.dir / "pyproject.toml").write_text(
             "[tool.abwise]\ncuped_r_squared = 0.3\n", encoding="utf-8"

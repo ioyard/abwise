@@ -5,6 +5,7 @@ All file output goes through ``_write_outputs`` here, which replaces files atomi
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -48,6 +49,7 @@ from .cli_config import (
     _resolve_input,
     _validate_analyze_method_flags,
     _validate_sheet_option,
+    blame_config,
 )
 from .cli_config import HELP_SECTIONS as HELP_SECTIONS
 from .cli_config import SectionedOption as SectionedOption
@@ -811,7 +813,6 @@ def analyze(
     from .connectors import UsageOptionError
     from .engine import analyze as run_analysis
     from .engine import parse_payload
-    from .parsing import ExpectedSplitError
 
     experiment_name = _stripped_label(experiment_name, "--experiment-name")
     look_id = _stripped_label(look_id, "--look-id")
@@ -1043,6 +1044,9 @@ def analyze(
             if conflict is not None:
                 raise click.UsageError(conflict)
     config_payload, config_source = _load_project_config(use_config=not no_config)
+    blame = functools.partial(
+        blame_config, config=config_payload, flags=defaults, config_source=config_source
+    )
     try:
         input_payload, table_source = _load_analysis_payload(
             input_path=input_path,
@@ -1053,10 +1057,10 @@ def analyze(
             config_source=config_source,
         )
     except UsageOptionError as exc:
-        raise click.UsageError(str(exc)) from exc
+        raise click.UsageError(blame(str(exc)) or str(exc)) from exc
     except (ValueError, KeyError, json.JSONDecodeError) as exc:
         source = "stdin" if input_path == "-" else input_path
-        raise click.ClickException(f"Could not read {source}: {exc}") from exc
+        raise click.ClickException(blame(str(exc)) or f"Could not read {source}: {exc}") from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 
@@ -1099,7 +1103,7 @@ def analyze(
             cli=non_inferiority_margin is not None,
         )
         if conflict is not None:
-            raise click.UsageError(conflict)
+            raise click.UsageError(blame(conflict, payload=input_payload) or conflict)
 
     def load_history() -> LookHistory:
         assert state_path is not None
@@ -1179,17 +1183,9 @@ def analyze(
         result.analysis_settings.run_at = _utc_now_iso()
         _emit_analysis(result, output_path, report_path, history, state_json, text=text)
     except UsageOptionError as exc:
-        raise click.UsageError(str(exc)) from exc
-    except ExpectedSplitError as exc:
-        split = input_payload.get("expected_split")
-        if parsed_expected_split is None and split == config_payload.get("expected_split"):
-            raise click.ClickException(
-                f"{exc} This expected_split is set in [tool.abwise] in {config_source}: fix it "
-                "there, override it with --expected-split, or pass --no-config."
-            ) from exc
-        raise click.ClickException(str(exc)) from exc
+        raise click.UsageError(blame(str(exc), payload=input_payload) or str(exc)) from exc
     except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
+        raise click.ClickException(blame(str(exc), payload=input_payload) or str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 

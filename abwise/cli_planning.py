@@ -25,6 +25,7 @@ from .cli_config import (
     _parse_expected_split_option,
     _resolve_input,
     _validate_sheet_option,
+    blame_config,
 )
 from .models import SCHEMA_VERSION
 
@@ -715,7 +716,15 @@ def duration(
     except UsageOptionError as exc:
         raise click.UsageError(str(exc)) from exc
     except (ValueError, json.JSONDecodeError) as exc:
-        raise click.ClickException(str(exc)) from exc
+        blamed = blame_config(
+            str(exc),
+            config=config,
+            flags=flags,
+            config_source=config_source,
+            payload=req,
+            keys=("cuped_r_squared",),
+        )
+        raise click.ClickException(blamed or str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 
@@ -957,7 +966,14 @@ def power(
             cluster_design=cluster_design,
         )
     except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
+        blamed = blame_config(
+            str(exc),
+            config=config,
+            flags={"cuped_r_squared": cuped_r_squared},
+            config_source=config_source,
+            keys=("cuped_r_squared",),
+        )
+        raise click.ClickException(blamed or str(exc)) from exc
 
     rendered = json.dumps(
         {"schema_version": SCHEMA_VERSION, **asdict(result), "config_source": config_source},

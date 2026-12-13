@@ -1615,7 +1615,8 @@ class TestCupedConfig:
         )
         res = _run("analyze", "-", input='{"experiment_name": "x", "variants": []}')
         assert res.exit_code == 2, res.output
-        assert "--cuped-folds requires row-level" in res.output
+        assert "cuped_folds requires row-level" in res.output
+        assert "This cuped_folds is set in [tool.abwise]" in res.output
 
 
 class TestStateTracksCupedSettings:
