@@ -696,6 +696,14 @@ def test_cli_without_columns_names_the_default_headers_it_looked_for():
     ) in " ".join(res.output.split())
 
 
+def test_cli_says_when_the_input_has_no_named_headers(tmp_path):
+    path = tmp_path / "panel.csv"
+    path.write_text(",,,\n1,2,3,4\n", encoding="utf-8")
+    res = CliRunner().invoke(cli, ["did", str(path)])
+    assert res.exit_code == 2
+    assert "and this input has no named headers." in " ".join(res.output.split())
+
+
 def test_cli_names_only_the_unmapped_roles_and_the_mistyped_header():
     args = ["did", GEO_CSV, "--columns", "unit=regoin,outcome=sales"]
     res = CliRunner().invoke(cli, args)

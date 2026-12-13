@@ -405,6 +405,19 @@ class UsageOptionError(ValueError):
     """Raised when a CLI/analysis option is incompatible with the input shape or metric."""
 
 
+class HeadersNotFound(UsageOptionError):
+    """Raised when headers that ``roles`` name are not in the file."""
+
+    def __init__(self, missing: dict[str, str], available: list[str]) -> None:
+        self.missing = missing  # role -> header
+        self.available = available
+        names = ", ".join(f"{name!r} ({role})" for role, name in missing.items())
+        super().__init__(
+            f"--columns: Header(s) not found: {names}. Available headers: "
+            f"{', '.join(available)}. Headers match exactly after stripping surrounding whitespace."
+        )
+
+
 def select_headers(header: Sequence[str], roles: Mapping[str, str]) -> list[int]:
     """Where each header named in ``roles`` (role -> header) sits in ``header``, in role order.
 
@@ -414,13 +427,9 @@ def select_headers(header: Sequence[str], roles: Mapping[str, str]) -> list[int]
     positions: dict[str, list[int]] = {}
     for i, name in enumerate(header):
         positions.setdefault(name.strip(), []).append(i)
-    missing = [f"{name!r} ({role})" for role, name in roles.items() if name not in positions]
+    missing = {role: name for role, name in roles.items() if name not in positions}
     if missing:
-        available = ", ".join(name for name in positions if name)
-        raise UsageOptionError(
-            f"--columns: Header(s) not found: {', '.join(missing)}. Available headers: "
-            f"{available}. Headers match exactly after stripping surrounding whitespace."
-        )
+        raise HeadersNotFound(missing, [name for name in positions if name])
     for name in roles.values():
         if len(positions[name]) > 1:
             found = ", ".join(repr(header[i]) for i in positions[name])
