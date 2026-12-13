@@ -457,7 +457,7 @@ def _not_a_workbook(path: str) -> str | None:
 
 
 def _is_preamble(header: list[str]) -> bool:
-    return len(header) == 1 or header[0].strip().lower().startswith("sep=")
+    return bool(header) and (len(header) == 1 or header[0].strip().lower().startswith("sep="))
 
 
 def _read_csv_lines(
