@@ -464,6 +464,26 @@ def _validate_bayesian_targets(
         )
 
 
+def _reject_harmful_bayesian_mde(
+    control: float, treatment: float, relative_mde: float | None, absolute_mde: float | None
+) -> None:
+    """A Bayesian plan counts only simulated tests that ship the treatment, so it needs a gain.
+
+    With the treatment worse, assurance stays near 0 on every day and the plan was all null,
+    which read as a horizon too short (#565).
+    """
+    if treatment > control:
+        return
+    name, mde = (
+        ("relative_mde", relative_mde) if absolute_mde is None else ("absolute_mde", absolute_mde)
+    )
+    raise ValueError(
+        f"A Bayesian plan sizes the test to ship the treatment; {name} {mde:+g} makes the "
+        f"treatment worse ({treatment:g} against control {control:g}), so no day can reach "
+        "the assurance target. Give the improvement to detect, which raises the treatment."
+    )
+
+
 def _validate_cuped_r_squared(cuped_r_squared: float) -> float:
     if isinstance(cuped_r_squared, bool) or not isinstance(cuped_r_squared, (int, float)):
         raise ValueError(f"cuped_r_squared must be a number in [0, 1), got {cuped_r_squared!r}.")
@@ -985,6 +1005,7 @@ def bayesian_duration_conversion(
     r2 = _validate_cuped_r_squared(cuped_r_squared)
     vf, scaled = _variance_factor(r2, cluster_design)
     p_control, p_treatment, _ = _effect(baseline_rate, relative_mde, absolute_mde)
+    _reject_harmful_bayesian_mde(p_control, p_treatment, relative_mde, absolute_mde)
     loss_cutoff, loss_assumptions = _expected_loss_cutoff(
         p_control,
         max_expected_loss,
@@ -1327,6 +1348,7 @@ def bayesian_duration_arpu(
     mu_control, mu_treatment, _, sd = _arpu_effect(
         baseline_mean, relative_mde, baseline_sd, baseline_cv, absolute_mde
     )
+    _reject_harmful_bayesian_mde(mu_control, mu_treatment, relative_mde, absolute_mde)
     loss_cutoff, loss_assumptions = _expected_loss_cutoff(
         mu_control,
         max_expected_loss,
