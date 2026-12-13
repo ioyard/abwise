@@ -1859,8 +1859,8 @@ def _build_payload_from_aggregated(
         conversions_col = metric_cols[0]
         for number, row in zip(table.row_numbers.tolist(), rows, strict=True):
             value = _exact_or_none(row.get(conversions_col), conversions_col, number)
-            visitors = _exact_or_none(row.get(visitors_col), visitors_col, number)
-            if value is None or visitors is None or visitors < 0 or visitors.denominator != 1:
+            visitors = _to_int(row.get(visitors_col), visitors_col, number)
+            if value is None or visitors < 0:
                 continue
             if value.denominator != 1:
                 problem = f"holds {row.get(conversions_col)!r}, but conversions are whole counts"
