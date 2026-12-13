@@ -6,7 +6,9 @@ import math
 import sys
 from collections.abc import Callable
 from statistics import NormalDist
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
+
+import numpy as np
 
 from .comparison import (
     _comparison,
@@ -839,7 +841,10 @@ def welch_t_test_from_moments(
 
 
 def _wilson_interval(x: int, n: int, z: float) -> tuple[float, float]:
-    p = x / n
+    return _wilson_bounds(x / n, n, z)
+
+
+def _wilson_bounds(p: float, n: float, z: float) -> tuple[float, float]:
     denom = 1.0 + z * z / n
     center = (p + z * z / (2.0 * n)) / denom
     half = z * math.sqrt(p * (1.0 - p) / n + z * z / (4.0 * n * n)) / denom
@@ -977,6 +982,109 @@ def fisher_one_sided_p_value(x1: int, n1: int, x2: int, n2: int, *, higher: bool
         return 1.0
     other = _falling_tail_sum(log_prob, x2 - step, other_end, -step)
     return min(1.0, max(0.0, 1.0 - other))
+
+
+class ConversionTable(NamedTuple):
+    control_conversions: int
+    control_visitors: int
+    treatment_conversions: int
+    treatment_visitors: int
+
+
+def _expected_cells_to_support_ends(table: ConversionTable) -> tuple[float, float]:
+    """``E - max(0, m - n_c)`` and ``min(m, n_t) - E`` for the treatment conversions ``E``
+    expected under the null, each written as the expected 2x2 cell it equals so it does not
+    cancel."""
+    x_c, n_c, x_t, n_t = table
+    n, m = n_c + n_t, x_c + x_t
+    to_low = n_t * m / n if m <= n_c else n_c * (n - m) / n
+    to_high = n_c * m / n if m <= n_t else n_t * (n - m) / n
+    return to_low, to_high
+
+
+def is_sparse_strata(tables: list[ConversionTable]) -> bool:
+    """Mantel-Fleiss criterion: the summed treatment conversions expected under the null lie
+    within 5 of an end of their conditional range. With one stratum this is
+    ``_is_sparse_table``: each distance is an expected 2x2 cell, the smallest one included."""
+    ends = [_expected_cells_to_support_ends(t) for t in tables]
+    return min(sum(lo for lo, _ in ends), sum(hi for _, hi in ends)) < 5.0
+
+
+def stratified_exact_p_value(tables: list[ConversionTable]) -> float:
+    """Exact conditional test that the rates are equal within every stratum (the exact
+    Cochran-Mantel-Haenszel test; Fisher's exact test with one stratum).
+
+    Given each stratum's margins, its treatment conversions are hypergeometric, independently
+    across strata. The statistic is their sum, and the two-sided p-value sums the totals no
+    likelier than the observed one, as ``fisher_exact_p_value`` does.
+    """
+    pmf = np.ones(1)
+    offset = observed = 0
+    for x_c, n_c, x_t, n_t in tables:
+        m = x_c + x_t
+        top = _log_hypergeom_pmf(_hypergeom_mode(n_t, n_c, m), n_t, n_c, m)
+        lo, hi = _non_negligible_support(n_t, n_c, m, x_t)
+        stratum = np.exp([_log_hypergeom_pmf(k, n_t, n_c, m) - top for k in range(lo, hi + 1)])
+        pmf = np.convolve(pmf, stratum / stratum.sum())
+        offset += lo
+        observed += x_t
+    threshold = pmf[observed - offset] * (1.0 + 1e-7)
+    return min(1.0, float(pmf[pmf <= threshold].sum()))
+
+
+def _non_negligible_support(white: int, black: int, drawn: int, observed: int) -> tuple[int, int]:
+    """The counts around the mode within ``_NEGLIGIBLE_LOG_TERM`` nats of it, widened to hold
+    ``observed``. A sparse table's hypergeometric variance is below 5, so the range is short."""
+    k_min, k_max = max(0, drawn - black), min(drawn, white)
+    mode = _hypergeom_mode(white, black, drawn)
+    floor = _log_hypergeom_pmf(mode, white, black, drawn) - _NEGLIGIBLE_LOG_TERM
+    lo = hi = mode
+    while lo > k_min and _log_hypergeom_pmf(lo - 1, white, black, drawn) >= floor:
+        lo -= 1
+    while hi < k_max and _log_hypergeom_pmf(hi + 1, white, black, drawn) >= floor:
+        hi += 1
+    return min(lo, observed), max(hi, observed)
+
+
+def stratified_score_test(
+    weights: list[float], tables: list[ConversionTable]
+) -> tuple[float, float]:
+    """``(p, z)`` for the stratum-weighted difference in rates, with each stratum's variance
+    the conditional (hypergeometric) one given its margins, as in the Cochran-Mantel-Haenszel
+    test. With one stratum this is ``two_proportion_test`` with its variance scaled by
+    ``n / (n - 1)``, which keeps strata of a few visitors from rejecting too often.
+    """
+    diff = var = 0.0
+    for w, (x_c, n_c, x_t, n_t) in zip(weights, tables, strict=True):
+        n, m = n_c + n_t, x_c + x_t
+        diff += w * ((x_t * n_c - x_c * n_t) / (n_c * n_t))
+        var += (w * w) * (m / n) * ((n - m) / (n - 1)) * (1 / n_c + 1 / n_t)
+    every_stratum_all_or_nothing = var == 0.0
+    if every_stratum_all_or_nothing:
+        return 1.0, 0.0
+    z = diff / math.sqrt(var)
+    return normal_two_sided_p(z), z
+
+
+def stratified_newcombe_ci(
+    weights: list[float], tables: list[ConversionTable], z: float
+) -> tuple[float, float]:
+    """Newcombe's interval for the stratum-weighted difference in rates, built from each arm's
+    stratified Wilson interval (Yan & Su, 2010): the Wilson interval of the arm's weighted rate
+    at the effective size ``1 / sum(w^2 / n)``. With one stratum this is ``newcombe_diff_ci``.
+    A Wilson interval has positive width, so the interval never collapses to a point.
+    """
+    arms = []
+    for arm in ((0, 1), (2, 3)):
+        rate = sum(w * t[arm[0]] / t[arm[1]] for w, t in zip(weights, tables, strict=True))
+        size = 1.0 / sum(w * w / t[arm[1]] for w, t in zip(weights, tables, strict=True))
+        arms.append((rate, *_wilson_bounds(rate, size, z)))
+    (p_c, l_c, u_c), (p_t, l_t, u_t) = arms
+    diff = p_t - p_c
+    return (
+        diff - math.sqrt((p_t - l_t) ** 2 + (u_c - p_c) ** 2),
+        diff + math.sqrt((u_t - p_t) ** 2 + (p_c - l_c) ** 2),
+    )
 
 
 # Past this many nats below a tail's first term, the rest of the tail is too small to change

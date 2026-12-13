@@ -158,11 +158,13 @@ class StratifiedMathAccuracyTests(unittest.TestCase):
         self.assertTrue(inter.omnibus_significant)
         self.assertIn("subgroup_interaction_detected", res.risk_flags)
 
-        # Stratum-weighted overall SE and p-value vs scipy.
         wt1, wt2 = 8000 / 20000, 12000 / 20000
         ov = res.stratified.overall[0]
         ov_lift = wt1 * d1 + wt2 * d2
-        ov_se = math.sqrt(wt1**2 * v1 + wt2**2 * v2)
+        q1, q2 = 520 / 8000, 1200 / 12000
+        v1_null = q1 * (1 - q1) * (2 / 4000) * 8000 / 7999
+        v2_null = q2 * (1 - q2) * (2 / 6000) * 12000 / 11999
+        ov_se = math.sqrt(wt1**2 * v1_null + wt2**2 * v2_null)
         ov_z = ov_lift / ov_se
         self.assertAlmostEqual(ov.absolute_lift, ov_lift, places=12)
         self.assertAlmostEqual(ov.test_statistic or 0.0, ov_z, places=10)
@@ -1082,6 +1084,130 @@ def test_too_many_interaction_contrasts_is_a_clean_error():
         assert res.exit_code == 1, (method, res.output)
         assert "50,086 pairwise interaction contrasts" in res.output
         assert "over the limit of 50,000" in res.output
+
+
+def _brute_force_stratified_exact_p(tables: list[tuple[int, int, int, int]]) -> float:
+    import itertools
+
+    supports = []
+    for x_c, n_c, x_t, n_t in tables:
+        m = x_c + x_t
+        ks = range(max(0, m - n_c), min(m, n_t) + 1)
+        supports.append([(k, stats.hypergeom.pmf(k, n_c + n_t, n_t, m)) for k in ks])
+    totals: dict[int, float] = {}
+    for combo in itertools.product(*supports):
+        t = sum(k for k, _ in combo)
+        totals[t] = totals.get(t, 0.0) + math.prod(p for _, p in combo)
+    observed = totals[sum(x_t for _, _, x_t, _ in tables)]
+    return min(1.0, sum(p for p in totals.values() if p <= observed * (1 + 1e-7)))
+
+
+class StratifiedFixedConversionTests(unittest.TestCase):
+    def test_four_binary_observations_are_not_certain(self) -> None:
+        spec = [("a", 1, 0, 1, 1), ("b", 1, 0, 1, 1)]
+        res = analyze(parse_payload(_conv_strata_payload(strata_spec=spec, include_variants=True)))
+        assert res.stratified is not None
+        (ov,) = res.stratified.overall
+        self.assertEqual(ov.absolute_lift, 1.0)
+        self.assertAlmostEqual(ov.p_value or 0.0, 2 / 4, places=12)
+        self.assertFalse(ov.significant)
+        self.assertIsNone(ov.test_statistic)
+        assert ov.ci_low is not None and ov.ci_high is not None
+        self.assertLess(ov.ci_low, ov.ci_high)
+        self.assertIn("sparse_conversions", res.stratified.risk_flags)
+
+    def test_one_stratum_reduces_to_the_unstratified_test(self) -> None:
+        from statsmodels.stats.proportion import confint_proportions_2indep, proportions_ztest
+
+        from abwise.frequentist import (
+            ConversionTable,
+            _is_sparse_table,
+            is_sparse_strata,
+            stratified_exact_p_value,
+            stratified_newcombe_ci,
+            stratified_score_test,
+        )
+        from abwise.models import VariantInput
+
+        z = float(stats.norm.ppf(0.975))
+        for n_c, x_c, n_t, x_t in [
+            (1, 0, 1, 1),
+            (20, 0, 20, 20),
+            (2000, 0, 2000, 3),
+            (200, 3, 300, 9),
+            (100, 0, 100, 100),
+            (4000, 200, 4000, 320),
+            (10, 10, 10, 10),
+            (50, 50, 70, 20),
+            (1000, 450, 100000, 450),
+        ]:
+            with self.subTest(table=(n_c, x_c, n_t, x_t)):
+                table = [ConversionTable(x_c, n_c, x_t, n_t)]
+                control = VariantInput(name="c", visitors=n_c, conversions=x_c)
+                treatment = VariantInput(name="t", visitors=n_t, conversions=x_t)
+                self.assertEqual(is_sparse_strata(table), _is_sparse_table(control, treatment))
+                fisher = stats.fisher_exact([[x_t, n_t - x_t], [x_c, n_c - x_c]]).pvalue
+                self.assertAlmostEqual(stratified_exact_p_value(table), fisher, places=12)
+                if 0 < x_c + x_t < n_c + n_t:
+                    z_ref, p_ref = proportions_ztest([x_t, x_c], [n_t, n_c])
+                    # The conditional variance is the pooled one times n / (n - 1).
+                    z_ref *= math.sqrt((n_c + n_t - 1) / (n_c + n_t))
+                    p, z_stat = stratified_score_test([1.0], table)
+                    self.assertAlmostEqual(z_stat, z_ref, places=10)
+                    self.assertAlmostEqual(p, float(2.0 * stats.norm.sf(abs(z_ref))), places=12)
+                low, high = confint_proportions_2indep(x_t, n_t, x_c, n_c, method="newcomb")
+                ci = stratified_newcombe_ci([1.0], table, z)
+                self.assertAlmostEqual(ci[0], low, places=10)
+                self.assertAlmostEqual(ci[1], high, places=10)
+
+    def test_sparse_strata_use_the_exact_conditional_test(self) -> None:
+        cases = [
+            [("a", 1, 0, 1, 1), ("b", 1, 0, 1, 1)],
+            [("a", 3, 0, 4, 2), ("b", 5, 1, 2, 2), ("c", 6, 0, 6, 1)],
+            [("a", 30, 1, 30, 4), ("b", 50, 0, 40, 1)],
+            [("a", 2, 2, 3, 0), ("b", 4, 1, 4, 3)],
+        ]
+        for spec in cases:
+            with self.subTest(spec=spec):
+                res = analyze(parse_payload(_conv_strata_payload(strata_spec=spec)))
+                assert res.stratified is not None
+                (ov,) = res.stratified.overall
+                tables = [(x_c, n_c, x_t, n_t) for _, n_c, x_c, n_t, x_t in spec]
+                self.assertAlmostEqual(
+                    ov.raw_p_value or 0.0, _brute_force_stratified_exact_p(tables), places=12
+                )
+                self.assertIsNone(ov.test_statistic)
+
+    def test_interval_is_newcombe_over_stratified_wilson_intervals(self) -> None:
+        from statsmodels.stats.proportion import proportion_confint
+
+        spec = [("a", 1, 0, 1, 1), ("b", 40, 3, 60, 9), ("c", 500, 40, 500, 41)]
+        res = analyze(parse_payload(_conv_strata_payload(strata_spec=spec)))
+        assert res.stratified is not None
+        (ov,) = res.stratified.overall
+        total = sum(n_c + n_t for _, n_c, _, n_t, _ in spec)
+        weights = [(n_c + n_t) / total for _, n_c, _, n_t, _ in spec]
+        arms = []
+        for x_i, n_i in ((2, 1), (4, 3)):
+            rate = sum(w * s[x_i] / s[n_i] for w, s in zip(weights, spec, strict=True))
+            size = 1.0 / sum(w * w / s[n_i] for w, s in zip(weights, spec, strict=True))
+            low, high = proportion_confint(rate * size, size, alpha=0.05, method="wilson")
+            arms.append((rate, low, high))
+        (p_c, l_c, u_c), (p_t, l_t, u_t) = arms
+        lift = p_t - p_c
+        self.assertAlmostEqual(ov.ci_low or 0.0, lift - math.hypot(p_t - l_t, u_c - p_c), places=12)
+        self.assertAlmostEqual(
+            ov.ci_high or 0.0, lift + math.hypot(u_t - p_t, p_c - l_c), places=12
+        )
+
+    def test_four_observations_get_the_pooled_interval(self) -> None:
+        spec = [("a", 1, 0, 1, 1), ("b", 1, 0, 1, 1)]
+        res = analyze(parse_payload(_conv_strata_payload(strata_spec=spec, include_variants=True)))
+        assert res.stratified is not None
+        (ov,), (pooled,) = res.stratified.overall, res.comparisons
+        # Equal strata with equal arms: stratifying adds nothing, so it must not narrow.
+        self.assertAlmostEqual(ov.ci_low or 0.0, pooled.ci_low or 0.0, places=12)
+        self.assertAlmostEqual(ov.ci_high or 0.0, pooled.ci_high or 0.0, places=12)
 
 
 if __name__ == "__main__":
