@@ -611,7 +611,9 @@ def test_bad_rows_are_rejected(change, message):
 
 
 # Each rounds to 0 or 1 as a float, but none of them is 0 or 1.
-@pytest.mark.parametrize("token", ["0.99999999999999999", "1.0000000000000001", "1e-400"])
+@pytest.mark.parametrize(
+    "token", ["0.99999999999999999", "1.0000000000000001", "1e-400", "1e-999999999999999999999"]
+)
 def test_treated_that_only_rounds_to_binary_is_rejected(token):
     rows = _rows(_geo(np.random.default_rng(6)))
     with pytest.raises(ValueError, match="'treated' must be 0 or 1"):

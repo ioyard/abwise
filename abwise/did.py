@@ -61,9 +61,13 @@ def _treated_flag(value: Any, where: str) -> bool:
     words = {**_TREATED_WORDS, **_UNTREATED_WORDS}
     if text in words:
         return words[text]
-    number = parse_number(text)
-    if number in (0.0, 1.0):
-        return number == 1.0
+    # Compare the exact decimal, not the float it rounds to (0.99999999999999999, 1e-400).
+    try:
+        exact = Decimal(text) if parse_number(text) is not None else None
+    except ArithmeticError:  # an exponent beyond Decimal's range
+        exact = None
+    if exact in (0, 1):
+        return exact == 1
     raise ValueError(f"'treated' must be 0 or 1 (or true/false) {where}, got {value!r}.")
 
 
