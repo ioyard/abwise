@@ -8,6 +8,7 @@ import shlex
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -20,6 +21,7 @@ from .models import (
     RowArpuMomentsPayload,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
+    RowWinsorization,
 )
 from .stats import (
     MAX_BOOTSTRAP_DRAWS,
@@ -34,6 +36,7 @@ from .stats import (
     winsorize_pooled,
 )
 from .table import (
+    NULL_TEXT,
     Column,
     Factor,
     Table,
@@ -46,6 +49,7 @@ from .table import (
     parse_number,
     read_plain_csv,
     record_row_numbers,
+    reject_null_variant_rows,
     reject_repeated_headers,
     select_headers,
     strip_name_keys,
@@ -203,7 +207,12 @@ def read_table(
         return _read_csv_lines(io.StringIO(text, newline=""), roles, variants=variants)
 
     if suffix in {".xlsx", ".xlsm"}:
-        rows = _read_sheet_rows(path, sheet)
+        title, rows = _read_sheet_rows(path, sheet)
+        mapped = None
+        if roles is not None and rows:
+            names = set(roles.values())
+            mapped = [i for i, h in enumerate(rows[0]) if h is not None and str(h).strip() in names]
+        _reject_uncached_formulas(path, title, rows, mapped)
         _check_header_row(rows, positional=roles is None)
         if len(rows) < 2:
             return []
@@ -258,8 +267,8 @@ def _reject_non_csv(text: str) -> None:
                 )
 
 
-def _read_sheet_rows(path: str, sheet: str | None) -> list[tuple[Any, ...]]:
-    """Every row of one sheet of an .xlsx/.xlsm workbook, empty rows included.
+def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any, ...]]]:
+    """The title and every row of one sheet of an .xlsx/.xlsm workbook, empty rows included.
 
     A path that cannot be opened raises ``OSError``, as for CSV. A file that opens but cannot
     be parsed as a workbook raises ``ValueError``.
@@ -290,14 +299,22 @@ def _read_sheet_rows(path: str, sheet: str | None) -> list[tuple[Any, ...]]:
             f"Workbook has {len(sheets)} sheets with data: "
             f"{', '.join(ws.title for ws in sheets)}. Pass --sheet to choose one."
         )
+    return sheets[0].title, rows
+
+
+def _reject_uncached_formulas(
+    path: str, title: str, rows: list[tuple[Any, ...]], body_columns: Sequence[int] | None
+) -> None:
+    def gaps(r: int, values: tuple[Any, ...]) -> list[int]:
+        if all(map(is_blank, values)):
+            return []
+        is_header = r == 0
+        read = range(len(values)) if is_header or body_columns is None else body_columns
+        return [c for c in read if c < len(values) and values[c] is None]
+
     # A formula saved without its result reads as an empty cell, so look for one behind gaps.
-    if any(None in row and not all(map(is_blank, row)) for row in rows):
-        _reject_uncached_formulas(path, sheets[0].title, rows)
-    return rows
-
-
-def _reject_uncached_formulas(path: str, title: str, rows: list[tuple[Any, ...]]) -> None:
-    """Raise if an empty cell in a row with data is a formula with no saved result."""
+    if not any(gaps(r, values) for r, values in enumerate(rows)):
+        return
     from openpyxl import load_workbook
     from openpyxl.utils import get_column_letter
 
@@ -306,11 +323,9 @@ def _reject_uncached_formulas(path: str, title: str, rows: list[tuple[Any, ...]]
         wb = load_workbook(filename=f, read_only=True, data_only=False)
         try:
             for r, (values, cells) in enumerate(zip(rows, wb[title].iter_rows(), strict=False)):
-                if None not in values or all(map(is_blank, values)):
-                    continue
-                for c, (value, cell) in enumerate(zip(values, cells, strict=False)):
-                    if value is None and cell.data_type == "f":
-                        found = f"{get_column_letter(c + 1)}{r + 1}", cell.value
+                for c in gaps(r, values):
+                    if c < len(cells) and cells[c].data_type == "f":
+                        found = f"{get_column_letter(c + 1)}{r + 1}", cells[c].value
                         break
                 if found:
                     break
@@ -527,12 +542,18 @@ def _to_int(value: Any, field_name: str, row: int | None = None) -> int:
             f"Row {row} has a blank '{field_name}' cell: fill in a whole number, or delete the "
             "row if it is a note or total."
         )
-    number = _to_float_or_none(value, field_name, row)
+    number = _exact_or_none(value, field_name, row)
     assert number is not None
-    if number != int(number):
+    if number != number.to_integral_value():
         where = "" if row is None else f" in row {row}"
         raise ValueError(f"Column '{field_name}' must be a whole number{where}, got {value!r}.")
     return int(number)
+
+
+def _exact_or_none(value: Any, field_name: str, row: int | None = None) -> Decimal | None:
+    if _to_float_or_none(value, field_name, row) is None:
+        return None
+    return Decimal(value.strip() if isinstance(value, str) else value)
 
 
 def _to_float_or_none(value: Any, field_name: str, row: int | None = None) -> float | None:
@@ -762,6 +783,11 @@ def _reject_blank_column_cells(table: Table, col_name: str, label: str) -> None:
         row_blank &= col_blank
     if bool((blank & ~row_blank).any()):
         raise ValueError(f"{label} column '{col_name}' contains empty/blank values.")
+
+
+def _reject_unassigned_variant_cells(table: Table, variant_col: str) -> None:
+    _reject_blank_column_cells(table, variant_col, "Variant")
+    reject_null_variant_rows(table, variant_col)
 
 
 _CONTROL_FLAG_HEADER = re.compile(r"^(is[ _-]?)?control([ _-]?(group|flag|arm|variant))?$", re.I)
@@ -1057,7 +1083,7 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
 
     if stratum_col is not None:
         _reject_blank_column_cells(table, stratum_col, "Stratum")
-        _reject_blank_column_cells(table, variant_col, "Variant")
+        _reject_unassigned_variant_cells(table, variant_col)
 
     names, codes = _column_codes(table, variant_col)
     if not names:
@@ -1525,7 +1551,7 @@ def _build_payload_from_row_level(
 
         if stratum_col is not None:
             _reject_blank_column_cells(table, stratum_col, "Stratum")
-            _reject_blank_column_cells(table, variant_col, "Variant")
+            _reject_unassigned_variant_cells(table, variant_col)
             s_names, s_codes = _column_codes(table, stratum_col)
             strata_payload = []
             for s_idx, s_name in enumerate(s_names):
@@ -1575,6 +1601,9 @@ def _build_payload_from_row_level(
                     cov_mats, cov_cols, winsorize
                 )
             extra_interpretation["winsorization"] = winsor_diag
+            extra_interpretation["_winsorization"] = RowWinsorization(
+                winsor_diag["quantile"], winsorize_covariates
+            )
         else:
             arrays = raw_arrays
         if cov_mats and missing_indicator:
@@ -1851,16 +1880,16 @@ def _build_payload_from_aggregated(
     if len(metric_cols) == 1:
         conversions_col = metric_cols[0]
         for number, row in zip(table.row_numbers.tolist(), rows, strict=True):
-            value = _to_float_or_none(row.get(conversions_col), conversions_col, number)
-            visitors = _to_float_or_none(row.get(visitors_col), visitors_col, number)
-            if value is None or visitors is None or visitors < 0:
-                continue  # parsing names the blank cell or the negative count
-            if value != int(value):
+            value = _exact_or_none(row.get(conversions_col), conversions_col, number)
+            visitors = _to_int(row.get(visitors_col), visitors_col, number)
+            if value is None or visitors < 0:
+                continue
+            if value != value.to_integral_value():
                 problem = f"holds {row.get(conversions_col)!r}, but conversions are whole counts"
             elif value > visitors:
                 problem = (
                     f"holds {int(value)} conversions but column '{visitors_col}' only "
-                    f"{int(visitors)} visitors, and conversions cannot exceed visitors. Count "
+                    f"{visitors} visitors, and conversions cannot exceed visitors. Count "
                     "visitors who converted, not conversion events"
                 )
             else:
@@ -1965,7 +1994,7 @@ def _build_payload_from_aggregated(
                 v["is_control"] = v["name"] == control
     else:
         _reject_blank_column_cells(table, stratum_col, "Stratum")
-        _reject_blank_column_cells(table, variant_col, "Variant")
+        _reject_unassigned_variant_cells(table, variant_col)
         strata_order: list[str] = []
         strata_rows: dict[str, list[dict[str, Any]]] = {}
         seen_pairs: set[tuple[str, str]] = set()
@@ -2387,10 +2416,6 @@ def resolve_column_mapping(
     return ColumnMapping(ordered, shape, metric)
 
 
-# Missing ids a warehouse exported as text; never one shared unit.
-_NULL_UNIT_IDS = frozenset({"null", "none", "nan"})
-
-
 def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
     """Count rows repeating a (unit, variant) pair and units seen in more than one variant.
 
@@ -2405,7 +2430,7 @@ def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
         column if isinstance(column, Factor) else Factor.from_values(column.cells(), typed=False)
     )
     ids = [variant_name(value) for value in factor.distinct]
-    ids = ["" if text.lower() in _NULL_UNIT_IDS else text for text in ids]
+    ids = ["" if text.lower() in NULL_TEXT else text for text in ids]
     code_of = {text: i for i, text in enumerate(dict.fromkeys(ids))}
     codes = np.array([code_of[text] for text in ids], dtype=np.int64)[factor.codes]
     names, variant_codes = table.variant_codes()
@@ -2493,25 +2518,29 @@ def build_payload_from_rows(
     mapping: ColumnMapping | None = None,
 ) -> dict[str, Any]:
     """Build the analysis payload; a ``mapping`` needs ``rows`` read with it (see read_table)."""
-    if mapping is not None:
-        return _build_payload_from_mapped(rows, mapping, defaults or {})
     primary_metric = (defaults or {}).get("primary_metric")
-    covariate_column = (defaults or {}).get("covariate_column")
-    stratum_column = (defaults or {}).get("stratum_column")
-    # Convert once, so the shape check and the builder share its cached column scans.
-    table = Table.from_rows(rows)
-    shape = detect_input_shape(
-        table,
-        primary_metric=primary_metric,
-        covariate_column=covariate_column,
-        stratum_column=stratum_column,
-    )
-    try:
-        if shape == "row_level":
-            return _build_payload_from_row_level(table, defaults)
-        return _build_payload_from_aggregated(table, defaults)
-    except _NotANumberCell as exc:
-        raise ValueError(_positional_number_error(list(table.columns), exc)) from exc
+    if mapping is not None:
+        payload = _build_payload_from_mapped(rows, mapping, defaults or {})
+    else:
+        covariate_column = (defaults or {}).get("covariate_column")
+        stratum_column = (defaults or {}).get("stratum_column")
+        table = Table.from_rows(rows)
+        shape = detect_input_shape(
+            table,
+            primary_metric=primary_metric,
+            covariate_column=covariate_column,
+            stratum_column=stratum_column,
+        )
+        try:
+            if shape == "row_level":
+                payload = _build_payload_from_row_level(table, defaults)
+            else:
+                payload = _build_payload_from_aggregated(table, defaults)
+        except _NotANumberCell as exc:
+            raise ValueError(_positional_number_error(list(table.columns), exc)) from exc
+    source = "inferred" if primary_metric is None else "requested"
+    payload["input_interpretation"]["primary_metric_source"] = source
+    return payload
 
 
 # Common row-level export headers, compared with case, spaces, hyphens and underscores removed.
@@ -2747,6 +2776,8 @@ def _check_visitor_counts(counts: VisitorCounts) -> VisitorCounts:
 
 
 def _visitor_count(value: Any, label: str) -> int:
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"Invalid visitor count {value!r} for {label}: must be an integer >= 0.")
     return value

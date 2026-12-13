@@ -6,6 +6,7 @@ through Click.
 """
 
 import json
+import math
 
 import pytest
 from click.testing import CliRunner
@@ -84,8 +85,14 @@ def test_extreme_baseline_mean_plans_like_any_other_unit():
 
 
 def test_power_mde_solve_explains_a_baseline_with_no_room_to_rise():
-    result = _run([*POWER, "--baseline-rate", "0.999999"])
-    _assert_clean_failure(result, "no room for a positive lift")
+    baseline = repr(math.nextafter(1.0, 0.0))
+    result = _run([*POWER, "--baseline-rate", baseline])
+    _assert_clean_failure(result, f"baseline_rate {baseline} leaves no room for a positive lift")
+
+
+def test_power_mde_solve_states_a_tiny_lift_ceiling_near_a_rate_of_one():
+    result = _run([*POWER, "--baseline-rate", "0.9999995"])
+    _assert_clean_failure(result, "No lift up to +5e-05% reaches power 80%")
 
 
 def test_power_negative_lift_still_works_near_a_rate_of_one():

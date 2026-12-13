@@ -42,6 +42,7 @@ from .cli_config import (
     _parse_prior_nig_option,
     _parse_rope_option,
     _read_stdin,
+    _read_text_file,
     _reject_aa_under_group_sequential,
     _resolve_analyze_input,
     _resolve_input,
@@ -454,7 +455,8 @@ cli.add_command(power)
     default=None,
     help=(
         "Primary metric ('quantile': row-level, --quantile, --method fixed). "
-        "[default: conversion_rate]"
+        "[default: inferred from the input: arpu for revenue columns or non-0/1 row-level "
+        "outcomes, ratio for ratio columns, otherwise conversion_rate]"
     ),
 )
 @_option(
@@ -861,6 +863,11 @@ def analyze(
 
     _reject_text_conflicts(text, output_path, report_path, validate_only)
     _reject_report_on_json_stdout(output_path, report_path)
+    if state_path == "-":
+        raise click.UsageError(
+            "--state needs a file path: abwise reads the look history from it and saves the "
+            "new look back, so '-' (stdin/stdout) cannot hold it."
+        )
     if force and state_path is None:
         raise click.UsageError("--force overrides --state checks, so it requires --state PATH.")
     input_path = _resolve_analyze_input(input_arg, input_opt)
@@ -1253,7 +1260,7 @@ def srm(
         raise click.ClickException(str(exc)) from exc
     if input_path is not None:
         try:
-            raw = _read_stdin() if input_path == "-" else Path(input_path).read_text("utf-8-sig")
+            raw = _read_stdin() if input_path == "-" else _read_text_file(input_path)
             request = build_srm_request_from_dict(loads_json(raw))
         except ValueError as exc:  # includes json.JSONDecodeError
             source = "stdin" if input_path == "-" else input_path

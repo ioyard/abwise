@@ -84,3 +84,17 @@ def test_a_state_file_that_cannot_be_replaced_atomically_is_not_written(
     assert state.read_bytes() == before
     assert not output.exists()
     assert len(json.loads(before)["looks"]) == 1
+
+
+@pytest.mark.parametrize("method", list(METHODS))
+@pytest.mark.parametrize("validate_only", [False, True])
+def test_a_dash_state_path_exits_2_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, validate_only: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    extra = ["--validate-only"] if validate_only else []
+    result = look(1, method, Path("-"), *extra)
+    assert result.exit_code == 2, result.output
+    assert "--state needs a file path" in result.output
+    assert result.stdout == ""
+    assert list(tmp_path.iterdir()) == []

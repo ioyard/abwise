@@ -258,6 +258,61 @@ class StatisticalGuardrailTests(unittest.TestCase):
         self.assertEqual(result.recommendation.risk_flags, ["guardrail_failure"])
 
 
+class ThresholdGuardrailLimitTests(unittest.TestCase):
+    def _guardrail(self, control, treatment, direction, max_relative_change):
+        payload = {
+            "method": "fixed",
+            "variants": [
+                {"name": "c", "visitors": 1000, "conversions": 100, "is_control": True},
+                {"name": "t", "visitors": 1000, "conversions": 200},
+            ],
+            "guardrails": [
+                {
+                    "name": "g",
+                    "control": control,
+                    "treatment": treatment,
+                    "direction": direction,
+                    "max_relative_change": max_relative_change,
+                }
+            ],
+            "decision_policy": {"enabled": True},
+        }
+        result = analyze(parse_payload(payload))
+        assert result.recommendation is not None
+        return result.guardrails[0], result.recommendation.action
+
+    def test_change_exactly_at_the_limit_passes_in_any_unit(self):
+        cases = [
+            (0.1, 0.09, "increase", 0.1),
+            (10, 9, "increase", 0.1),
+            (0.2, 0.194, "increase", 0.03),
+            (20, 19.4, "increase", 0.03),
+            (0.3, 0.33, "decrease", 0.1),
+            (30, 33, "decrease", 0.1),
+        ]
+        for control, treatment, direction, limit in cases:
+            with self.subTest(control=control, treatment=treatment, direction=direction):
+                g, action = self._guardrail(control, treatment, direction, limit)
+                self.assertTrue(g.passed)
+                self.assertEqual(action, "ship_t")
+
+    def test_change_just_beyond_the_limit_fails(self):
+        cases = [
+            (0.1, 0.0899999999999, "increase", 0.1),
+            (10, 8.99999999999, "increase", 0.1),
+            (0.3, 0.3300000000001, "decrease", 0.1),
+            (30, 33.00000000001, "decrease", 0.1),
+            (1, 0.89999999999999, "increase", 0.1),
+            (1, 1.10000000000001, "decrease", 0.1),
+            (1, 1.7e308, "decrease", 1e308),
+        ]
+        for control, treatment, direction, limit in cases:
+            with self.subTest(control=control, treatment=treatment, direction=direction):
+                g, action = self._guardrail(control, treatment, direction, limit)
+                self.assertFalse(g.passed)
+                self.assertEqual(action, "do_not_ship")
+
+
 class SecondaryMetricsTests(unittest.TestCase):
     def test_secondary_metrics_conversion_and_arpu_all_methods(self):
         secondary = [

@@ -169,3 +169,47 @@ def test_invalid_json_that_is_not_csv_keeps_the_parser_error(tmp_path):
     assert code == 1
     assert "Expecting value" in err
     assert "looks like CSV" not in err
+
+
+JSON_INPUTS = {
+    "analyze": (
+        '{"variants":[{"name":"control","visitors":100,"conversions":10,"is_control":true},'
+        '{"name":"treatment","visitors":100,"conversions":20}]}',
+        ["--method", "fixed"],
+    ),
+    "duration": (
+        '{"method":"fixed","baseline_rate":0.04,"relative_mde":0.05,"daily_traffic":50000}',
+        [],
+    ),
+    "srm": ('{"visitors":[5000,4850]}', []),
+}
+
+
+@pytest.mark.parametrize("command", sorted(JSON_INPUTS))
+@pytest.mark.parametrize("via_stdin", [False, True])
+def test_json_input_encoding_is_named(tmp_path, command, via_stdin):
+    text, args = JSON_INPUTS[command]
+    path = tmp_path / "in.json"
+    for data, phrase in [
+        (text.encode("utf-16"), "Input is UTF-16 text (Windows PowerShell's default"),
+        (text.replace("}", ',"x":"é"}', 1).encode("cp1252"), "Input is not UTF-8: byte 0xe9"),
+    ]:
+        path.write_bytes(data)
+        target = "-" if via_stdin else str(path)
+        result = CliRunner().invoke(
+            cli, [command, target, *args], input=data if via_stdin else None
+        )
+        assert result.exit_code == 1
+        assert phrase in result.stderr
+        assert "codec" not in result.stderr
+        assert "CSV UTF-8" not in result.stderr
+
+
+def test_workbook_read_as_json_is_named(tmp_path):
+    book = tmp_path / "book.xlsx"
+    book.write_bytes(b"PK\x03\x04" + b"\0" * 64)
+    for fmt in ["json", "csv"]:
+        code, err = run(tmp_path, book.read_bytes(), "--input-format", fmt, name="book.xlsx")
+        assert code == 1
+        assert "Input is an Excel workbook, not CSV or JSON text" in err
+        assert "codec" not in err

@@ -166,7 +166,9 @@ def test_wide_row_level_ratio_matches_narrow(tmp_path):
     wide = write(tmp_path, "wide.csv", WIDE_ROWS)
     narrow = write(tmp_path, "narrow.csv", NARROW_ROW_RATIO)
     out = ok(wide, "--columns", "variant=arm,numerator=clicks,denominator=orders")
-    assert out == ok(narrow, "--primary-metric", "ratio")
+    requested = ok(narrow, "--primary-metric", "ratio")
+    assert '"primary_metric_source": "inferred"' in out
+    assert out.replace('"inferred"', '"requested"') == requested
 
 
 def test_wide_aggregated_ratio_matches_narrow(tmp_path):

@@ -834,9 +834,10 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "interval at 1 - alpha_per_comparison (a fixed conversion_rate without CUPED "
                     "uses the Koopman score interval for the rate ratio instead); null for "
                     "group-sequential. Never below -1 for conversion_rate. Null when the "
-                    "control mean is 0 or (Fieller) its own interval contains 0. With "
-                    "sparse_conversions, significant follows Fisher's exact test, and this "
-                    "interval and ci_low/ci_high can disagree with it either way."
+                    "control mean is 0 or (Fieller) its own interval contains 0. "
+                    "sparse_conversions can come from the pooled or the stratified tables; "
+                    "where test_statistic is null, significant follows Fisher's exact test, "
+                    "and this interval and ci_low/ci_high can disagree with it either way."
                 ),
             },
             "relative_ci_high": {
@@ -847,9 +848,10 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "interval at 1 - alpha_per_comparison (a fixed conversion_rate without CUPED "
                     "uses the Koopman score interval for the rate ratio instead); null for "
                     "group-sequential. Never below -1 for conversion_rate. Null when the "
-                    "control mean is 0 or (Fieller) its own interval contains 0. With "
-                    "sparse_conversions, significant follows Fisher's exact test, and this "
-                    "interval and ci_low/ci_high can disagree with it either way."
+                    "control mean is 0 or (Fieller) its own interval contains 0. "
+                    "sparse_conversions can come from the pooled or the stratified tables; "
+                    "where test_statistic is null, significant follows Fisher's exact test, "
+                    "and this interval and ci_low/ci_high can disagree with it either way."
                 ),
             },
             "sequential_tau": {
@@ -1698,6 +1700,15 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "input_interpretation": {
                         "type": "object",
                         "properties": {
+                            "primary_metric_source": {
+                                "type": "string",
+                                "enum": ["requested", "inferred"],
+                                "description": (
+                                    "CSV and XLSX inputs only. 'requested' when --primary-metric "
+                                    "or [tool.abwise] primary_metric set the metric; 'inferred' "
+                                    "when the table's columns chose it."
+                                ),
+                            },
                             "unit_checks": {
                                 "type": "object",
                                 "description": (
@@ -3286,6 +3297,29 @@ def build_sequential_state_schema() -> dict[str, Any]:
                 "required": ["covariates", "n_covariates", "folds", "seed"],
                 "additionalProperties": False,
             },
+            "winsorization": {
+                "description": (
+                    "The first look's --winsorize quantile and whether --winsorize-covariates "
+                    "also capped the CUPED covariates; null without --winsorize. A later look "
+                    "that changes it is a mismatch. Absent in files written before abwise "
+                    "recorded it, which are not checked."
+                ),
+                **_nullable(
+                    {
+                        "type": "object",
+                        "properties": {
+                            "quantile": {
+                                "type": "number",
+                                "exclusiveMinimum": 0.5,
+                                "exclusiveMaximum": 1,
+                            },
+                            "covariates": {"type": "boolean"},
+                        },
+                        "required": ["quantile", "covariates"],
+                        "additionalProperties": False,
+                    }
+                ),
+            },
             "treatments": {"type": "array", "items": {"type": "string"}, "minItems": 1},
             "sequential_tau": {
                 "type": "object",
@@ -3359,6 +3393,7 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
             "control_variant": sequential["control_variant"],
             "cuped": sequential["cuped"],
             "cuped_settings": sequential["cuped_settings"],
+            "winsorization": sequential["winsorization"],
             "treatments": sequential["treatments"],
             "spending": {
                 "type": "string",

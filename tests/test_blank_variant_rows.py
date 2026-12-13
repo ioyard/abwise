@@ -127,3 +127,73 @@ def test_in_memory_none_variant_is_an_empty_name_not_none():
         {"arm": None, "users": 1000, "conv": 70},
     ]
     assert [v["name"] for v in build_payload_from_rows(rows)["variants"]] == ["control", "b"]
+
+
+# --------------------------------------------------------------------------------------------
+# NULL-like variant cells
+
+
+def assert_names_null_row(output: str, row: int, text: str, column: str = "arm") -> None:
+    expected = f"Row {row} has the variant {text!r} (column '{column}'), a missing assignment"
+    assert expected in output, output
+
+
+@pytest.mark.parametrize("text", ["NULL", "None", "nan", " null "])
+def test_null_like_variant_is_rejected_csv(tmp_path, text):
+    csv = f"arm,users,conv\ncontrol,1000,50\nb,1000,65\n{text},1000,70\n{text},10,1\n"
+    for args in [(write_csv(tmp_path, csv),), ("-",), ("--columns", MAP, "-")]:
+        out = fails(*args, input=csv)
+        assert_names_null_row(out, 4, text.strip())
+        assert "(1 more row like it)" in out
+
+
+def test_null_like_variant_is_rejected_quoted_csv_and_xlsx(tmp_path):
+    quoted = 'arm,users,conv\n"control",1000,50\nb,1000,65\nNULL,1000,70\n'
+    assert_names_null_row(fails(write_csv(tmp_path, quoted)), 4, "NULL")
+    rows = [*ISSUE_ROWS[:3], ["None", 1000, 70]]
+    assert_names_null_row(fails(write_xlsx(tmp_path, rows)), 4, "None")
+
+
+def test_issue_601_row_level_null_variant_is_rejected(tmp_path):
+    lines = ["user_id,variant,converted"]
+    lines += [f"u{i},{'control' if i % 2 else 'treatment'},{i % 7 == 0:d}" for i in range(40)]
+    lines += [f"x{i},NULL,0" for i in range(3)]
+    path = write_csv(tmp_path, "\n".join(lines) + "\n")
+    columns = "unit=user_id,variant=variant,outcome=converted"
+    out = fails(path, "--method", "fixed", "--columns", columns, "--recommend")
+    assert_names_null_row(out, 42, "NULL", "variant")
+    assert "(2 more rows like it)" in out
+
+
+@pytest.mark.parametrize(
+    ("csv", "args"),
+    [
+        (
+            "arm,users,conv,region\ncontrol,1000,50,eu\nb,1000,65,eu\n"
+            "control,1000,50,us\nb,1000,65,us\nnan,10,1,us\n",
+            (),
+        ),
+        (
+            "arm,converted,region\n"
+            + "control,0,eu\nb,1,eu\ncontrol,1,us\nb,0,us\n" * 2
+            + "nan,1,us\n",
+            (),
+        ),
+        (
+            "arm,num,den,region\n"
+            + "control,1,2,eu\nb,2,3,eu\ncontrol,1,2,us\nb,2,3,us\n" * 2
+            + "nan,1,2,us\n",
+            ("--primary-metric", "ratio"),
+        ),
+    ],
+    ids=["aggregated", "row-level", "ratio"],
+)
+def test_null_like_variant_is_rejected_with_strata(tmp_path, csv, args):
+    out = fails(write_csv(tmp_path, csv), "--stratum-column", "region", *args)
+    assert_names_null_row(out, csv.count("\n"), "nan")
+
+
+def test_null_like_text_inside_a_name_is_a_real_variant(tmp_path):
+    csv = "arm,users,conv\ncontrol,1000,50\nnull_hypothesis,1000,65\nNone of the above,1000,60\n"
+    out = json.loads(ok(write_csv(tmp_path, csv)))
+    assert [c["treatment"] for c in out["comparisons"]] == ["null_hypothesis", "None of the above"]

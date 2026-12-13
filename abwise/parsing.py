@@ -31,6 +31,7 @@ from .models import (
     RowArpuMomentsPayload,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
+    RowWinsorization,
     SecondaryMetricInput,
     StratumInput,
     VariantInput,
@@ -260,7 +261,10 @@ def _variant(row: dict[str, Any]) -> VariantInput:
                 f"'{key}' is internal: it is computed from row-level data and cannot be "
                 "supplied in JSON."
             )
-    return VariantInput(**row)
+    counts = {
+        key: _as_int_if_integral(row[key]) for key in ("visitors", "conversions") if key in row
+    }
+    return VariantInput(**{**row, **counts})
 
 
 def _parse_submetric_variants(
@@ -667,6 +671,7 @@ _INTERNAL_CARRIERS: dict[str, tuple[type, str]] = {
     "_cuped_row_moments": (RowCupedMomentsPayload, "CUPED moments"),
     "_arpu_row_moments": (RowArpuMomentsPayload, "ARPU moments"),
     "_ratio_row_moments": (RowRatioMomentsPayload, "ratio moments"),
+    "_winsorization": (RowWinsorization, "winsorization"),
 }
 
 
@@ -951,6 +956,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         covariate_names=payload.get("covariate_names"),
         cross_fit_cuped=cross_fit_cuped,
         cuped_row_moments=carriers.get("_cuped_row_moments"),
+        winsorization=carriers.get("_winsorization"),
     )
 
 
@@ -1659,6 +1665,8 @@ def compute_input_hash(inp: AnalysisInput) -> str:
     if inp.secondary_correction not in (None, "per_metric"):
         # Only the opt-in enters the hash, so per-metric runs keep the hashes they had.
         canonical_payload["secondary_correction"] = inp.secondary_correction
+    if inp.relative_rope is not None:
+        canonical_payload["relative_rope"] = [float(v) for v in inp.relative_rope]
     if inp.quantile is not None:
         canonical_payload["quantile"] = inp.quantile
     if inp.non_inferiority_margin is not None:

@@ -45,6 +45,9 @@ from .state import (
     _is_number,
     _is_str_list,
     _uses_cuped,
+    _winsorization,
+    _winsorization_problem,
+    require_ledger,
 )
 
 if TYPE_CHECKING:
@@ -835,6 +838,7 @@ class GroupSequentialHistory(LookHistory):
                 "correction": correction,
                 "control_variant": result.control_variant,
                 "cuped": _uses_cuped(inp),
+                "winsorization": _winsorization(inp),
                 "treatments": [c.treatment for c in result.comparisons],
                 "spending": self.spending,
                 "max_n_total": self.max_n_total,
@@ -889,18 +893,20 @@ def _validate(data: Any, path: str) -> None:
     def fail(msg: str) -> StateError:
         return StateError(f"State file {path} is not a usable group-sequential state file: {msg}")
 
-    if not isinstance(data, dict):
-        raise fail("it must hold a JSON object.")
-    if data.get("method") == "bayesian":
+    require_ledger(data, path)
+    method = data.get("method")
+    if method == "bayesian":
         raise fail(
             "it records a bayesian test; analyze it with --method bayesian, or start a new "
             "state file."
         )
-    if data.get("method") != GROUP_SEQUENTIAL:
+    if method is None and "sequential_tau" in data:
         raise fail(
             "it records a sequential (mSPRT) test; analyze it with --method sequential, or "
             "start a new state file."
         )
+    if method is not None and method != GROUP_SEQUENTIAL:
+        raise fail(f'"method" is {method!r}, not "group-sequential"; start a new state file.')
     version = data.get("state_schema_version")
     if version != STATE_SCHEMA_VERSION:
         raise fail(
@@ -926,6 +932,9 @@ def _validate(data: Any, path: str) -> None:
         not isinstance(cuped, dict) or set(cuped) != set(_CUPED_SETTINGS_FIELDS)
     ):
         raise fail(f"cuped_settings must have exactly {', '.join(_CUPED_SETTINGS_FIELDS)}.")
+    winsorization = _winsorization_problem(data)
+    if winsorization:
+        raise fail(winsorization)
     if not _is_str_list(data["treatments"]) or not data["treatments"]:
         raise fail("treatments must be a non-empty list of variant names.")
     if data["spending"] not in SPENDING_FUNCTIONS:

@@ -271,11 +271,11 @@ By default `abwise analyze` reads CSV and XLSX files using **positional columns*
 
 Each header must be distinct (blank header cells may repeat if the extra columns are empty), and in CSV every row must have one cell per header, so an unquoted comma (such as a thousands separator in `50,000`) cannot drop or shift a cell. A repeated header, or a row with too many or too few cells, exits with code 1; the row error names its line. Quote any cell that contains a comma. These rules also apply to `abwise duration --input` and `abwise did`.
 
-CSV files and piped CSV must be UTF-8 (in Excel, save as "CSV UTF-8 (Comma delimited)") and comma-separated, with the header on line 1. A UTF-16 or Windows-1252 file, a semicolon-, tab- or pipe-separated header, `#` comment lines, and a JSON document read as CSV each exit with code 1 and a message that names the problem and how to re-save the file.
+CSV files and piped CSV must be UTF-8 (in Excel, save as "CSV UTF-8 (Comma delimited)") and comma-separated, with the header on line 1. A UTF-16 or Windows-1252 file, a semicolon-, tab- or pipe-separated header, `#` comment lines, and a JSON document read as CSV each exit with code 1 and a message that names the problem and how to re-save the file. JSON files and piped JSON given to `analyze`, `duration` and `srm` must be UTF-8 too: a UTF-16 file (what Windows PowerShell 5.1's `>` and `Out-File` write) or a Windows-1252 file exits with code 1 and says how to convert it.
 
-Rows with no data at all, such as blank CSV lines or empty spreadsheet rows, are skipped. A row that has data but an empty variant cell is an input error (exit code 1) in CSV and XLSX alike, with or without `--columns`: the message names the first such row, numbered as in a spreadsheet with the header as row 1, so you can fill in the name or delete the row.
+Rows with no data at all, such as blank CSV lines or empty spreadsheet rows, are skipped. A row that has data but an empty variant cell is an input error (exit code 1) in CSV and XLSX alike, with or without `--columns`: the message names the first such row, numbered as in a spreadsheet with the header as row 1, so you can fill in the name or delete the row. A variant cell holding `NULL`, `None` or `nan` (in any case, as a `LEFT JOIN` from users to assignments exports a user with no assignment) is the same error, not an arm of that name: filter those rows out in your query, or rename the variant.
 
-In XLSX the headers must be on row 1: an empty row 1, a title above the headers, or (without `--columns`) a cell with data in a column with no header, such as a header merged across two columns or a total beside the table, is an input error (exit code 1) that names the cell. A merged variant name holds its value in its first row only, so unmerge it and fill in every row. Formulas are read from the result Excel saved with them; a formula saved without one, as scripts that write workbooks leave them, is an input error naming the cell, fixed by opening and saving the file in Excel or LibreOffice. Password-protected workbooks and old `.xls` files cannot be read; remove the password and save as `.xlsx`, or export CSV.
+In XLSX the headers must be on row 1: an empty row 1, a title above the headers, or (without `--columns`) a cell with data in a column with no header, such as a header merged across two columns or a total beside the table, is an input error (exit code 1) that names the cell. A merged variant name holds its value in its first row only, so unmerge it and fill in every row. Formulas are read from the result Excel saved with them; a formula saved without one, as scripts that write workbooks leave them, is an input error naming the cell when it is in the header row or a column abwise reads (with `--columns`, only the mapped columns), fixed by opening and saving the file in Excel or LibreOffice. Password-protected workbooks and old `.xls` files cannot be read; remove the password and save as `.xlsx`, or export CSV.
 
 A numeric cell holds a plain decimal, with an optional sign and exponent: `1200`, `-0.5`, `.25` and `1.2e3` are numbers. `inf`, `nan`, an exponent too large for a float (`1e400`), thousands separators (`1,000`) and underscores (`1_000`) are not: such a cell is an input error (exit code 1) that names the column, the row (numbered as above) and the cell.
 
@@ -377,9 +377,12 @@ The JSON output records what was detected in `analysis_settings.input_interpreta
     "conversions": "orders",
     "is_control": "is_control"
   },
+  "primary_metric_source": "requested",
   "control_source": "is_control_column"
 }
 ```
+
+`primary_metric_source` says how the primary metric was chosen: `requested` when `--primary-metric` or `[tool.abwise]` `primary_metric` set it, or `inferred` when the columns chose it (`arpu` for revenue sums or outcomes other than 0/1, `ratio` for ratio sums or mapped `numerator=` and `denominator=`, otherwise `conversion_rate`). A pipeline that needs one metric should pass `--primary-metric`, or check this field.
 
 `control_source` says how the control was chosen: `is_control_column`, `variant_name` (a variant named `control`) or `first_variant`. With `first_variant`, `control_inferred` is added to `risk_flags`: check that `control_variant` really is your control, or add an `is_control` column.
 
