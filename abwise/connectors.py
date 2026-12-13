@@ -2747,6 +2747,9 @@ def _check_visitor_counts(counts: VisitorCounts) -> VisitorCounts:
 
 
 def _visitor_count(value: Any, label: str) -> int:
+    """A JSON count; ``50000.0`` reads as 50000, as in ``analyze`` and the schema."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"Invalid visitor count {value!r} for {label}: must be an integer >= 0.")
     return value
