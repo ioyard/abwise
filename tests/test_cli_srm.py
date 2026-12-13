@@ -77,6 +77,35 @@ class SrmCommandTests(unittest.TestCase):
                 self.assertEqual(out.pop("schema_version"), "1")
                 self.assertEqual(out, srm_block)
 
+    def test_json_counts_written_as_integral_floats_issue_569(self):
+        """pandas ``to_json`` writes counts as 50000.0; the schema's "integer" admits them."""
+        out = self.srm_json("-", input='{"visitors": [50000.0, 48500]}')
+        self.assertEqual(out, self.srm_json("--visitors", "50000,48500"))
+        self.assertEqual(json.dumps(out["observed"]), "[50000, 48500]")
+        named = self.srm_json("-", input='{"visitors": {"c": 50000.0, "t": 48500}}')
+        self.assertEqual(json.dumps(named["observed"]), "[50000, 48500]")
+
+        payload = {
+            "variants": [
+                {"name": "c", "visitors": 50000.0, "conversions": 100.0, "is_control": True},
+                {"name": "t", "visitors": 48500, "conversions": 100},
+            ]
+        }
+        analyzed = self.runner.invoke(
+            cli, ["analyze", "-", "--method", "fixed", "--no-config"], input=json.dumps(payload)
+        )
+        self.assertEqual(analyzed.exit_code, 0, analyzed.output)
+        srm_block = json.loads(analyzed.stdout)["srm"]
+        self.assertEqual(json.dumps(srm_block["observed"]), "[50000, 48500]")
+        out.pop("schema_version")
+        self.assertEqual(out, srm_block)
+
+        for raw in ('{"visitors": [50000.5, 48500]}', '{"visitors": [true, 48500]}'):
+            with self.subTest(raw=raw):
+                self.assert_usage_error(
+                    self.run_srm("-", input=raw), "Invalid visitor count", code=1
+                )
+
     def test_bad_flag_values_exit_1_and_invocation_errors_exit_2(self):
         cases = {
             "50000": "at least 2 arms",
