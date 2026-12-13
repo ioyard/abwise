@@ -1265,5 +1265,33 @@ def test_stratum_column_first_with_one_bad_outcome_cell_stays_a_data_error(
     assert "Column 'revenue' must be numeric" in result.output
 
 
+def _platform_variant_converted(words: tuple[str, str]) -> list[str]:
+    return ["platform,variant,converted"] + [
+        f"{('ios', 'web')[i % 2]},{arm},{words[(i + j) % 3 == 0]}"
+        for j, arm in enumerate(("control", "treatment"))
+        for i in range(40)
+    ]
+
+
+@pytest.mark.parametrize("words", [("false", "true"), ("no", "yes")])
+@pytest.mark.parametrize("stratum_first", [True, False])
+def test_stratum_column_keeps_word_conversion_outcomes(
+    tmp_path: Path, words: tuple[str, str], stratum_first: bool
+) -> None:
+    rows = _platform_variant_converted(words)
+    if not stratum_first:
+        rows = [",".join((r.split(",")[1], r.split(",")[0], r.split(",")[2])) for r in rows]
+    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
+    assert result.exit_code == 0, result.output
+
+
+def test_stratum_column_with_a_blank_outcome_column_stays_a_data_error(tmp_path: Path) -> None:
+    rows = ["variant,platform,revenue"] + [
+        f"{arm},{('ios', 'web')[i % 2]}, " for arm in ("control", "treatment") for i in range(40)
+    ]
+    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
+    assert result.exit_code == 1, result.output
+
+
 if __name__ == "__main__":
     unittest.main()
