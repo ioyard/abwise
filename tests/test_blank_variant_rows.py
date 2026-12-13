@@ -130,7 +130,7 @@ def test_in_memory_none_variant_is_an_empty_name_not_none():
 
 
 # --------------------------------------------------------------------------------------------
-# NULL-like variant cells (issue #601)
+# NULL-like variant cells
 
 
 def assert_names_null_row(output: str, row: int, text: str, column: str = "arm") -> None:

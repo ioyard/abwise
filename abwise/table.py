@@ -126,6 +126,13 @@ def is_blank(value: Any) -> bool:
     return value is None or str(value).strip() == ""
 
 
+NULL_TEXT = frozenset({"null", "none", "nan"})
+
+
+def is_null_text(value: Any) -> bool:
+    return variant_name(value).lower() in NULL_TEXT
+
+
 def variant_name(value: Any) -> str:
     """The variant a name cell holds; "" (none) for an empty cell, such as None from XLSX."""
     return "" if value is None else str(value).strip()
@@ -452,13 +459,15 @@ def drop_blank_rows(
     """Drop rows whose cells are all blank; return [] when no row is left.
 
     With ``variants``, the first column names each row's variant, and a row with data but no
-    name is an error naming the row. ``skipped`` lists, in ascending order, the 0-based
+    name, or with ``NULL``, ``None`` or ``nan`` as its name, is an error naming the row. ``skipped`` lists, in ascending order, the 0-based
     positions of the file's records that ``table`` leaves out (such as empty CSV lines), so that
     the error numbers rows as a spreadsheet does. ``hint`` ends that error.
     """
     columns = list(table.columns.values())
     if not columns:
         return []
+    if variants:
+        reject_null_variant_rows(table, next(iter(table.columns)))
     unnamed = columns[0].blank()
     if unnamed is None:
         return table  # every row has a non-blank cell in the first column
@@ -497,6 +506,24 @@ def reject_unnamed_rows(
         f"Row {record + 2} has data but its variant cell (column {column!r}) is empty{more}. "
         "Fill in the variant name, or delete the row. Rows are numbered as in a spreadsheet, "
         "with the header as row 1." + hint
+    )
+
+
+def reject_null_variant_rows(table: Table, column: str) -> None:
+    cells = table.columns[column]
+    if not isinstance(cells, Factor):
+        cells = Factor.from_values(cells.cells(), typed=False)
+    lookup = np.fromiter(map(is_null_text, cells.distinct), dtype=bool, count=len(cells.distinct))
+    if not lookup.any():
+        return
+    rows = np.flatnonzero(lookup[cells.codes])
+    others = len(rows) - 1
+    more = f" ({others} more row{'s' if others > 1 else ''} like it)" if others else ""
+    raise ValueError(
+        f"Row {table.row_numbers[rows[0]]} has the variant {variant_name(cells.cell(int(rows[0])))!r} "
+        f"(column {column!r}), a missing assignment exported as text{more}. Filter out rows "
+        "without an assignment, such as a LEFT JOIN's unmatched rows, or rename the variant. "
+        "Rows are numbered as in a spreadsheet, with the header as row 1."
     )
 
 
