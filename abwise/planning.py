@@ -472,10 +472,15 @@ def _reject_harmful_bayesian_mde(
     name, mde = (
         ("relative_mde", relative_mde) if absolute_mde is None else ("absolute_mde", absolute_mde)
     )
+    if treatment == control:
+        raise ValueError(
+            f"{name} {mde:+g} is too small to change the control {control:g} in floating "
+            "point. Use a larger MDE, or rescale the values."
+        )
     raise ValueError(
         f"A Bayesian plan sizes the test to ship the treatment; {name} {mde:+g} makes the "
-        f"treatment worse ({treatment:g} against control {control:g}), so no day can reach "
-        "the assurance target. Give the improvement to detect, which raises the treatment."
+        f"treatment worse ({treatment:g} against control {control:g}), so it would ship only "
+        "by chance. Give the improvement to detect, which raises the treatment."
     )
 
 

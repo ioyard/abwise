@@ -313,6 +313,13 @@ def test_bayesian_duration_rejects_an_mde_that_makes_the_treatment_worse(args):
     assert result.exit_code == 1
 
 
+def test_bayesian_duration_rejects_an_mde_that_leaves_the_mean_unchanged():
+    result = _run([*ARPU_BAYES, "--baseline-mean", "1e20", "--baseline-sd", "1",
+                   "--absolute-mde", "1"])  # fmt: skip
+    _assert_clean_failure(result, "too small to change the control")
+    assert result.exit_code == 1
+
+
 def test_bayesian_duration_plans_a_lift_on_a_negative_baseline_mean():
     result = _run([*ARPU_BAYES, "--baseline-mean", "-10", "--baseline-sd", "5",
                    "--relative-mde", "-0.1", "--max-days", "90"])  # fmt: skip
