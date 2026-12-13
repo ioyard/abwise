@@ -302,6 +302,9 @@ class ThresholdGuardrailLimitTests(unittest.TestCase):
             (10, 8.99999999999, "increase", 0.1),
             (0.3, 0.3300000000001, "decrease", 0.1),
             (30, 33.00000000001, "decrease", 0.1),
+            (1, 0.89999999999999, "increase", 0.1),
+            (1, 1.10000000000001, "decrease", 0.1),
+            (1, 1.7e308, "decrease", 1e308),
         ]
         for control, treatment, direction, limit in cases:
             with self.subTest(control=control, treatment=treatment, direction=direction):

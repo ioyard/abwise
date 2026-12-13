@@ -738,11 +738,8 @@ def evaluate_guardrails(inp: AnalysisInput) -> list[GuardrailResult]:
         else:
             regression = relative_change if direction == "decrease" else -relative_change
             limit = item.max_relative_change
-            rounding = (
-                _THRESHOLD_ROUNDING_ULPS
-                * _EPS
-                * (abs(item.treatment) / abs(item.control) + 1 + limit)
-            )
+            ulps = _THRESHOLD_ROUNDING_ULPS * _EPS
+            rounding = ulps * abs(item.treatment) / abs(item.control) + ulps * (1 + limit)
             passed = regression <= limit + rounding
         if direction == "decrease":
             reason = (
