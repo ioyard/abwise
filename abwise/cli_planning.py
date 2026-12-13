@@ -156,6 +156,13 @@ _ARPU_ONLY = ("baseline_mean", "baseline_sd", "baseline_cv")
 _METRIC_SCOPED = (*_CONVERSION_ONLY, *_ARPU_ONLY, "absolute_mde")
 
 
+def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
+    """The metric an --input file was written for; None when only its ARPU columns say."""
+    if "metric" in file_req:
+        return file_req["metric"]
+    return None if any(k in file_req for k in _ARPU_ONLY) else default
+
+
 @click.command(cls=SectionedCommand, epilog=DURATION_EPILOG)
 @click.argument(
     "input_arg",
@@ -496,9 +503,7 @@ def duration(
             # When --method or --metric overrides the input's value, settings scoped to the
             # overridden method/metric were written for a different mode, so ignore them.
             method_overridden = method is not None and file_req.get("method", method) != method
-            file_metric = file_req.get("metric")
-            if file_metric is None and not any(k in file_req for k in _ARPU_ONLY):
-                file_metric = req["metric"]
+            file_metric = _file_metric(file_req, default=req["metric"])
             metric_overridden = metric is not None and file_metric not in (None, metric)
             file_keys = set(file_req)
             if method_overridden:
