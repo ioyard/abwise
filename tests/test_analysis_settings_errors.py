@@ -200,3 +200,37 @@ def test_absurd_prior_pseudo_counts_are_rejected(args, field):
 def test_prior_pseudo_count_at_the_cap_still_analyzes():
     result = _run("analyze", CHECKOUT, "--method", "bayesian", "--prior-beta", "1e15,1e15")
     assert result.exit_code == 0, result.output
+
+
+_NOT_A_LEDGER = "is not an abwise state file (no state_schema_version)"
+
+
+@pytest.mark.parametrize("content", ["{}", '{"looks": []}', '{"foo": 1}'])
+@pytest.mark.parametrize(
+    "method_args",
+    [
+        ("--method", "sequential"),
+        ("--method", "group-sequential", "--max-n-total", "72000"),
+        ("--method", "bayesian"),
+    ],
+)
+def test_placeholder_state_file_gets_one_message_for_every_method(tmp_path, content, method_args):
+    state = tmp_path / "state.json"
+    state.write_text(content)
+    result = _run("analyze", CHECKOUT, *method_args, "--state", str(state))
+    _fails(result, _NOT_A_LEDGER)
+    assert "delete it to start a new ledger" in result.output
+    assert "records a" not in result.output
+    assert state.read_text() == content
+
+
+def test_group_sequential_names_sequential_only_for_a_sequential_ledger(tmp_path):
+    state = tmp_path / "state.json"
+    state.write_text('{"state_schema_version": "1"}')
+    gs = ("--method", "group-sequential", "--max-n-total", "72000", "--state", str(state))
+    result = _run("analyze", CHECKOUT, *gs)
+    _fails(result, "missing field(s) method")
+    assert "sequential (mSPRT)" not in result.output
+
+    state.write_text('{"state_schema_version": "1", "method": "frequentist"}')
+    _fails(_run("analyze", CHECKOUT, *gs), '"method" is \'frequentist\', not "group-sequential"')
