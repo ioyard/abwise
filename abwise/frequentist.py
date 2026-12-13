@@ -979,6 +979,101 @@ def fisher_one_sided_p_value(x1: int, n1: int, x2: int, n2: int, *, higher: bool
     return min(1.0, max(0.0, 1.0 - other))
 
 
+# One stratum's 2x2 table: (control conversions, control visitors, treatment conversions,
+# treatment visitors).
+ConversionTable = tuple[int, int, int, int]
+
+
+def is_sparse_strata(tables: list[ConversionTable]) -> bool:
+    """Mantel-Fleiss criterion: the summed treatment conversions expected under the null lie
+    within 5 of an end of their conditional range. With one stratum this is
+    ``_is_sparse_table``: each distance is an expected 2x2 cell, the smallest one included."""
+    to_low = to_high = 0.0
+    for x_c, n_c, x_t, n_t in tables:
+        n, m = n_c + n_t, x_c + x_t
+        # E - max(0, m - n_c) and min(m, n_t) - E, written as expected cells so they do not
+        # cancel.
+        to_low += n_t * m / n if m <= n_c else n_c * (n - m) / n
+        to_high += n_c * m / n if m <= n_t else n_t * (n - m) / n
+    return min(to_low, to_high) < 5.0
+
+
+def stratified_exact_p_value(tables: list[ConversionTable]) -> float:
+    """Exact conditional test that the rates are equal within every stratum (the exact
+    Cochran-Mantel-Haenszel test; Fisher's exact test with one stratum).
+
+    Given each stratum's margins, its treatment conversions are hypergeometric, independently
+    across strata. The statistic is their sum, and the two-sided p-value sums the totals no
+    likelier than the observed one, as ``fisher_exact_p_value`` does.
+    """
+    pmf = [1.0]
+    offset = observed = 0
+    for x_c, n_c, x_t, n_t in tables:
+        m = x_c + x_t
+        k_min, k_max = max(0, m - n_c), min(m, n_t)
+        mode = _hypergeom_mode(n_t, n_c, m)
+        top = _log_hypergeom_pmf(mode, n_t, n_c, m)
+
+        def keep(k: int, n_t: int = n_t, n_c: int = n_c, m: int = m, top: float = top) -> bool:
+            return _log_hypergeom_pmf(k, n_t, n_c, m) >= top - _NEGLIGIBLE_LOG_TERM
+
+        # Drop the tails too small to matter, but keep the observed count. A sparse table's
+        # hypergeometric variance is below 5, so what remains is short.
+        lo, hi = mode, mode
+        while lo > k_min and keep(lo - 1):
+            lo -= 1
+        while hi < k_max and keep(hi + 1):
+            hi += 1
+        lo, hi = min(lo, x_t), max(hi, x_t)
+        stratum = [math.exp(_log_hypergeom_pmf(k, n_t, n_c, m) - top) for k in range(lo, hi + 1)]
+        scale = sum(stratum)
+        combined = [0.0] * (len(pmf) + len(stratum) - 1)
+        for i, a in enumerate(pmf):
+            for j, b in enumerate(stratum):
+                combined[i + j] += a * b / scale
+        pmf = combined
+        offset += lo
+        observed += x_t
+    threshold = pmf[observed - offset] * (1.0 + 1e-7)
+    return min(1.0, sum(p for p in pmf if p <= threshold))
+
+
+def stratified_score_test(
+    weights: list[float], tables: list[ConversionTable]
+) -> tuple[float, float]:
+    """``(p, z)`` for the stratum-weighted difference in rates, with each stratum's variance
+    taken at its pooled rate under the null. With one stratum this is ``two_proportion_test``.
+    """
+    diff = var = 0.0
+    for w, (x_c, n_c, x_t, n_t) in zip(weights, tables, strict=True):
+        n, m = n_c + n_t, x_c + x_t
+        diff += w * ((x_t * n_c - x_c * n_t) / (n_c * n_t))
+        var += (w * w) * (m / n) * ((n - m) / n) * (1 / n_c + 1 / n_t)
+    if var == 0.0:
+        # Every stratum is at 0% or 100% in both arms: identical rates.
+        return 1.0, 0.0
+    z = diff / math.sqrt(var)
+    return normal_two_sided_p(z), z
+
+
+def stratified_newcombe_ci(
+    weights: list[float], tables: list[ConversionTable], z: float
+) -> tuple[float, float]:
+    """Interval for the stratum-weighted difference in rates: the MOVER of Zou & Donner (2008)
+    over every arm's Wilson interval. With one stratum this is ``newcombe_diff_ci``. Each
+    Wilson interval has positive width, so the interval never collapses to a point.
+    """
+    diff = low_sq = high_sq = 0.0
+    for w, (x_c, n_c, x_t, n_t) in zip(weights, tables, strict=True):
+        p_c, p_t = x_c / n_c, x_t / n_t
+        l_c, u_c = _wilson_interval(x_c, n_c, z)
+        l_t, u_t = _wilson_interval(x_t, n_t, z)
+        diff += w * (p_t - p_c)
+        low_sq += (w * w) * ((p_t - l_t) ** 2 + (u_c - p_c) ** 2)
+        high_sq += (w * w) * ((u_t - p_t) ** 2 + (p_c - l_c) ** 2)
+    return diff - math.sqrt(low_sq), diff + math.sqrt(high_sq)
+
+
 # Past this many nats below a tail's first term, the rest of the tail is too small to change
 # its sum: the pmf falls at least geometrically there, and e^-60 is about 1e-26.
 _NEGLIGIBLE_LOG_TERM = 60.0

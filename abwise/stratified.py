@@ -24,8 +24,12 @@ from .frequentist import (
     always_valid_ci_margin,
     evaluate_srm,
     interval_alpha,
+    is_sparse_strata,
     msprt_statistic,
     sequential_conversion_se,
+    stratified_exact_p_value,
+    stratified_newcombe_ci,
+    stratified_score_test,
     student_t_ppf,
     student_t_two_sided_p,
 )
@@ -360,6 +364,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         )
     elif inp.method == "fixed":
         z_crit = NormalDist().inv_cdf(1.0 - alpha_comp / 2.0)
+        any_sparse = False
         for t_idx, treatment in enumerate(treatments):
             if metric == "ratio":
                 assert combined_ratio_ctrl is not None
@@ -378,14 +383,23 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             df: float | None = None
             stat: float | None
             ci: tuple[float, float] | None
-            if metric in {"conversion_rate", "ratio"}:
+            if metric == "conversion_rate":
+                # As unstratified: the pooled z-test, Fisher's exact test generalised across
+                # strata when sparse, and Newcombe's interval combined across strata.
+                tables = [
+                    (c.conversions, c.visitors, st[t_idx].conversions, st[t_idx].visitors)
+                    for c, st in zip(stratum_controls, stratum_treatments_list, strict=True)
+                ]
+                if is_sparse_strata(tables):
+                    raw_p, stat = stratified_exact_p_value(tables), None
+                    any_sparse = True
+                else:
+                    raw_p, stat = stratified_score_test(weights, tables)
+                ci = stratified_newcombe_ci(weights, tables, z_crit)
+            elif metric == "ratio":
                 if v_strat <= 0.0:
-                    rounding_bound = (
-                        0.0
-                        if metric == "conversion_rate"
-                        else _mean_rounding_error(
-                            control.visitors, overall_control_rate, treatment.visitors, t_rate
-                        )
+                    rounding_bound = _mean_rounding_error(
+                        control.visitors, overall_control_rate, treatment.visitors, t_rate
                     )
                     if abs(diff) <= rounding_bound:
                         raw_p, stat, ci = 1.0, 0.0, (min(diff, 0.0), max(diff, 0.0))
@@ -466,6 +480,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 )
             )
         _apply_correction(overall_comparisons, correction, inp.alpha, sequential=False)
+        if any_sparse:
+            risk_flags.append("sparse_conversions")
     else:
         # Sequential stratum-weighted overall effect
         for t_idx, treatment in enumerate(treatments):

@@ -116,7 +116,7 @@ Flags fall into two main categories: **gating** flags (broken assignment, data i
 | `subgroup_interaction_detected` | `analyze` | Diagnostic | No | No | Significant lift heterogeneity across strata (`stratified.interactions`). |
 | `bayesian_repeated_looks` | `analyze` | Diagnostic | No | N/A (`--state` incompatible with `--aa`) | Bayesian `--state` ledger recorded more than one distinct payload (`input_hash`). |
 | `fixed_horizon_peeking` | `analyze` | Diagnostic | No | No | `--look-id` / `look_id` supplied with `--method fixed` (valid for one planned look only). |
-| `sparse_conversions` | `analyze` | Diagnostic | No | No | Fixed-horizon conversion table has expected cell < 5 (uses Fisher's exact test). |
+| `sparse_conversions` | `analyze` | Diagnostic | No | No | Fixed-horizon conversion table has expected cell < 5 (uses Fisher's exact test), or the stratified tables are sparse by the same rule summed over strata (`stratified.overall` uses the exact stratified test). |
 | `stale_sequential_tau` | `analyze` | Diagnostic | No | N/A (`--state` incompatible with `--aa`) | Pinned default `sequential_tau` is > 10× off the current look's default. |
 | `blank_outcomes` | `analyze` | Diagnostic | No | No | Row-level rows with blank outcomes were skipped (see `blank_outcome_check`; only `blank_outcome_imbalance` gates). |
 | `blank_unit_ids` | `analyze` | Diagnostic | No | No | Some rows had a blank or `NULL`-like `unit=` id and were excluded from unit checks. |
