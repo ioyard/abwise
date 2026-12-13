@@ -143,7 +143,6 @@ class StateError(ValueError):
 
 
 def name_hint(recorded: str) -> str:
-    """The fix for a look whose experiment_name differs from the state file's."""
     return (
         "CSV and XLSX inputs are named after the file; "
         f"pass --experiment-name {shlex.quote(recorded)}"
@@ -327,7 +326,6 @@ class LookHistory:
         mismatches = self._config_mismatches(inp, correction) + self._count_mismatches(inp)
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
-            # A renamed look only needs its name back: --force would flag every later look.
             renamed = all(m.startswith("experiment_name:") for m in mismatches)
             raise StateError(
                 f"This look does not continue the sequential experiment in {self.path} "

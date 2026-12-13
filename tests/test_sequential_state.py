@@ -256,7 +256,6 @@ class TestLaterLooks:
                 ["analyze", str(csv), "--method", "sequential", "--no-config", "--state", state],
             )
         assert_clean_failure(result, 1, "experiment_name", "pass --experiment-name day1")
-        # Renaming is the fix: --force would flag this look and every later one.
         assert "--force" not in result.output
 
     def test_a_name_mismatch_with_another_mismatch_still_offers_force(self, tmp_path):
