@@ -286,6 +286,7 @@ A numeric cell holds a plain decimal, with an optional sign and exponent: `1200`
 | `name, visitors, conversions [, is_control]` | `conversion_rate` |
 | `name, visitors, revenue_sum, revenue_sum_squares [, is_control]` | `arpu` |
 | `name, visitors, conversions, revenue_sum, revenue_sum_squares [, is_control]` | `arpu` by default; `--primary-metric conversion_rate` uses the conversions column |
+| `name, visitors, numerator_sum, numerator_sum_squares, denominator_sum, denominator_sum_squares, numerator_denominator_sum [, is_control]` | `ratio` |
 
 Notes:
 - `is_control` is an optional boolean column anywhere after column 3. If its header contains "control", values may be `true`/`false`, `yes`/`no` or `1`/`0`. Under any other header it must use words (`true`/`false`, `yes`/`no`), with at least one of each, because a numeric 0/1 column could be a real metric. Without it, the variant named `control` (any case) is the control, or the first row when no variant has that name.
