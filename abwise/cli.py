@@ -201,8 +201,9 @@ def _reject_path_clashes(paths: list[tuple[str, str | None]], *, reads_config: b
 def _stage(path: str, target: Path, content: str, *, in_place_ok: bool) -> Path | None:
     """Write ``content`` to a new temp file beside ``target`` and return it.
 
-    Returns None when the directory refuses a temp file but ``target`` is an existing file the
-    user may write and ``in_place_ok``, which is then written in place as before. The temp
+    An existing ``target`` the user may not write is refused. Returns None when the directory
+    refuses a temp file but ``target`` exists and ``in_place_ok``, which is then written in
+    place as before. The temp
     file takes ``target``'s permissions, or the umask default of a plain ``open()`` for a new
     file.
     """
@@ -212,6 +213,11 @@ def _stage(path: str, target: Path, content: str, *, in_place_ok: bool) -> Path 
             mode = stat.S_IMODE(target.stat().st_mode)
         except FileNotFoundError:
             mode = None
+        # Renaming over a file needs only a writable directory, so honour the file's own mode.
+        if mode is not None and not os.access(target, os.W_OK):
+            raise click.ClickException(
+                f"Could not write {path}: the file is read-only. Nothing was written."
+            )
         tmp = target.with_name(f".{target.name[:100]}.{os.urandom(4).hex()}.tmp")
         try:
             with open(tmp, "x", encoding="utf-8") as fh:
@@ -222,7 +228,7 @@ def _stage(path: str, target: Path, content: str, *, in_place_ok: bool) -> Path 
                 os.chmod(tmp, mode)
         except PermissionError:
             tmp.unlink(missing_ok=True)
-            if mode is None or not os.access(target, os.W_OK):
+            if mode is None:
                 raise
             if not in_place_ok:
                 raise click.ClickException(

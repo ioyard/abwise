@@ -86,6 +86,24 @@ def test_a_state_file_that_cannot_be_replaced_atomically_is_not_written(
     assert len(json.loads(before)["looks"]) == 1
 
 
+@not_root
+@pytest.mark.parametrize("method", list(METHODS))
+def test_a_read_only_state_file_exits_1_and_writes_nothing(tmp_path: Path, method: str) -> None:
+    state = tmp_path / "s.json"
+    assert look(1, method, state).exit_code == 0
+    before = state.read_bytes()
+    output = tmp_path / "o.json"
+    state.chmod(0o444)
+    try:
+        result = look(2, method, state, "--output", str(output))
+    finally:
+        state.chmod(0o644)
+    assert result.exit_code == 1, result.output
+    assert f"Could not write {state}: the file is read-only. Nothing was written." in result.output
+    assert state.read_bytes() == before
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("method", list(METHODS))
 @pytest.mark.parametrize("validate_only", [False, True])
 def test_a_dash_state_path_exits_2_and_writes_nothing(
