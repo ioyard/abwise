@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -296,6 +297,9 @@ def implied_relative_mde(absolute_mde: float, baseline: float) -> float | None:
     return relative if math.isfinite(relative) else None
 
 
+_MIN_PLANNABLE_CHANGE = math.sqrt(sys.float_info.min)
+
+
 def _effect(
     baseline_rate: float, relative_mde: float | None, absolute_mde: float | None = None
 ) -> tuple[float, float, float]:
@@ -323,10 +327,11 @@ def _effect(
             f"{name} {mde:+g} puts the treatment rate at {p2:g}, outside (0, 1); "
             f"with baseline_rate {baseline_rate:g} it must be in {allowed}."
         )
-    if (p2 - p1) ** 2 == 0:
+    if abs(p2 - p1) < _MIN_PLANNABLE_CHANGE:
         raise ValueError(
-            f"{name} {mde:+g} is too small to plan with baseline_rate {baseline_rate:g}: the "
-            "change in the rate rounds to zero in floating point. Use a larger MDE."
+            f"{name} {mde:+g} with baseline_rate {baseline_rate:g} changes the rate by "
+            f"{abs(p2 - p1):g}, below the floating-point resolution planning needs "
+            f"({_MIN_PLANNABLE_CHANGE:.2g}). Use a larger baseline_rate or MDE."
         )
     return p1, p2, abs(p2 - p1)
 
