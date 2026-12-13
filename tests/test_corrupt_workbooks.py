@@ -310,6 +310,32 @@ def test_formula_without_a_saved_result_is_named(tmp_path: Path, rows: list[list
 
 
 @pytest.mark.parametrize(
+    ("cell", "exit_code"),
+    [
+        pytest.param((1, 3), 0, id="unmapped"),
+        pytest.param((1, 2), 1, id="mapped"),
+        pytest.param((0, 2), 1, id="header"),
+    ],
+)
+def test_columns_checks_formulas_only_in_mapped_columns(
+    tmp_path: Path, cell: tuple[int, int], exit_code: int
+) -> None:
+    rows = [
+        ["variant", "visitors", "conversions", "rate"],
+        ["control", 30000, 1200, 0.04],
+        ["treatment", 30000, 1410, 0.047],
+    ]
+    rows[cell[0]][cell[1]] = "=1+1"
+    path = write_sheet(tmp_path / "in.xlsx", rows)
+    mapping = "variant=variant,visitors=visitors,conversions=conversions"
+
+    result = invoke(["analyze", str(path), "--method", "fixed", "--columns", mapping])
+
+    assert result.exit_code == exit_code, result.output
+    assert ("holds the formula =1+1" in result.stderr) == bool(exit_code), result.stderr
+
+
+@pytest.mark.parametrize(
     ("args", "piped"),
     [
         pytest.param(["analyze", "{path}", "--input-format", "csv"], False, id="analyze-file"),
