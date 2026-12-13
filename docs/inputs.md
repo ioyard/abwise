@@ -293,6 +293,7 @@ Notes:
 - A single revenue column without sum of squares is rejected with a clear error, because variance cannot be estimated. Add `revenue_sum_squares`, or provide row-level data.
 - For a 4-column positional table (`name, visitors, revenue_sum, revenue_sum_squares [, is_control]`), if a header names a different recognized role (for example `conversions` in the `revenue_sum` slot, or swapped `revenue_sum`/`revenue_sum_squares`), `abwise` exits 1 and suggests `--columns` instead of silently reading it as ARPU. Matching headers and generic/unrecognized headers continue to work by position.
 - Any other number of metric columns is an error.
+- A variant on more than one row is an error. Do not fix a daily export by summing its rows. A user seen on two days would count twice, which inflates `visitors` and breaks the per-user variance the tests assume. Query distinct users per variant over the whole test, cumulative up to the look date (`COUNT(DISTINCT user_id)` per variant, as in [Reference SQL](sql.md)). Each `--state` look needs those cumulative totals too. For per-segment rows use `--stratum-column`, and for an export holding several experiments filter it to one.
 
 ### Row-level input (one row per observation)
 

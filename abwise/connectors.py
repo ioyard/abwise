@@ -947,15 +947,18 @@ def detect_input_shape(
                 f"Stratum/variant pair(s) {pair_desc} appear in more than one row, "
                 f"but the table has {len(data_cols) - 1} value columns. Row-level ratio input "
                 "must be: name, numerator, denominator [, is_control] plus stratum column. "
-                "For aggregated ratio input, combine rows so each (stratum, variant) appears once.\n"
+                + _repeated_rows_help(stratified=True)
+                + "\n"
                 + AGGREGATED_LAYOUT_HELP
             )
         raise ValueError(
             _numeric_names_hint(names, variant_col)
             + f"Variant name(s) {', '.join(_repeated_names(table))} appear in more than one row, "
             f"but the table has {len(data_cols) - 1} value columns. Row-level ratio input must "
-            "be exactly: name, numerator, denominator [, is_control]. For aggregated ratio input, "
-            "combine rows so each variant appears once.\n" + AGGREGATED_LAYOUT_HELP
+            "be exactly: name, numerator, denominator [, is_control]. "
+            + _repeated_rows_help(stratified=False)
+            + "\n"
+            + AGGREGATED_LAYOUT_HELP
         )
 
     _reject_misplaced_control_column(table, value_positions=1, ordered_cols=other_cols)
@@ -984,8 +987,10 @@ def detect_input_shape(
         raise ValueError(
             f"Stratum/variant pair(s) {pair_desc} appear in more than one row, but "
             f"the table has {len(data_cols) - 1} value columns. Row-level input must be: "
-            "name, outcome [, is_control] plus stratum column. For aggregated input, combine rows "
-            "so each (stratum, variant) appears once.\n" + AGGREGATED_LAYOUT_HELP
+            "name, outcome [, is_control] plus stratum column. "
+            + _repeated_rows_help(stratified=True)
+            + "\n"
+            + AGGREGATED_LAYOUT_HELP
         )
     hint = _numeric_names_hint(names, variant_col)
     # Numeric names mean the columns are out of order, so a text column is not the stray one.
@@ -997,12 +1002,21 @@ def detect_input_shape(
             f"{' and '.join(stray)}, which is neither an outcome nor is_control. Delete the "
             "column." + _mapping_hint(list(table.columns))
         )
+    ratio_hint = (
+        "If each row is one randomized unit with a numerator and a denominator, pass "
+        "--primary-metric ratio. "
+        if len(data_cols) == 3
+        else ""
+    )
     raise ValueError(
         hint
         + f"Variant name(s) {', '.join(_repeated_names(table))} appear in more than one row, but "
         f"the table has {len(data_cols) - 1} value columns. Row-level input must be exactly: "
-        "name, outcome [, is_control]. For aggregated input, combine rows so each variant "
-        "appears once.\n" + AGGREGATED_LAYOUT_HELP
+        "name, outcome [, is_control]. "
+        + ratio_hint
+        + _repeated_rows_help(stratified=False)
+        + "\n"
+        + AGGREGATED_LAYOUT_HELP
     )
 
 
@@ -1743,6 +1757,16 @@ def _build_payload_from_row_level(
         extra_interpretation=extra_interpretation,
         strata=strata_payload,
         covariate_names=cov_names if len(cov_names) >= 2 else None,
+    )
+
+
+def _repeated_rows_help(stratified: bool) -> str:
+    stratum = "" if stratified else ", or pass a segment column as --stratum-column"
+    return (
+        "If these are per-day or per-segment rows, do not sum them. A user seen on two days "
+        "would count twice. Re-query distinct users per variant over the whole test, "
+        f"cumulative up to this look (see docs/sql.md){stratum}. If the file holds several "
+        "experiments, filter it to one."
     )
 
 
@@ -2499,7 +2523,7 @@ def _build_payload_from_mapped(
             raise ValueError(
                 f"Stratum/variant pair(s) {pair_desc} appear in more than one row, but --columns "
                 "maps aggregated roles (one row per stratum and variant). For row-level data map "
-                "variant= and outcome= instead; for aggregated data, combine duplicate rows."
+                "variant= and outcome= instead. " + _repeated_rows_help(stratified=True)
             )
     else:
         repeated = _repeated_names(table)
@@ -2507,7 +2531,7 @@ def _build_payload_from_mapped(
             raise ValueError(
                 f"Variant name(s) {', '.join(repeated)} appear in more than one row, but --columns "
                 "maps aggregated roles (one row per variant). For row-level data map variant= and "
-                "outcome= instead; for aggregated data, combine rows so each variant appears once."
+                "outcome= instead. " + _repeated_rows_help(stratified=False)
             )
     return _build_payload_from_aggregated(table, defaults)
 
