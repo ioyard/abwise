@@ -78,7 +78,6 @@ class SrmCommandTests(unittest.TestCase):
                 self.assertEqual(out, srm_block)
 
     def test_json_counts_written_as_integral_floats_issue_569(self):
-        """pandas ``to_json`` writes counts as 50000.0; the schema's "integer" admits them."""
         out = self.srm_json("-", input='{"visitors": [50000.0, 48500]}')
         self.assertEqual(out, self.srm_json("--visitors", "50000,48500"))
         self.assertEqual(json.dumps(out["observed"]), "[50000, 48500]")
