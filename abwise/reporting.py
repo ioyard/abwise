@@ -1743,7 +1743,23 @@ def _did_confidence(alpha: float) -> str:
 def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
     """Plain-English text for every flag in the result, in the result's order."""
     share = result["panel"]["negative_weight_share"]
-    overturning = ", ".join(f"`{unit}`" for unit in result["leave_one_out"]["overturning_units"])
+    overturning = [f"`{unit}`" for unit in result["leave_one_out"]["overturning_units"]]
+    change = (
+        "is no longer significant or changes sign"
+        if result["effect"]["significant"]
+        else "becomes significant"
+    )
+    if len(overturning) == 1:
+        influential = (
+            f"the result rests on one unit: without {overturning[0]} the estimate {change}"
+        )
+    else:
+        # Each unit overturns the result on its own refit, so they are alternatives, not a set.
+        either = f"{', '.join(overturning[:-1])} or {overturning[-1]}" if overturning else ""
+        influential = (
+            f"the result is fragile: without any one of {either} the estimate {change}, "
+            "so no single unit is to blame"
+        )
     text = {
         "pre_trend_violation": (
             "the pre-trend check failed: treated and never-treated units were not moving in "
@@ -1763,14 +1779,7 @@ def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
             "units or periods the estimate can be badly off, even in sign (check the schedule "
             "was not a staggered rollout)"
         ),
-        "influential_unit": (
-            f"the result rests on one unit: without {overturning} the estimate "
-            + (
-                "is no longer significant or changes sign"
-                if result["effect"]["significant"]
-                else "becomes significant"
-            )
-        ),
+        "influential_unit": influential,
     }
     return {flag: text[flag] for flag in result["risk_flags"]}
 

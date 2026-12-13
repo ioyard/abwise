@@ -495,7 +495,7 @@ def test_several_units_that_each_overturn_the_result_are_named_as_alternatives()
     assert not any(by_unit[unit]["significant"] for unit in loo["overturning_units"])
     report = render_did_report(result)
     assert "rests on one unit" not in report
-    assert "dropping any one of `u0`, `u3`, `u5` or `u7` on its own" in report
+    assert "without any one of `u0`, `u3`, `u5` or `u7` the estimate is no longer" in report
 
 
 def test_losing_a_cluster_alone_does_not_flag_the_result():
