@@ -1659,6 +1659,8 @@ def compute_input_hash(inp: AnalysisInput) -> str:
     if inp.secondary_correction not in (None, "per_metric"):
         # Only the opt-in enters the hash, so per-metric runs keep the hashes they had.
         canonical_payload["secondary_correction"] = inp.secondary_correction
+    if inp.relative_rope is not None:
+        canonical_payload["relative_rope"] = [float(v) for v in inp.relative_rope]
     if inp.quantile is not None:
         canonical_payload["quantile"] = inp.quantile
     if inp.non_inferiority_margin is not None:
