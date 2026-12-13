@@ -2754,6 +2754,8 @@ def _check_visitor_counts(counts: VisitorCounts) -> VisitorCounts:
 
 
 def _visitor_count(value: Any, label: str) -> int:
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"Invalid visitor count {value!r} for {label}: must be an integer >= 0.")
     return value
