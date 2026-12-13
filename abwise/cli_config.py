@@ -555,8 +555,7 @@ def _drop_unused_method_settings(
             unused.add("correction")
         if method == "bayesian":
             unused.add("secondary_correction")
-        # Group-sequential boundaries take a per-comparison alpha: Bonferroni or none.
-        if method == "group-sequential" and settings.get("correction") in {"holm", "bh"}:
+        if method == "group-sequential" and settings.get("correction") in ("holm", "bh"):
             unused.add("correction")
     kept = {k: v for k, v in settings.items() if k not in unused}
     policy = kept.get("decision_policy")
@@ -758,9 +757,7 @@ def _load_analysis_payload(
         input_method = input_payload.get("method")
         method = _require_method(defaults.get("method"), input_method, config_method)
         reject_config_recommendation(method, input_payload.get("decision_policy"))
-        if defaults.get("method") is not None and input_method not in {None, method}:
-            # Like `duration`: --method overrides the file's method, so the file's settings
-            # scoped to its own method were written for a different run.
+        if defaults.get("method") is not None and input_method not in (None, method):
             input_payload = _drop_unused_method_settings(
                 input_payload, method, bootstrap=bootstrap, cuped_cross_fit=cuped_cross_fit
             )
