@@ -42,6 +42,7 @@ from .cli_config import (
     _parse_prior_nig_option,
     _parse_rope_option,
     _read_stdin,
+    _read_text_file,
     _resolve_analyze_input,
     _resolve_input,
     _validate_analyze_method_flags,
@@ -1241,7 +1242,7 @@ def srm(
         raise click.ClickException(str(exc)) from exc
     if input_path is not None:
         try:
-            raw = _read_stdin() if input_path == "-" else Path(input_path).read_text("utf-8-sig")
+            raw = _read_stdin() if input_path == "-" else _read_text_file(input_path)
             request = build_srm_request_from_dict(loads_json(raw))
         except ValueError as exc:  # includes json.JSONDecodeError
             source = "stdin" if input_path == "-" else input_path

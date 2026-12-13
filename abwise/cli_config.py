@@ -399,7 +399,7 @@ def _read_stdin() -> str:
     return raw
 
 
-def _read_csv_file(path: str) -> str:
+def _read_text_file(path: str) -> str:
     return decode_utf8(Path(path).read_bytes())
 
 
@@ -803,7 +803,7 @@ def _load_analysis_payload(
         if _stdin_format(raw, input_format) == "json":
             return load_json(raw), None
     elif input_format == "json" or (input_format is None and suffix == ".json"):
-        return load_json(Path(input_path).read_text(encoding="utf-8-sig")), None
+        return load_json(_read_text_file(input_path)), None
 
     # A table has no method field, so --method or [tool.abwise] must give one, checked before
     # the rows are read.
@@ -885,7 +885,7 @@ def _load_analysis_payload(
         rows = read_csv_text(raw, mapping, variants=check_variants)
         return tabular(rows, mapping, "stdin")
     if input_format == "csv":
-        rows = read_csv_text(_read_csv_file(input_path), mapping, variants=check_variants)
+        rows = read_csv_text(_read_text_file(input_path), mapping, variants=check_variants)
     elif suffix in {".csv", ".xlsx", ".xlsm"}:
         rows = read_table(input_path, sheet=sheet, mapping=mapping, variants=check_variants)
     else:
@@ -914,12 +914,12 @@ def _load_duration_request(
 
     suffix = Path(input_path).suffix.lower()
     if input_format == "json" or (input_format is None and suffix == ".json"):
-        raw = Path(input_path).read_text(encoding="utf-8-sig")
+        raw = _read_text_file(input_path)
         if not raw.strip():
             raise ValueError("Duration input file is empty.")
         return build_duration_request_from_dict(loads_json_input(raw))
     if input_format == "csv":
-        return build_duration_request_from_rows(read_csv_text(_read_csv_file(input_path)))
+        return build_duration_request_from_rows(read_csv_text(_read_text_file(input_path)))
     return build_duration_request_from_rows(read_table(input_path, sheet=sheet))
 
 

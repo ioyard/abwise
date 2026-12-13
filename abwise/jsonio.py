@@ -16,17 +16,27 @@ def decode_utf8(data: bytes) -> str:
     """Decode input bytes as UTF-8, dropping one byte-order mark as Excel's "CSV UTF-8" adds.
 
     Raise ``ValueError`` naming the encoding problem and how to re-save the file: UTF-16
-    (Excel's "Unicode Text", found by its byte-order mark or a NUL byte in the first
-    character) or any other byte that is not UTF-8, such as a Windows-1252 accent, by its line.
-    An Excel workbook (a zip archive) is named as such.
+    (Excel's "Unicode Text" or Windows PowerShell's default, found by its byte-order mark or a
+    NUL byte in the first character) or any other byte that is not UTF-8, such as a
+    Windows-1252 accent, by its line. The fix names JSON when the text starts with ``{`` or
+    ``[`` and CSV otherwise. An Excel workbook (a zip archive) is named as such.
     """
     if data.startswith(b"PK\x03\x04"):
         raise ValueError(
             "Input is an Excel workbook, not CSV or JSON text. Pass the .xlsx file as the input "
-            "without --input-format csv (workbooks cannot be piped on stdin), or export the "
+            "without --input-format (workbooks cannot be piped on stdin), or export the "
             "sheet as CSV."
         )
-    if data.startswith(_UTF16_BOMS) or b"\0" in data[:2]:
+    utf16 = data.startswith(_UTF16_BOMS) or b"\0" in data[:2]
+    text = data.decode("utf-16", "replace") if utf16 else data.decode("utf-8", "replace")
+    is_json = text.lstrip("\ufeff \t\r\n")[:1] in ("{", "[")
+    if utf16:
+        if is_json:
+            raise ValueError(
+                "Input is UTF-16 text (Windows PowerShell's default for > and Out-File), not "
+                "UTF-8. Write it with Out-File -Encoding utf8, or convert it: "
+                "iconv -f UTF-16 -t UTF-8 in.json > out.json"
+            )
         raise ValueError(
             "Input is UTF-16 text (Excel's 'Unicode Text'), not UTF-8. Re-save it as "
             "'CSV UTF-8 (Comma delimited)', or convert it: iconv -f UTF-16 -t UTF-8 in.csv > out.csv"
@@ -36,10 +46,15 @@ def decode_utf8(data: bytes) -> str:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         line = data.count(b"\n", 0, exc.start) + 1
+        fix = (
+            "Save it as UTF-8, or convert it: iconv -f CP1252 -t UTF-8 in.json > out.json"
+            if is_json
+            else "Re-save it as 'CSV UTF-8 (Comma delimited)', or convert it: "
+            "iconv -f CP1252 -t UTF-8 in.csv > out.csv"
+        )
         raise ValueError(
             f"Input is not UTF-8: byte 0x{data[exc.start]:02x} on line {line} is not valid UTF-8 "
-            "(Windows-1252 and Latin-1 exports do this). Re-save it as 'CSV UTF-8 (Comma "
-            "delimited)', or convert it: iconv -f CP1252 -t UTF-8 in.csv > out.csv"
+            f"(Windows-1252 and Latin-1 exports do this). {fix}"
         ) from None
 
 

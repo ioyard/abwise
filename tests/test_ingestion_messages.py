@@ -192,7 +192,7 @@ def test_json_input_encoding_is_named(tmp_path, command, via_stdin):
     text, args = JSON_INPUTS[command]
     path = tmp_path / "in.json"
     for data, phrase in [
-        (text.encode("utf-16"), "Input is UTF-16 text (Excel's 'Unicode Text'), not UTF-8"),
+        (text.encode("utf-16"), "Input is UTF-16 text (Windows PowerShell's default"),
         (text.replace("}", ',"x":"é"}', 1).encode("cp1252"), "Input is not UTF-8: byte 0xe9"),
     ]:
         path.write_bytes(data)
