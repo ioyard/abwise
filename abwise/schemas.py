@@ -1698,6 +1698,15 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "input_interpretation": {
                         "type": "object",
                         "properties": {
+                            "primary_metric_source": {
+                                "type": "string",
+                                "enum": ["requested", "inferred"],
+                                "description": (
+                                    "CSV and XLSX inputs only. 'requested' when --primary-metric "
+                                    "or [tool.abwise] primary_metric set the metric; 'inferred' "
+                                    "when the table's columns chose it."
+                                ),
+                            },
                             "unit_checks": {
                                 "type": "object",
                                 "description": (

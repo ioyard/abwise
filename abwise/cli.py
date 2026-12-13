@@ -453,7 +453,8 @@ cli.add_command(power)
     default=None,
     help=(
         "Primary metric ('quantile': row-level, --quantile, --method fixed). "
-        "[default: conversion_rate]"
+        "[default: inferred from the input: arpu for revenue columns or non-0/1 row-level "
+        "outcomes, ratio for ratio columns, otherwise conversion_rate]"
     ),
 )
 @_option(

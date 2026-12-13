@@ -53,3 +53,12 @@ def test_help_does_not_claim_a_fixed_conversion_rate_default():
     help_text = " ".join(res.output.split())
     assert "[default: conversion_rate]" not in help_text
     assert "inferred from the input" in help_text
+
+
+def test_ratio_metric_chosen_by_mapped_roles_is_marked_inferred():
+    text = "arm,orders,sessions\ncontrol,1,2\ncontrol,0,1\ntreatment,2,3\ntreatment,1,2\n"
+    settings = _analyze(text, "--columns", "variant=arm,numerator=orders,denominator=sessions")[
+        "analysis_settings"
+    ]
+    assert settings["primary_metric"] == "ratio"
+    assert settings["input_interpretation"]["primary_metric_source"] == "inferred"

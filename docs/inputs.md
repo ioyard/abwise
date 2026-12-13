@@ -377,9 +377,12 @@ The JSON output records what was detected in `analysis_settings.input_interpreta
     "conversions": "orders",
     "is_control": "is_control"
   },
+  "primary_metric_source": "requested",
   "control_source": "is_control_column"
 }
 ```
+
+`primary_metric_source` says how the primary metric was chosen: `requested` when `--primary-metric` or `[tool.abwise]` `primary_metric` set it, or `inferred` when the columns chose it (`arpu` for revenue sums or outcomes other than 0/1, `ratio` for ratio sums or mapped `numerator=` and `denominator=`, otherwise `conversion_rate`). A pipeline that needs one metric should pass `--primary-metric`, or check this field.
 
 `control_source` says how the control was chosen: `is_control_column`, `variant_name` (a variant named `control`) or `first_variant`. With `first_variant`, `control_inferred` is added to `risk_flags`: check that `control_variant` really is your control, or add an `is_control` column.
 
