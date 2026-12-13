@@ -288,7 +288,7 @@ def test_sequential_arpu_plan_does_not_depend_on_a_huge_baseline():
     [
         {"metric": "conversion_rate", "baseline_rate": 0.04},
         {"metric": "conversion_rate"},
-        {},  # #568: no metric column, so the file is a conversion_rate file
+        {},
     ],
 )
 def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path, file_req: dict):

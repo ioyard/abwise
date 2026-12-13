@@ -496,7 +496,6 @@ def duration(
             # When --method or --metric overrides the input's value, settings scoped to the
             # overridden method/metric were written for a different mode, so ignore them.
             method_overridden = method is not None and file_req.get("method", method) != method
-            # A file with no metric is a conversion_rate file unless it sets ARPU columns.
             file_metric = file_req.get("metric")
             if file_metric is None and not any(k in file_req for k in _ARPU_ONLY):
                 file_metric = req["metric"]
