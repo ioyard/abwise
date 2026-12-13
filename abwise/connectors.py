@@ -35,6 +35,7 @@ from .stats import (
     winsorize_pooled,
 )
 from .table import (
+    NULL_TEXT,
     Column,
     Factor,
     Table,
@@ -47,6 +48,7 @@ from .table import (
     parse_number,
     read_plain_csv,
     record_row_numbers,
+    reject_null_variant_rows,
     reject_repeated_headers,
     select_headers,
     strip_name_keys,
@@ -771,6 +773,11 @@ def _reject_blank_column_cells(table: Table, col_name: str, label: str) -> None:
         raise ValueError(f"{label} column '{col_name}' contains empty/blank values.")
 
 
+def _reject_unassigned_variant_cells(table: Table, variant_col: str) -> None:
+    _reject_blank_column_cells(table, variant_col, "Variant")
+    reject_null_variant_rows(table, variant_col)
+
+
 _CONTROL_FLAG_HEADER = re.compile(r"^(is[ _-]?)?control([ _-]?(group|flag|arm|variant))?$", re.I)
 
 
@@ -1064,7 +1071,7 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
 
     if stratum_col is not None:
         _reject_blank_column_cells(table, stratum_col, "Stratum")
-        _reject_blank_column_cells(table, variant_col, "Variant")
+        _reject_unassigned_variant_cells(table, variant_col)
 
     names, codes = _column_codes(table, variant_col)
     if not names:
@@ -1532,7 +1539,7 @@ def _build_payload_from_row_level(
 
         if stratum_col is not None:
             _reject_blank_column_cells(table, stratum_col, "Stratum")
-            _reject_blank_column_cells(table, variant_col, "Variant")
+            _reject_unassigned_variant_cells(table, variant_col)
             s_names, s_codes = _column_codes(table, stratum_col)
             strata_payload = []
             for s_idx, s_name in enumerate(s_names):
@@ -1972,7 +1979,7 @@ def _build_payload_from_aggregated(
                 v["is_control"] = v["name"] == control
     else:
         _reject_blank_column_cells(table, stratum_col, "Stratum")
-        _reject_blank_column_cells(table, variant_col, "Variant")
+        _reject_unassigned_variant_cells(table, variant_col)
         strata_order: list[str] = []
         strata_rows: dict[str, list[dict[str, Any]]] = {}
         seen_pairs: set[tuple[str, str]] = set()
@@ -2394,10 +2401,6 @@ def resolve_column_mapping(
     return ColumnMapping(ordered, shape, metric)
 
 
-# Missing ids a warehouse exported as text; never one shared unit.
-_NULL_UNIT_IDS = frozenset({"null", "none", "nan"})
-
-
 def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
     """Count rows repeating a (unit, variant) pair and units seen in more than one variant.
 
@@ -2412,7 +2415,7 @@ def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
         column if isinstance(column, Factor) else Factor.from_values(column.cells(), typed=False)
     )
     ids = [variant_name(value) for value in factor.distinct]
-    ids = ["" if text.lower() in _NULL_UNIT_IDS else text for text in ids]
+    ids = ["" if text.lower() in NULL_TEXT else text for text in ids]
     code_of = {text: i for i, text in enumerate(dict.fromkeys(ids))}
     codes = np.array([code_of[text] for text in ids], dtype=np.int64)[factor.codes]
     names, variant_codes = table.variant_codes()
