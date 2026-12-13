@@ -109,3 +109,34 @@ def test_stray_text_column_suggests_a_mapping_without_it(tmp_path):
     columns = suggested_columns(failed.output)
     assert columns == "variant=variant,outcome=converted"
     assert analyze(str(path), "--columns", columns).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (
+            "user_id,variant,converted,country\n"
+            "u1,control,0,GB\nu2,treatment,1,GB\nu3,control,1,US\nu4,treatment,0,US\n",
+            "unit=user_id,variant=variant,outcome=converted",
+        ),
+        (
+            "user_id,variant,converted,revenue,pre_revenue,segment\n"
+            "u1,control,0,0,3.5,s1\nu2,treatment,1,12.5,0,s2\n"
+            "u3,control,1,3,0,s1\nu4,treatment,0,0,8.25,s2\n",
+            "unit=user_id,variant=variant,outcome=converted",
+        ),
+    ],
+    ids=["extra-column", "wide"],
+)
+def test_unit_first_export_with_extra_columns_suggests_the_row_level_mapping(
+    tmp_path, text, want
+):
+    path = tmp_path / "export.csv"
+    path.write_text(text)
+    failed = analyze(str(path))
+    assert failed.exit_code == 1, failed.output
+    assert LEAD in failed.output
+    assert "Aggregated" not in failed.output
+    assert "visitors=" not in failed.output
+    assert suggested_columns(failed.output) == want
+    assert analyze(str(path), "--columns", want).exit_code == 0
