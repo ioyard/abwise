@@ -401,7 +401,7 @@ def test_cli_row_level_quantile_primary_metric() -> None:
     [
         (["--quantile", "1.5"], 1, "--quantile must be strictly between 0 and 1"),
         (["--quantile", "0.95", "--winsorize", "0.99"], 2, "only supported for row-level ARPU"),
-        ([], 1, r"requires 'quantile' \(--quantile on the command line\)"),
+        ([], 2, r"--primary-metric quantile needs --quantile"),
     ],
 )
 def test_cli_quantile_errors(extra: list[str], code: int, message: str) -> None:
@@ -453,12 +453,34 @@ def test_cli_rejects_aggregated_table_and_other_methods() -> None:
         "--quantile",
         "0.5",
     )
-    assert code == 1 and "needs row-level input" in out
+    assert code == 2 and "--primary-metric quantile needs row-level input" in out, out
     code, out = _cli(
         str(EXAMPLES / "latency_rows.csv"),
         *("--method", "bayesian", "--primary-metric", "quantile", "--quantile", "0.5"),
     )
     assert code == 2 and "only applies to --method fixed, not --method bayesian" in out
+
+
+@pytest.mark.parametrize("method", ["fixed", "bayesian"])
+def test_cli_quantile_flag_needs_a_quantile_metric(method: str) -> None:
+    code, out = _cli(str(EXAMPLES / "checkout_test.csv"), "--method", method, "--quantile", "0.5")
+    assert code == 2, out
+    assert "--quantile only applies with --primary-metric quantile" in out, out
+
+
+def test_cli_quantile_flags_pair_with_the_input_json(tmp_path: Path) -> None:
+    """The input JSON may give the metric or the level the flag pairs with."""
+    payload = _quantile_primary(_lognormal(1, 500), _lognormal(2, 500))
+    del payload["quantile"]
+    path = tmp_path / "latency.json"
+    path.write_text(json.dumps(payload))
+    code, out = _cli(str(path), "--quantile", "0.95")
+    assert code == 0, out
+    code, out = _cli(str(path))
+    assert code == 1 and "requires 'quantile'" in out, out
+    path.write_text(json.dumps({**payload, "primary_metric": "arpu", "quantile": 0.95}))
+    code, out = _cli(str(path), "--primary-metric", "quantile")
+    assert code == 0, out
 
 
 def test_cli_rejects_group_sequential(tmp_path: Path) -> None:
