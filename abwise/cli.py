@@ -44,7 +44,7 @@ from .cli_config import (
     _read_stdin,
     _read_text_file,
     _reject_aa_under_group_sequential,
-    _resolve_analyze_input,
+    _require_input,
     _resolve_input,
     _validate_analyze_method_flags,
     _validate_sheet_option,
@@ -876,7 +876,7 @@ def analyze(
         )
     if force and state_path is None:
         raise click.UsageError("--force overrides --state checks, so it requires --state PATH.")
-    input_path = _resolve_analyze_input(input_arg, input_opt)
+    input_path = _require_input(input_arg, input_opt, "cat data.csv | abwise analyze -")
     _reject_path_clashes(
         [
             ("INPUT", input_path),
@@ -1379,7 +1379,7 @@ def did(
         raise click.UsageError("--validate-only cannot be combined with --report.")
     _reject_text_conflicts(text, output_path, report_path, validate_only)
     _reject_report_on_json_stdout(output_path, report_path)
-    input_path = _resolve_analyze_input(input_arg, input_opt)
+    input_path = _require_input(input_arg, input_opt, "cat panel.csv | abwise did -")
     _reject_path_clashes(
         [("INPUT", input_path), ("--output", output_path), ("--report", report_path)],
         reads_config=False,

@@ -393,7 +393,7 @@ def _load_project_config(use_config: bool = True) -> tuple[dict[str, Any], str |
 
 
 def _read_stdin() -> str:
-    raw = decode_utf8(click.get_binary_stream("stdin").read()).lstrip("\ufeff")
+    raw = decode_utf8(click.get_binary_stream("stdin").read(), piped=True).lstrip("\ufeff")
     if not raw.strip():
         raise ValueError("Stdin input is empty.")
     return raw
@@ -676,8 +676,8 @@ def _require_method(*sources: Any) -> str:
     return str(method)
 
 
-def _resolve_analyze_input(input_arg: str | None, input_opt: str | None) -> str:
-    """Return the input path for ``abwise analyze``; ``'-'`` means stdin.
+def _require_input(input_arg: str | None, input_opt: str | None, example: str) -> str:
+    """Return the input path; ``'-'`` means stdin. ``example`` is the command's stdin pipeline.
 
     Stdin is read only when asked for with ``-``. Reading it implicitly would hang
     callers such as agents and CI jobs whose stdin is an open pipe that never closes.
@@ -686,7 +686,7 @@ def _resolve_analyze_input(input_arg: str | None, input_opt: str | None) -> str:
     if path is None:
         raise click.UsageError(
             "Missing input. Pass an INPUT path or --input FILE, "
-            "or '-' to read stdin (e.g. cat data.csv | abwise analyze -)."
+            f"or '-' to read stdin (e.g. {example})."
         )
     return path
 
