@@ -282,8 +282,6 @@ class ThresholdGuardrailLimitTests(unittest.TestCase):
         return result.guardrails[0], result.recommendation.action
 
     def test_change_exactly_at_the_limit_passes_in_any_unit(self):
-        # Issue #514: each pair moves by exactly max_relative_change, as fractions and as
-        # percentages; float rounding of (t - c) / c must not push it past the limit.
         cases = [
             (0.1, 0.09, "increase", 0.1),
             (10, 9, "increase", 0.1),
