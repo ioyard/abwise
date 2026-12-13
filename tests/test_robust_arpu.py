@@ -240,8 +240,9 @@ class RobustArpuIntegrationAndCliTests(unittest.TestCase):
 
             refused = runner.invoke(cli, [*base, "--winsorize", "0.99"])
             self.assertEqual(refused.exit_code, 1, refused.output)
-            self.assertIn("0.5%", refused.output)
-            self.assertIn("--winsorize 0.995", refused.output)
+            self.assertIn("10 of 2,000 rows", refused.output)
+            self.assertIn("--winsorize 0.995 or higher", refused.output)
+            self.assertIn("--winsorize 0.99995", refused.output)
 
             kept = runner.invoke(cli, [*base, "--winsorize", "0.995"])
             self.assertEqual(kept.exit_code, 0, kept.output)

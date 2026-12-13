@@ -1245,7 +1245,8 @@ def _refuse_constant_outcome_cap(
     rows are above the smallest value the cap is that value: every arm's mean becomes equal and
     the comparison reads as a clean null whatever the arms did. With ``k`` rows at the smallest
     value of ``n``, ``np.quantile``'s linear interpolation lifts the cap above it exactly when
-    ``Q > (k - 1) / (n - 1)``, so the message names the shortest decimal such ``Q``, checked on the data.
+    ``Q > (k - 1) / (n - 1)``, so the message names the shortest decimal such ``Q``, checked on the data, and the ``Q`` that
+    caps at the 99th percentile of the rows above the smallest value, ``1 - 0.01 * (n - k) / n``.
     """
     pooled = np.concatenate(list(groups.values()))
     lo = float(pooled.min())
@@ -1256,12 +1257,15 @@ def _refuse_constant_outcome_cap(
         smallest = math.floor((k - 1) / (n - 1) * 10**digits + 1) / 10**digits
         if smallest < 1.0 and float(np.quantile(pooled, smallest)) > lo:
             break
+    payer_q99 = 1.0 - 0.01 * (n - k) / n
+    payer_q99 = round(payer_q99, 2 - math.floor(math.log10(1.0 - payer_q99)))
     raise ValueError(
-        f"--winsorize {quantile:g} would cap the outcome at {cap:g}, its smallest value: only "
-        f"{100 * (n - k) / n:.3g}% of rows are above it, so every capped outcome would be {cap:g} "
-        "and the arms could not differ. The cap is the pooled quantile of all rows, zeros "
-        f"included. Pass --winsorize {smallest} or higher to keep a spread, or run without "
-        "--winsorize."
+        f"--winsorize {quantile} would cap the outcome at {cap:g}, its smallest value: only "
+        f"{n - k:,} of {n:,} rows are above it, so every capped outcome would be {cap:g} and the "
+        "arms could not differ. The cap is the pooled quantile of all rows, zeros included. "
+        f"--winsorize {smallest} or higher keeps a spread, but a Q that close caps almost every "
+        f"row above {lo:g} at one value; --winsorize {payer_q99} caps them at their own 99th "
+        "percentile. Or run without --winsorize."
     )
 
 
