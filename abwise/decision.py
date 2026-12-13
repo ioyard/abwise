@@ -14,6 +14,7 @@ from .bayesian import (
     _summarize_bayesian_draws,
 )
 from .comparison import (
+    _EPS,
     _control_mean_is_zero,
     _ratio_mean_and_var,
     _relative,
@@ -304,6 +305,13 @@ def expected_loss_scale_mismatch(inp: AnalysisInput, control: VariantInput) -> b
         return False
     control_rate = _unadjusted_control_mean(control, inp.primary_metric)
     return value > 0.5 * control_rate
+
+
+# A threshold guardrail's relative change this many ulps (of ``|treatment / control| + 1 +
+# limit``) past its limit counts as at the limit: the decimal inputs, the subtraction and the
+# division each round, so a move of exactly the limit (0.1 to 0.09 at 10%) can land a few ulps
+# beyond it (#514).
+_THRESHOLD_ROUNDING_ULPS = 4
 
 
 def _relative_change(control: float, treatment: float) -> float | None:
@@ -727,10 +735,15 @@ def evaluate_guardrails(inp: AnalysisInput) -> list[GuardrailResult]:
             # Control is 0: any move in the bad direction is unbounded in relative terms.
             change = item.treatment - item.control
             passed = change <= 0 if direction == "decrease" else change >= 0
-        elif direction == "decrease":
-            passed = relative_change <= item.max_relative_change
         else:
-            passed = relative_change >= -item.max_relative_change
+            regression = relative_change if direction == "decrease" else -relative_change
+            limit = item.max_relative_change
+            rounding = (
+                _THRESHOLD_ROUNDING_ULPS
+                * _EPS
+                * (abs(item.treatment) / abs(item.control) + 1 + limit)
+            )
+            passed = regression <= limit + rounding
         if direction == "decrease":
             reason = (
                 "Within allowed increase" if passed else "Guardrail worsened above allowed increase"
