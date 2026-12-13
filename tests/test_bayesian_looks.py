@@ -109,6 +109,23 @@ class TestFlagNeedsASecondLook:
         assert FLAG not in _flags(_run(src, "--state", str(state), "--look-id", "retry"))
         assert state.read_text(encoding="utf-8") == before
 
+    @pytest.mark.parametrize("rope_flag", ["--rope", "--relative-rope"])
+    def test_a_changed_rope_on_the_same_data_is_a_new_look(self, rope_flag: str, tmp_path: Path):
+        state = str(tmp_path / "exp.bayes.json")
+        src = _write(tmp_path, "final.json", _payload())
+
+        narrow = _run(src, f"{rope_flag}=0.001", "--state", state, "--recommend")
+        assert FLAG not in _flags(narrow)
+        wide = _run(src, f"{rope_flag}=0.5", "--state", state, "--recommend")
+        assert FLAG in _flags(wide)
+
+        narrow_out, wide_out = json.loads(narrow.stdout), json.loads(wide.stdout)
+        assert narrow_out["recommendation"]["action"] != wide_out["recommendation"]["action"]
+        hashes = [out["analysis_settings"]["input_hash"] for out in (narrow_out, wide_out)]
+        assert hashes[0] != hashes[1]
+        ledger = json.loads(Path(state).read_text(encoding="utf-8"))
+        assert [look["input_hash"] for look in ledger["looks"]] == hashes
+
     def test_repeated_looks_without_state_are_not_seen(self, tmp_path: Path):
         day1 = _write(tmp_path, "day1.json", _payload(visitors=10000))
         day2 = _write(tmp_path, "day2.json", _payload(visitors=20000))
