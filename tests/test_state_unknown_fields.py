@@ -1,5 +1,3 @@
-"""A sequential or group-sequential --state file with a field its schema forbids is rejected (#602)."""
-
 from __future__ import annotations
 
 import json
