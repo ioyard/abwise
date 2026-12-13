@@ -153,3 +153,24 @@ def test_a_state_file_from_before_winsorization_was_recorded_still_continues(
 
     assert result.exit_code == 0, result.output
     assert "winsorization" not in _state(tmp_path)
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("claimed", ["x", {}, {"quantile": 2}, {"quantile": 0.99}])
+def test_json_input_cannot_claim_a_winsorization_it_did_not_have(
+    tmp_path: Path, method: str, claimed: object
+) -> None:
+    payload = json.loads(CliRunner().invoke(cli, ["example-input"]).stdout)
+    payload = {k: payload[k] for k in ("experiment_name", "variants")}
+    payload["input_interpretation"] = {"winsorization": claimed}
+    data = tmp_path / "look.json"
+    data.write_text(json.dumps(payload), encoding="utf-8")
+    args = ["analyze", str(data), "--no-config", "--method", method]
+    args += ["--state", str(tmp_path / "w.state.json")]
+    if method == "group-sequential":
+        args += ["--max-n-total", "1000000"]
+
+    result = CliRunner().invoke(cli, args)
+
+    assert result.exit_code == 0, result.output
+    assert _state(tmp_path)["winsorization"] is None
