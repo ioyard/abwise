@@ -384,11 +384,21 @@ def _evidence(ev: dict) -> str:
     return f"{ev['kind']}={ev['value']:.3g}"
 
 
+def _ci(low: float | None, high: float | None) -> str:
+    return "none" if low is None or high is None else f"[{low:+.4f}, {high:+.4f}]"
+
+
 def interpret(state: PipelineState) -> PipelineState:
     """Read the structured JSON output (never scrape the Markdown) and build a concise summary."""
     res = state["result_json"]
     rec = res["recommendation"]
     flags = res.get("risk_flags", [])
+    # Under `--state` the verdict is decided on `decision_e_values`, which can come from an
+    # earlier look. With the `running_max` stopping rule the interval that agrees with it is
+    # the running interval; this look's own `ci_low`/`ci_high` can contain 0.
+    seq = res["analysis_settings"].get("sequential_state") or {}
+    decision_e = seq.get("decision_e_values") or {}
+    running_ci = (seq.get("running_intervals") or {}) if seq.get("stopping_rule") == "running_max" else {}
 
     lines = [
         f"Experiment `{res['experiment_name']}` ({state['snapshot_date']}, method={res['method']})",
@@ -397,13 +407,19 @@ def interpret(state: PipelineState) -> PipelineState:
         f"Guardrails passed: {res['guardrails_passed']} | Risk flags: {', '.join(flags) or 'none'}",
     ]
     for comp in res["comparisons"]:
+        t = comp["treatment"]
         rel = f"{comp['relative_lift']:+.2%}" if comp["relative_lift"] is not None else "n/a"
+        this_look = f"CI={_ci(comp['ci_low'], comp['ci_high'])}, e={comp['e_value']:.2f}"
+        if t in running_ci:
+            ci = f"CI across looks={_ci(running_ci[t]['ci_low'], running_ci[t]['ci_high'])}"
+        else:
+            ci = f"CI={_ci(comp['ci_low'], comp['ci_high'])}"
         lines.append(
-            f"- {comp['treatment']} vs {comp['control']}: "
-            f"abs_lift={comp['absolute_lift']:+.4f} ({rel}), "
-            f"CI=[{comp['ci_low']:+.4f}, {comp['ci_high']:+.4f}], "
-            f"e={comp['e_value']:.2f}/{comp['e_threshold']:.1f}, "
+            f"- {t} vs {comp['control']}: "
+            f"abs_lift={comp['absolute_lift']:+.4f} ({rel}), {ci}, "
+            f"e={decision_e.get(t, comp['e_value']):.2f}/{comp['e_threshold']:.1f}, "
             f"p={comp['p_value']:.4f}, significant={comp['significant']}"
+            + (f" (this look: {this_look})" if t in running_ci else "")
         )
 
     # Optional: pass `res` to an LLM to tailor stakeholder commentary while keeping
@@ -514,7 +530,7 @@ def build_graph():
 
 - Always parse the JSON output (contract available via `abwise schema analyze-output`), not the rendered Markdown report.
 - Inspect `srm.passed`, `guardrails_passed`, and top-level `risk_flags` before presenting lifts. For example, `heavy_tailed_revenue` means aggregated ARPU has CV $> 3.0$ and may need row-level winsorization (`--winsorize 0.99`; see [Choosing the metric model](inputs.md#choosing-the-metric-model)), `stale_sequential_tau` means the pinned default tau is more than 10x off the current data, and `state_mismatch` means this look, or with `--method sequential` an earlier one, was forced past a count or config mismatch.
-- When `--state` is used, `analysis_settings.sequential_state` carries `look_number`, `stopping_rule`, `decision_e_values`, `running_max_look_numbers`, and `running_intervals` alongside this look's own `e_value` and `ci_low`/`ci_high`.
+- When `--state` is used, `analysis_settings.sequential_state` carries `look_number`, `stopping_rule`, `decision_e_values`, `running_max_look_numbers`, and `running_intervals` alongside this look's own `e_value` and `ci_low`/`ci_high`. Under the `running_max` stopping rule a comparison can be `significant` while this look's `e_value` is below `e_threshold` and its `ci_low`/`ci_high` contains 0, so `interpret` prints `decision_e_values` and `running_intervals` and labels this look's own values. Under `current_look` the verdict is this look's alone, so it prints this look's values.
 - When running in `--method bayesian` instead of `--method sequential`, `interpret` reads `probability_best`, `probability_beats_control`, `expected_loss`, and `multi_arm_expected_loss` from `comparisons` and `bayesian_arms` (see [Agent output contract](agents.md#agent-output-contract)).
 - Passing `--no-config` ensures a `pyproject.toml` in the container working directory cannot silently alter inference settings or column mappings.
 
