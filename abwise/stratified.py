@@ -18,6 +18,7 @@ from .comparison import (
     attach_rope_status,
 )
 from .frequentist import (
+    ConversionTable,
     _apply_correction,
     _frequentist_comparisons,
     _mean_rounding_error,
@@ -385,7 +386,9 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             ci: tuple[float, float] | None
             if metric == "conversion_rate":
                 tables = [
-                    (c.conversions, c.visitors, st[t_idx].conversions, st[t_idx].visitors)
+                    ConversionTable(
+                        c.conversions, c.visitors, st[t_idx].conversions, st[t_idx].visitors
+                    )
                     for c, st in zip(stratum_controls, stratum_treatments_list, strict=True)
                 ]
                 if is_sparse_strata(tables):

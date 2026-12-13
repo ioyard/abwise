@@ -6,7 +6,7 @@ import math
 import sys
 from collections.abc import Callable
 from statistics import NormalDist
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from .comparison import (
     _comparison,
@@ -979,19 +979,30 @@ def fisher_one_sided_p_value(x1: int, n1: int, x2: int, n2: int, *, higher: bool
     return min(1.0, max(0.0, 1.0 - other))
 
 
-ConversionTable = tuple[int, int, int, int]
+class ConversionTable(NamedTuple):
+    control_conversions: int
+    control_visitors: int
+    treatment_conversions: int
+    treatment_visitors: int
+
+
+def _expected_cells_to_support_ends(table: ConversionTable) -> tuple[float, float]:
+    """``E - max(0, m - n_c)`` and ``min(m, n_t) - E`` for the treatment conversions ``E``
+    expected under the null, each written as the expected 2x2 cell it equals so it does not
+    cancel."""
+    x_c, n_c, x_t, n_t = table
+    n, m = n_c + n_t, x_c + x_t
+    to_low = n_t * m / n if m <= n_c else n_c * (n - m) / n
+    to_high = n_c * m / n if m <= n_t else n_t * (n - m) / n
+    return to_low, to_high
 
 
 def is_sparse_strata(tables: list[ConversionTable]) -> bool:
     """Mantel-Fleiss criterion: the summed treatment conversions expected under the null lie
     within 5 of an end of their conditional range. With one stratum this is
     ``_is_sparse_table``: each distance is an expected 2x2 cell, the smallest one included."""
-    to_low = to_high = 0.0
-    for x_c, n_c, x_t, n_t in tables:
-        n, m = n_c + n_t, x_c + x_t
-        to_low += n_t * m / n if m <= n_c else n_c * (n - m) / n
-        to_high += n_c * m / n if m <= n_t else n_t * (n - m) / n
-    return min(to_low, to_high) < 5.0
+    ends = [_expected_cells_to_support_ends(t) for t in tables]
+    return min(sum(lo for lo, _ in ends), sum(hi for _, hi in ends)) < 5.0
 
 
 def stratified_exact_p_value(tables: list[ConversionTable]) -> float:
@@ -1006,19 +1017,8 @@ def stratified_exact_p_value(tables: list[ConversionTable]) -> float:
     offset = observed = 0
     for x_c, n_c, x_t, n_t in tables:
         m = x_c + x_t
-        k_min, k_max = max(0, m - n_c), min(m, n_t)
-        mode = _hypergeom_mode(n_t, n_c, m)
-        top = _log_hypergeom_pmf(mode, n_t, n_c, m)
-
-        def keep(k: int, n_t: int = n_t, n_c: int = n_c, m: int = m, top: float = top) -> bool:
-            return _log_hypergeom_pmf(k, n_t, n_c, m) >= top - _NEGLIGIBLE_LOG_TERM
-
-        lo, hi = mode, mode
-        while lo > k_min and keep(lo - 1):
-            lo -= 1
-        while hi < k_max and keep(hi + 1):
-            hi += 1
-        lo, hi = min(lo, x_t), max(hi, x_t)
+        top = _log_hypergeom_pmf(_hypergeom_mode(n_t, n_c, m), n_t, n_c, m)
+        lo, hi = _non_negligible_support(n_t, n_c, m, x_t)
         stratum = [math.exp(_log_hypergeom_pmf(k, n_t, n_c, m) - top) for k in range(lo, hi + 1)]
         scale = sum(stratum)
         combined = [0.0] * (len(pmf) + len(stratum) - 1)
@@ -1032,6 +1032,20 @@ def stratified_exact_p_value(tables: list[ConversionTable]) -> float:
     return min(1.0, sum(p for p in pmf if p <= threshold))
 
 
+def _non_negligible_support(white: int, black: int, drawn: int, observed: int) -> tuple[int, int]:
+    """The counts around the mode within ``_NEGLIGIBLE_LOG_TERM`` nats of it, widened to hold
+    ``observed``. A sparse table's hypergeometric variance is below 5, so the range is short."""
+    k_min, k_max = max(0, drawn - black), min(drawn, white)
+    mode = _hypergeom_mode(white, black, drawn)
+    floor = _log_hypergeom_pmf(mode, white, black, drawn) - _NEGLIGIBLE_LOG_TERM
+    lo = hi = mode
+    while lo > k_min and _log_hypergeom_pmf(lo - 1, white, black, drawn) >= floor:
+        lo -= 1
+    while hi < k_max and _log_hypergeom_pmf(hi + 1, white, black, drawn) >= floor:
+        hi += 1
+    return min(lo, observed), max(hi, observed)
+
+
 def stratified_score_test(
     weights: list[float], tables: list[ConversionTable]
 ) -> tuple[float, float]:
@@ -1043,7 +1057,8 @@ def stratified_score_test(
         n, m = n_c + n_t, x_c + x_t
         diff += w * ((x_t * n_c - x_c * n_t) / (n_c * n_t))
         var += (w * w) * (m / n) * ((n - m) / n) * (1 / n_c + 1 / n_t)
-    if var == 0.0:
+    every_stratum_all_or_nothing = var == 0.0
+    if every_stratum_all_or_nothing:
         return 1.0, 0.0
     z = diff / math.sqrt(var)
     return normal_two_sided_p(z), z

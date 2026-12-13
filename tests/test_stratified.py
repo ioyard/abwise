@@ -1109,7 +1109,7 @@ class StratifiedFixedConversionTests(unittest.TestCase):
         assert res.stratified is not None
         (ov,) = res.stratified.overall
         self.assertEqual(ov.absolute_lift, 1.0)
-        self.assertAlmostEqual(ov.p_value or 0.0, 0.5, places=12)
+        self.assertAlmostEqual(ov.p_value or 0.0, 2 / 4, places=12)
         self.assertFalse(ov.significant)
         self.assertIsNone(ov.test_statistic)
         assert ov.ci_low is not None and ov.ci_high is not None
@@ -1120,6 +1120,7 @@ class StratifiedFixedConversionTests(unittest.TestCase):
         from statsmodels.stats.proportion import confint_proportions_2indep, proportions_ztest
 
         from abwise.frequentist import (
+            ConversionTable,
             _is_sparse_table,
             is_sparse_strata,
             stratified_exact_p_value,
@@ -1141,7 +1142,7 @@ class StratifiedFixedConversionTests(unittest.TestCase):
             (1000, 450, 100000, 450),
         ]:
             with self.subTest(table=(n_c, x_c, n_t, x_t)):
-                table = [(x_c, n_c, x_t, n_t)]
+                table = [ConversionTable(x_c, n_c, x_t, n_t)]
                 control = VariantInput(name="c", visitors=n_c, conversions=x_c)
                 treatment = VariantInput(name="t", visitors=n_t, conversions=x_t)
                 self.assertEqual(is_sparse_strata(table), _is_sparse_table(control, treatment))
