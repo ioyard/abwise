@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import re
 import shlex
 from collections.abc import Collection, Iterable, Iterator, Sequence
@@ -1250,6 +1251,39 @@ def _winsorize_covariates(
     return mats, diags
 
 
+def _refuse_constant_outcome_cap(
+    groups: dict[str, np.ndarray], quantile: float, cap: float
+) -> None:
+    """Exit 1 when the ``--winsorize`` cap would leave every outcome equal (issue #620).
+
+    The pooled quantile counts every row, zeros included, so when fewer than ``1 - Q`` of the
+    rows are above the smallest value the cap is that value: every arm's mean becomes equal and
+    the comparison reads as a clean null whatever the arms did. With ``k`` rows at the smallest
+    value of ``n``, ``np.quantile``'s linear interpolation lifts the cap above it exactly when
+    ``Q > (k - 1) / (n - 1)``, so the message names the shortest decimal ``Q`` that does so,
+    checked on the data, and the ``Q`` that caps at the 99th percentile of the rows above the smallest value, ``1 - 0.01 * (n - k) / n``.
+    """
+    pooled = np.concatenate(list(groups.values()))
+    lo = float(pooled.min())
+    if not cap <= lo < float(pooled.max()):
+        return
+    n, k = pooled.size, int(np.sum(pooled == lo))
+    for digits in range(3, 17):
+        smallest = math.floor((k - 1) / (n - 1) * 10**digits + 1) / 10**digits
+        if smallest < 1.0 and float(np.quantile(pooled, smallest)) > lo:
+            break
+    payer_q99 = 1.0 - 0.01 * (n - k) / n
+    payer_q99 = round(payer_q99, 2 - math.floor(math.log10(1.0 - payer_q99)))
+    raise ValueError(
+        f"--winsorize {quantile} would cap the outcome at {cap:g}, its smallest value: only "
+        f"{n - k:,} of {n:,} rows are above it, so every capped outcome would be {cap:g} and the "
+        "arms could not differ. The cap is the pooled quantile of all rows, zeros included. "
+        f"--winsorize {smallest} or higher keeps a spread, but a Q that close caps almost every "
+        f"row above {lo:g} at one value; --winsorize {payer_q99} caps them at their own 99th "
+        "percentile. Or run without --winsorize."
+    )
+
+
 def _winsorize_covariates_option(defaults: dict[str, Any]) -> bool:
     """Whether ``--winsorize-covariates`` is set, rejecting non-boolean config values."""
     value = defaults.get("winsorize_covariates")
@@ -1610,6 +1644,7 @@ def _build_payload_from_row_level(
             extra_interpretation["covariates_equal_to_outcome"] = copies
         if winsorize is not None:
             arrays, winsor_diag = winsorize_pooled(raw_arrays, winsorize)
+            _refuse_constant_outcome_cap(raw_arrays, winsorize, winsor_diag["cap_value"])
             if winsorize_covariates:
                 cov_mats, winsor_diag["covariates"] = _winsorize_covariates(
                     cov_mats, cov_cols, winsorize

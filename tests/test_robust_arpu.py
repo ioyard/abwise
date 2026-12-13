@@ -228,6 +228,27 @@ class RobustArpuIntegrationAndCliTests(unittest.TestCase):
             self.assertEqual(bad_conv.exit_code, 2, bad_conv.output)
             self.assertIn("row-level ARPU", bad_conv.output)
 
+    def test_a_cap_that_would_make_the_outcome_constant_is_refused(self):
+        runner = CliRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rare.csv"
+            rows = ["variant,revenue"]
+            rows += [f"control,{50 if i % 200 == 0 else 0}" for i in range(1000)]
+            rows += [f"treatment,{90 if i % 200 == 0 else 0}" for i in range(1000)]
+            path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            base = ["analyze", str(path), "--no-config", "--method", "fixed"]
+
+            refused = runner.invoke(cli, [*base, "--winsorize", "0.99"])
+            self.assertEqual(refused.exit_code, 1, refused.output)
+            self.assertIn("10 of 2,000 rows", refused.output)
+            self.assertIn("--winsorize 0.995 or higher", refused.output)
+            self.assertIn("--winsorize 0.99995", refused.output)
+
+            kept = runner.invoke(cli, [*base, "--winsorize", "0.995"])
+            self.assertEqual(kept.exit_code, 0, kept.output)
+            cap = json.loads(kept.stdout)["analysis_settings"]["input_interpretation"]
+            self.assertGreater(cap["winsorization"]["cap_value"], 0.0)
+
 
 # The 16-row CSV from issues #166 and #167.
 _ISSUE_CSV = (
