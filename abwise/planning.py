@@ -324,7 +324,6 @@ def _effect(
             f"with baseline_rate {baseline_rate:g} it must be in {allowed}."
         )
     if p2 == p1:
-        # Planning on with a zero difference divided by zero or reported power at alpha (#458).
         raise ValueError(
             f"{name} {mde:+g} is too small: the treatment rate rounds to the baseline_rate "
             f"{baseline_rate:g} in floating point. Use a larger MDE."

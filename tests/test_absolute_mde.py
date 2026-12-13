@@ -151,7 +151,6 @@ def test_conversion_absolute_mde_must_keep_the_rate_inside_zero_one():
     ],
 )
 def test_a_conversion_mde_that_rounds_away_is_a_clean_error(command, mde):
-    # 0.1 * (1 + 1e-18) and 0.1 + 1e-19 both round to 0.1 (#458).
     result = invoke(*command, "--baseline-rate", "0.1", *mde)
     assert result.exit_code == 1, result.output
     assert isinstance(result.exception, SystemExit), result.exception
