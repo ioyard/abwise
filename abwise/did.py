@@ -26,7 +26,7 @@ import numpy as np
 from .frequentist import student_t_ppf, student_t_two_sided_p
 from .models import SCHEMA_VERSION
 from .stats import _krishnamoorthy_yu_df, check_alpha_floor, f_survival
-from .table import UsageOptionError, parse_number, variant_name
+from .table import HeadersNotFound, UsageOptionError, parse_number, variant_name
 
 PANEL_ROLES = ("unit", "period", "outcome", "treated")
 
@@ -112,6 +112,28 @@ def _pre_period_times(labels: Sequence[str]) -> np.ndarray:
         return np.arange(n) - (n - 1) / 2.0
     time = np.array([float(e * (n - 1) / elapsed[-1]) for e in elapsed])
     return time - time.mean()
+
+
+def _and_list(words: Sequence[str]) -> str:
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
+def explain_missing_headers(exc: HeadersNotFound, mapped: Sequence[str]) -> str:
+    """Say which panel headers are missing, telling defaulted roles from ``mapped`` ones."""
+    defaulted = [role for role in exc.header_by_role if role not in mapped]
+    if not defaulted:
+        return str(exc)
+    example = ",".join(f"{role}=HEADER" for role in defaulted)
+    has = f"has {', '.join(exc.available)}" if exc.available else "has no named headers"
+    message = (
+        f"did reads columns named {_and_list(defaulted)} unless --columns maps them, and this "
+        f"input {has}. Map them with --columns, e.g. --columns {example}."
+    )
+    typos = [f"{name!r} ({role})" for role, name in exc.header_by_role.items() if role in mapped]
+    if typos:
+        lacks = "a header the input lacks" if len(typos) == 1 else "headers the input lacks"
+        message += f" --columns also names {lacks}: {', '.join(typos)}."
+    return message
 
 
 def build_panel(rows: Sequence[Mapping[str, Any]], columns: Mapping[str, str]) -> Panel:

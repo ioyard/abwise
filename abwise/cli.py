@@ -1377,9 +1377,15 @@ def did(
     """
     _default_to_one_blas_thread()
     from .connectors import ColumnMapping, parse_column_mapping, read_csv_text, read_table
-    from .did import PANEL_ROLES, analyze_panel, build_panel, validate_panel
+    from .did import (
+        PANEL_ROLES,
+        analyze_panel,
+        build_panel,
+        explain_missing_headers,
+        validate_panel,
+    )
     from .reporting import render_did_report
-    from .table import UsageOptionError
+    from .table import HeadersNotFound, UsageOptionError
 
     if validate_only and report_path is not None:
         raise click.UsageError("--validate-only cannot be combined with --report.")
@@ -1409,6 +1415,8 @@ def did(
             rows = read_table(input_path, sheet, mapping)
         run = validate_panel if validate_only else analyze_panel
         result = run(build_panel(rows, headers), alpha=alpha)
+    except HeadersNotFound as exc:
+        raise click.UsageError(explain_missing_headers(exc, list(given))) from exc
     except UsageOptionError as exc:
         raise click.UsageError(str(exc)) from exc
     except (OSError, ValueError) as exc:

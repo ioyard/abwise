@@ -709,6 +709,37 @@ def test_cli_errors(tmp_path, args, code, message):
     assert res.exit_code == code and message in res.output
 
 
+def test_cli_without_columns_names_the_default_headers_it_looked_for():
+    res = CliRunner().invoke(cli, ["did", GEO_CSV])
+    assert res.exit_code == 2
+    assert "Header(s) not found" not in res.output
+    assert (
+        "did reads columns named unit, period, outcome and treated unless --columns maps "
+        "them, and this input has region, week, sales, live. Map them with --columns, e.g. "
+        "--columns unit=HEADER,period=HEADER,outcome=HEADER,treated=HEADER."
+    ) in " ".join(res.output.split())
+
+
+def test_cli_says_when_the_input_has_no_named_headers(tmp_path):
+    path = tmp_path / "panel.csv"
+    path.write_text(",,,\n1,2,3,4\n", encoding="utf-8")
+    res = CliRunner().invoke(cli, ["did", str(path)])
+    assert res.exit_code == 2
+    assert "and this input has no named headers." in " ".join(res.output.split())
+
+
+def test_cli_names_only_the_unmapped_roles_and_the_mistyped_header():
+    args = ["did", GEO_CSV, "--columns", "unit=regoin,outcome=sales"]
+    res = CliRunner().invoke(cli, args)
+    assert res.exit_code == 2
+    assert (
+        "did reads columns named period and treated unless --columns maps them, and this "
+        "input has region, week, sales, live. Map them with --columns, e.g. --columns "
+        "period=HEADER,treated=HEADER. --columns also names a header the input lacks: "
+        "'regoin' (unit)."
+    ) in " ".join(res.output.split())
+
+
 @pytest.mark.parametrize(
     "panel",
     [
