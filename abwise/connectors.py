@@ -44,6 +44,7 @@ from .table import (
     check_arm_name,
     check_distinct_arms,
     drop_blank_rows,
+    is_binary_col,
     is_blank,
     not_a_number,
     parse_number,
@@ -793,21 +794,25 @@ def _reject_unassigned_variant_cells(table: Table, variant_col: str) -> None:
 _CONTROL_FLAG_HEADER = re.compile(r"^(is[ _-]?)?control([ _-]?(group|flag|arm|variant))?$", re.I)
 
 
-def _reject_misplaced_control_column(
+def _reject_bad_control_column(
     table: Table,
     value_positions: int,
     *,
     ordered_cols: list[str] | None = None,
 ) -> None:
-    """Raise if a control flag column sits where a value column is expected.
-
-    Inputs are read by position, so ``name, is_control, visitors, conversions`` would read
-    the flag as visitor counts. Catch the header-hinted case and say where the column goes.
-    Columns mapped by ``--columns`` are where the caller said they are.
-    """
     if table.roles is not None:
         return
     cols = list(table.columns) if ordered_cols is None else ordered_cols
+    for col in cols[1:]:
+        column = table.columns[col]
+        if not _CONTROL_FLAG_HEADER.match(str(col).strip()) or column.is_binary():
+            continue
+        cells = column.distinct if isinstance(column, Factor) else dict.fromkeys(column.cells())
+        bad = [v for v in cells if not is_binary_col([v])]
+        raise ValueError(
+            f"Column '{col}' holds {', '.join(repr(str(v)) for v in bad[:3])}; the control "
+            "flag must hold true/false, yes/no or 1/0 values."
+        )
     for col in cols[1 : 1 + value_positions]:
         # Only flag-like headers (is_control, control, control_group, ...): a metric such as
         # control_conversions may legitimately hold 0/1 values.
@@ -932,7 +937,7 @@ def detect_input_shape(
                 "--covariate-column is only supported for row-level conversion_rate or arpu data, "
                 "not ratio."
             )
-        _reject_misplaced_control_column(table, value_positions=2, ordered_cols=other_cols)
+        _reject_bad_control_column(table, value_positions=2, ordered_cols=other_cols)
         if all_unique:
             return "aggregated"
         control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
@@ -958,7 +963,7 @@ def detect_input_shape(
             "combine rows so each variant appears once.\n" + AGGREGATED_LAYOUT_HELP
         )
 
-    _reject_misplaced_control_column(table, value_positions=1, ordered_cols=other_cols)
+    _reject_bad_control_column(table, value_positions=1, ordered_cols=other_cols)
     if all_unique:
         if covariate_column is not None:
             raise UsageOptionError(
@@ -1868,7 +1873,7 @@ def _build_payload_from_aggregated(
             "Aggregated input requires at least 3 columns: variant name, visitors, metric.\n"
             + AGGREGATED_LAYOUT_HELP
         )
-    _reject_misplaced_control_column(table, value_positions=2, ordered_cols=other_cols)
+    _reject_bad_control_column(table, value_positions=2, ordered_cols=other_cols)
     variant_col = other_cols[0]
     visitors_col = other_cols[1]
     control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
