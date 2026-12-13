@@ -144,7 +144,7 @@ abwise power --method sequential --baseline-rate 0.04 --n-per-variant 50000 --re
 abwise power --method fixed --baseline-rate 0.04 --n-per-variant 3000 --icc 0.02 --cluster-size 25 --cluster-size-cv 0.6
 ```
 
-- `--method` is required (no default). `--method fixed` is the classic single-look two-sided z-test, so results match standard power calculators and statsmodels' `NormalIndPower`. `--method sequential` uses the mSPRT, which needs a larger effect for the same power but lets you look as often as you like.
+- `--method` is required (no default). `--method fixed` is the classic single-look two-sided z-test. For conversion rates, power matches statsmodels' `power_proportions_2indep` and sample size matches `samplesize_proportions_2indep_onetail` (pooled variance under the null), not `NormalIndPower` with Cohen's h, which differs most with unequal splits. For `arpu`, both match `NormalIndPower`. A cluster-randomized plan (`--icc`) uses the unpooled ratio-metric test instead. `--method sequential` uses the mSPRT, which needs a larger effect for the same power but lets you look as often as you like.
 - `--n-variants` applies the same Bonferroni correction as `analyze` and `duration`.
 - `--cuped-r-squared` ($0 \le R^2 < 1$, default `0.0`, or `cuped_r_squared` from `[tool.abwise]`) scales outcome variance by $(1 - R^2)$ to compute CUPED-adjusted power or MDE, and is reported in `assumptions.cuped_r_squared` when positive. `--no-config` ignores `[tool.abwise]`; without it, a malformed config exits `1`.
 - `--icc`, `--cluster-size` and `--cluster-size-cv` plan a cluster-randomized test as in `duration`; `--n-per-variant` and `--n-total` still count members (users), not clusters.
