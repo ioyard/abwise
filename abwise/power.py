@@ -104,6 +104,13 @@ def _fixed_power_means(n_c: int, n_t: int, delta: float, sd: float, alpha_adj: f
     return _ND.cdf(shift - z_alpha) + _ND.cdf(-shift - z_alpha)
 
 
+def _largest_lift_below_one(baseline_rate: float) -> float:
+    growth = math.nextafter(1.0, 0.0) / baseline_rate
+    while baseline_rate * growth >= 1:
+        growth = math.nextafter(growth, 0.0)
+    return growth - 1
+
+
 def _validate_common_power(n_variants: int, alpha: float, power: float | None) -> None:
     if n_variants < 2:
         raise ValueError("n_variants must be at least 2 (control plus one treatment).")
@@ -237,10 +244,7 @@ def power_analysis(
             )
             return achieved, delta
 
-        growth = math.nextafter(1.0, 0.0) / baseline_rate
-        while baseline_rate * growth >= 1:
-            growth = math.nextafter(growth, 0.0)
-        max_mde = growth - 1
+        max_mde = _largest_lift_below_one(baseline_rate)
     else:
         if baseline_mean is None:
             raise ValueError("baseline_mean is required for arpu.")
@@ -309,7 +313,7 @@ def power_analysis(
         assert power is not None
         if max_mde <= 0:
             raise ValueError(
-                f"baseline_rate {baseline:.10g} leaves no room for a positive lift: the "
+                f"baseline_rate {baseline!r} leaves no room for a positive lift: the "
                 "treatment rate must stay below 1. Give --relative-mde (a negative lift) to "
                 "get the power instead."
             )
