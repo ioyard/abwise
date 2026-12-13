@@ -1067,6 +1067,16 @@ def analyze(
         source = "stdin" if input_path == "-" else input_path
         method_source = f'"method": "{effective_method}" in the input {source}'
     check_method_flags(effective_method, method_source)
+    if quantile is not None and input_payload.get("primary_metric") != "quantile":
+        raise click.UsageError(
+            "--quantile only applies with --primary-metric quantile, not primary metric "
+            f"{input_payload.get('primary_metric') or 'conversion_rate'}."
+        )
+    if primary_metric == "quantile" and input_payload.get("quantile") is None:
+        raise click.UsageError(
+            "--primary-metric quantile needs --quantile, the level in (0, 1) (0.95 for a p95, "
+            "0.5 for the median)."
+        )
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 
