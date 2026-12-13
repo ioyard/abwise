@@ -3295,6 +3295,29 @@ def build_sequential_state_schema() -> dict[str, Any]:
                 "required": ["covariates", "n_covariates", "folds", "seed"],
                 "additionalProperties": False,
             },
+            "winsorization": {
+                "description": (
+                    "The first look's --winsorize quantile and whether --winsorize-covariates "
+                    "also capped the CUPED covariates; null without --winsorize. A later look "
+                    "that changes it is a mismatch. Absent in files written before abwise "
+                    "recorded it, which are not checked."
+                ),
+                **_nullable(
+                    {
+                        "type": "object",
+                        "properties": {
+                            "quantile": {
+                                "type": "number",
+                                "exclusiveMinimum": 0.5,
+                                "exclusiveMaximum": 1,
+                            },
+                            "covariates": {"type": "boolean"},
+                        },
+                        "required": ["quantile", "covariates"],
+                        "additionalProperties": False,
+                    }
+                ),
+            },
             "treatments": {"type": "array", "items": {"type": "string"}, "minItems": 1},
             "sequential_tau": {
                 "type": "object",
@@ -3368,6 +3391,7 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
             "control_variant": sequential["control_variant"],
             "cuped": sequential["cuped"],
             "cuped_settings": sequential["cuped_settings"],
+            "winsorization": sequential["winsorization"],
             "treatments": sequential["treatments"],
             "spending": {
                 "type": "string",

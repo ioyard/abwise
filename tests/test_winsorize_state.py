@@ -14,8 +14,10 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
+from test_schema import validate_json_schema
 
 from abwise.cli import cli
+from abwise.schemas import get_schema
 
 METHODS = ("sequential", "group-sequential")
 
@@ -119,6 +121,7 @@ def test_the_same_winsorization_at_every_look_continues(
     state = _state(tmp_path)
     assert state["winsorization"] == recorded
     assert len(state["looks"]) == 2
+    assert validate_json_schema(state, get_schema(f"{method}-state")) == []
 
 
 def test_a_forced_sequential_look_keeps_the_recorded_winsorization(

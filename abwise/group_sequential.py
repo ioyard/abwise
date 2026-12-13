@@ -45,6 +45,8 @@ from .state import (
     _is_number,
     _is_str_list,
     _uses_cuped,
+    _winsorization,
+    _winsorization_problem,
     require_ledger,
 )
 
@@ -836,6 +838,7 @@ class GroupSequentialHistory(LookHistory):
                 "correction": correction,
                 "control_variant": result.control_variant,
                 "cuped": _uses_cuped(inp),
+                "winsorization": _winsorization(inp),
                 "treatments": [c.treatment for c in result.comparisons],
                 "spending": self.spending,
                 "max_n_total": self.max_n_total,
@@ -929,6 +932,9 @@ def _validate(data: Any, path: str) -> None:
         not isinstance(cuped, dict) or set(cuped) != set(_CUPED_SETTINGS_FIELDS)
     ):
         raise fail(f"cuped_settings must have exactly {', '.join(_CUPED_SETTINGS_FIELDS)}.")
+    winsorization = _winsorization_problem(data)
+    if winsorization:
+        raise fail(winsorization)
     if not _is_str_list(data["treatments"]) or not data["treatments"]:
         raise fail("treatments must be a non-empty list of variant names.")
     if data["spending"] not in SPENDING_FUNCTIONS:
