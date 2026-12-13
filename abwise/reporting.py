@@ -416,7 +416,6 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             f"- **Status**: `{focal.treatment}` leads `{result.control_variant}` "
             f"({prob:.1%} chance of beating control; no decision policy enabled)."
         )
-    # Zero strict win probability and zero expected loss mean every draw ties control exactly.
     if all(c.probability_beats_control == 0 and c.expected_loss == 0 for c in result.comparisons):
         subject = (
             f"`{focal.treatment}` ties" if len(result.comparisons) == 1 else "All treatments tie"

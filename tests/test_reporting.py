@@ -362,7 +362,6 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("- **Status**: All treatments tie `control`", multi)
         self.assertNotIn("trail", multi)
 
-        # `a` ties and `b` trails, so not every treatment trails.
         mixed = _exec_section(
             _report(
                 primary_metric="arpu",
