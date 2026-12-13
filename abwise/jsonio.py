@@ -12,6 +12,10 @@ from typing import Any
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 
 
+class WorkbookInputError(ValueError):
+    """An Excel workbook was read where CSV or JSON text was expected."""
+
+
 def decode_utf8(data: bytes, *, piped: bool = False) -> str:
     """Decode input bytes as UTF-8, dropping one byte-order mark as Excel's "CSV UTF-8" adds.
 
@@ -28,7 +32,7 @@ def decode_utf8(data: bytes, *, piped: bool = False) -> str:
             if piped
             else "Pass the .xlsx file as the input without --input-format"
         )
-        raise ValueError(
+        raise WorkbookInputError(
             f"Input is an Excel workbook, not CSV or JSON text. {fix}, or export the sheet as CSV."
         )
     utf16 = data.startswith(_UTF16_BOMS) or b"\0" in data[:2]

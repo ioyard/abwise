@@ -16,7 +16,7 @@ from typing import Any, NoReturn
 
 import click
 
-from .jsonio import decode_utf8, loads_json
+from .jsonio import WorkbookInputError, decode_utf8, loads_json
 from .models import BAYESIAN_POLICY_KEYS
 
 # A tabular input's rows, and how to build the analysis payload from them (or from the same
@@ -416,6 +416,31 @@ def loads_json_input(raw: str) -> Any:
                 "Pass --input-format csv, or give the file a .csv extension."
             ) from exc
         raise
+
+
+def _srm_reads_json(got: str) -> str:
+    return (
+        f'srm reads JSON ({{"visitors": [...], "expected_split": ...}}); got {got}. Pass '
+        "--visitors name=count,... (e.g. control=30000,treatment=30000), or run 'abwise analyze "
+        "FILE --method <method> --validate-only', which runs the same SRM check on CSV/XLSX."
+    )
+
+
+def load_srm_json(input_path: str) -> Any:
+    """Read ``srm`` input from a file or ``-``, naming CSV, a workbook or other text that is
+    not JSON instead of passing on the JSON decoder's 'Expecting value'."""
+    try:
+        raw = _read_stdin() if input_path == "-" else _read_text_file(input_path)
+    except WorkbookInputError as exc:
+        raise ValueError(_srm_reads_json("an Excel workbook")) from exc
+    try:
+        return loads_json(raw)
+    except json.JSONDecodeError as exc:
+        head = raw.lstrip()
+        if exc.pos != len(raw) - len(head):
+            raise
+        got = "CSV" if "," in head.partition("\n")[0] else "text that is not JSON"
+        raise ValueError(_srm_reads_json(got)) from exc
 
 
 def _validate_sheet_option(
