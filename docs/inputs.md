@@ -107,7 +107,7 @@ Internal field meanings:
 Each key may appear only once in an object. A repeated key at any depth exits `1` with an error naming the key, in `analyze` input, `srm --input`, `duration --input` and `--state` files, so a concatenated or templated payload is never read with only its last copy.
 
 Top-level fields:
-- `experiment_name` (str)
+- `experiment_name` (str; CLI `--experiment-name` overrides it): the flag strips surrounding whitespace, and an empty or whitespace-only value exits `1`
 - `look_id` (optional non-empty str; CLI `--look-id`): caller-supplied identifier for this look, echoed in `analysis_settings.look_id` and excluded from `analysis_settings.input_hash`. With `method: "fixed"`, adds `fixed_horizon_peeking` to `risk_flags`. With `method: "bayesian"` it adds no flag: `bayesian_repeated_looks` comes from the looks recorded in `--state` (see [Repeated Bayesian looks](methods.md#repeated-bayesian-looks))
 - `method` (`"bayesian"`, `"sequential"`, `"fixed"`, or `"group-sequential"`)
 - `primary_metric` (`"conversion_rate"`, `"arpu"`, `"ratio"`, or `"quantile"`)
@@ -286,6 +286,7 @@ A numeric cell holds a plain decimal, with an optional sign and exponent: `1200`
 | `name, visitors, conversions [, is_control]` | `conversion_rate` |
 | `name, visitors, revenue_sum, revenue_sum_squares [, is_control]` | `arpu` |
 | `name, visitors, conversions, revenue_sum, revenue_sum_squares [, is_control]` | `arpu` by default; `--primary-metric conversion_rate` uses the conversions column |
+| `name, visitors, numerator_sum, numerator_sum_squares, denominator_sum, denominator_sum_squares, numerator_denominator_sum [, is_control]` | `ratio` |
 
 Notes:
 - `is_control` is an optional boolean column anywhere after column 3. If its header contains "control", values may be `true`/`false`, `yes`/`no` or `1`/`0`. Under any other header it must use words (`true`/`false`, `yes`/`no`), with at least one of each, because a numeric 0/1 column could be a real metric. Without it, the variant named `control` (any case) is the control, or the first row when no variant has that name.
