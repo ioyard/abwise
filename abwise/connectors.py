@@ -751,7 +751,10 @@ def _resolve_stratum_column(
 
 
 def _reject_text_shifted_past_stratum(
-    table: Table, stratum_col: str | None, slots: Sequence[tuple[str, str]]
+    table: Table,
+    stratum_col: str | None,
+    slots: Sequence[tuple[str, str]],
+    allow_binary: bool = False,
 ) -> None:
     if stratum_col is None or table.roles is not None:
         return
@@ -761,7 +764,10 @@ def _reject_text_shifted_past_stratum(
         column = table.columns[col]
         if col not in after or not isinstance(column, Factor):
             continue
-        if any(parse_number(v) is not None for v in column.distinct if not is_blank(v)):
+        cells = [v for v in column.distinct if not is_blank(v)]
+        if not cells or any(parse_number(v) is not None for v in cells):
+            continue
+        if allow_binary and column.is_binary():
             continue
         raise UsageOptionError(
             f"Stratum column '{stratum_col}' (column {cols.index(stratum_col) + 1}) is taken out "
@@ -1473,7 +1479,12 @@ def _build_payload_from_row_level(
         raise ValueError("Row-level input requires at least 2 columns: variant name and outcome.")
     variant_col = other_cols[0]
     outcome_col = other_cols[1]
-    _reject_text_shifted_past_stratum(table, stratum_col, [("outcome", outcome_col)])
+    _reject_text_shifted_past_stratum(
+        table,
+        stratum_col,
+        [("outcome", outcome_col)],
+        allow_binary=defaults.get("primary_metric") in (None, "conversion_rate"),
+    )
     cov_cols = (
         []
         if covariate_column is None
