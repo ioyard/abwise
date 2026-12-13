@@ -519,6 +519,18 @@ def test_a_move_to_or_from_zero_is_not_a_sign_change():
     assert not result["leave_one_out"]["sign_changes"]
 
 
+@pytest.mark.parametrize("scale", [1.0, 1e-200])
+def test_a_sign_change_is_found_at_any_scale(scale):
+    change = np.array([5.0, -1.0, -2.0, 0.0, 0.0]) * scale
+    treated = np.zeros((5, 2), dtype=bool)
+    treated[:3, 1] = True
+    result = analyze_panel(_panel(np.column_stack([np.zeros(5), change]), treated))
+    loo = result["leave_one_out"]
+    assert result["effect"]["estimate"] == pytest.approx(2 / 3 * scale)
+    assert loo["refits"][0]["estimate"] == pytest.approx(-3 / 2 * scale)
+    assert loo["sign_changes"]
+
+
 def test_units_that_cannot_be_dropped_are_skipped():
     panel = _geo(np.random.default_rng(4), n_treated=2, n_control=4)
     loo = analyze_panel(panel)["leave_one_out"]
