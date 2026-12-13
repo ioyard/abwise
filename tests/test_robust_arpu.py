@@ -229,9 +229,6 @@ class RobustArpuIntegrationAndCliTests(unittest.TestCase):
             self.assertIn("row-level ARPU", bad_conv.output)
 
     def test_a_cap_that_would_make_the_outcome_constant_is_refused(self):
-        # Issue #620: 0.5% of users pay, so the pooled 0.99 quantile is 0 and capping would
-        # turn every outcome into 0, reported as a clean null. The smallest quantile that keeps
-        # a spread is just above (k - 1) / (n - 1) = 1989 / 1999 for k = 1990 zeros of n = 2000.
         runner = CliRunner()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rare.csv"
