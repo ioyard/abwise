@@ -103,6 +103,7 @@ def test_line_above_the_header_is_named(tmp_path, preamble, header_cells):
     [
         "variant,visitors,conversions\ncontrol, A,100,10\ntreatment,100,20\n",
         "variant,visitors,conversions\ncontrol,100,10,5\n",
+        "variant,visitors\ncontrol,100,10\ntreatment,100,20\n",
     ],
 )
 def test_one_wide_row_is_not_called_a_title(tmp_path, csv):

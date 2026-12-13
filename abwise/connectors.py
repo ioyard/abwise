@@ -456,6 +456,11 @@ def _not_a_workbook(path: str) -> str | None:
     )
 
 
+def _is_preamble(header: list[str]) -> bool:
+    """Whether a CSV's first line is a title (one cell) or Excel's ``sep=`` hint, not a header."""
+    return len(header) == 1 or header[0].strip().lower().startswith("sep=")
+
+
 def _read_csv_lines(
     lines: Iterable[str], roles: dict[str, str] | None = None, *, variants: bool = False
 ) -> Sequence[dict[str, Any]]:
@@ -493,6 +498,11 @@ def _read_csv_lines(
                     fix = (
                         "Lines starting with '#' look like comments, which CSV has no syntax "
                         "for: delete them."
+                    )
+                elif not records and len(record) > width and _is_preamble(header):
+                    fix = (
+                        "Line 1 looks like a title or sep= line above the header: delete it so "
+                        "the header is on line 1."
                     )
                 elif len(record) < width:
                     fix = "Fill in the missing cells, or delete the row."
