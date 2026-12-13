@@ -438,6 +438,48 @@ def test_the_state_and_plan_flags_belong_to_their_methods(tmp_path: Path) -> Non
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "extra", "named"),
+    [
+        ("flag", ("--method", "group-sequential"), "--method group-sequential"),
+        (
+            "flag",
+            ("--method", "group-sequential", "--state", "gs.json", "--max-n-total", "40000"),
+            "--method group-sequential",
+        ),
+        ("input", (), '"method": "group-sequential" in the input'),
+        ("input", ("--state", "gs.json"), '"method": "group-sequential" in the input'),
+        ("config", (), 'method = "group-sequential" in [tool.abwise]'),
+    ],
+)
+def test_aa_points_away_from_group_sequential_whatever_set_the_method(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, extra: tuple[str, ...], named: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    arms = {"control": (10_000, 400), "treatment": (10_000, 470)}
+    fields = {"method": "group-sequential"} if source == "input" else {}
+    data = write_arms(tmp_path / "in.json", arms, **fields)
+    if source == "config":
+        (tmp_path / "pyproject.toml").write_text(
+            '[tool.abwise]\nmethod = "group-sequential"\n', encoding="utf-8"
+        )
+    fails(
+        CliRunner().invoke(cli, ["analyze", str(data), "--aa", *extra]),
+        2,
+        "--aa does not apply to group-sequential",
+        named,
+        "--method fixed or sequential",
+    )
+    assert not (tmp_path / "gs.json").exists()
+
+
+def test_aa_still_rejects_state_under_other_methods(tmp_path: Path) -> None:
+    state = tmp_path / "msprt.json"
+    args = ["analyze", str(DAYS[0]), "--no-config", "--method", "sequential", "--aa"]
+    fails(CliRunner().invoke(cli, [*args, "--state", str(state)]), 2, "--aa cannot be combined")
+    assert not state.exists()
+
+
 def test_a_tampered_state_file_is_rejected(tmp_path: Path) -> None:
     ok(run_look(tmp_path, DAYS[0], "--max-n-total", "72000"))
     path = tmp_path / "gs.json"
