@@ -8,6 +8,7 @@ import shlex
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -527,12 +528,18 @@ def _to_int(value: Any, field_name: str, row: int | None = None) -> int:
             f"Row {row} has a blank '{field_name}' cell: fill in a whole number, or delete the "
             "row if it is a note or total."
         )
-    number = _to_float_or_none(value, field_name, row)
+    number = _exact_or_none(value, field_name, row)
     assert number is not None
-    if number != int(number):
+    if number != number.to_integral_value():
         where = "" if row is None else f" in row {row}"
         raise ValueError(f"Column '{field_name}' must be a whole number{where}, got {value!r}.")
     return int(number)
+
+
+def _exact_or_none(value: Any, field_name: str, row: int | None = None) -> Decimal | None:
+    if _to_float_or_none(value, field_name, row) is None:
+        return None
+    return Decimal(value.strip() if isinstance(value, str) else value)
 
 
 def _to_float_or_none(value: Any, field_name: str, row: int | None = None) -> float | None:
@@ -1851,16 +1858,16 @@ def _build_payload_from_aggregated(
     if len(metric_cols) == 1:
         conversions_col = metric_cols[0]
         for number, row in zip(table.row_numbers.tolist(), rows, strict=True):
-            value = _to_float_or_none(row.get(conversions_col), conversions_col, number)
-            visitors = _to_float_or_none(row.get(visitors_col), visitors_col, number)
-            if value is None or visitors is None or visitors < 0:
-                continue  # parsing names the blank cell or the negative count
-            if value != int(value):
+            value = _exact_or_none(row.get(conversions_col), conversions_col, number)
+            visitors = _to_int(row.get(visitors_col), visitors_col, number)
+            if value is None or visitors < 0:
+                continue
+            if value != value.to_integral_value():
                 problem = f"holds {row.get(conversions_col)!r}, but conversions are whole counts"
             elif value > visitors:
                 problem = (
                     f"holds {int(value)} conversions but column '{visitors_col}' only "
-                    f"{int(visitors)} visitors, and conversions cannot exceed visitors. Count "
+                    f"{visitors} visitors, and conversions cannot exceed visitors. Count "
                     "visitors who converted, not conversion events"
                 )
             else:

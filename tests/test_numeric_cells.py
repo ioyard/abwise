@@ -115,6 +115,52 @@ def test_plain_decimal_and_exponent_cells_still_parse(tmp_path: Path, cell: str)
     assert payload["srm"]["observed"] == [100000, 5000 if cell == ".5e4" else 1000]
 
 
+def test_aggregated_csv_count_past_float_precision_is_exact(tmp_path: Path) -> None:
+    path = tmp_path / "agg.csv"
+    path.write_text(
+        "variant,visitors,conversions\ncontrol,9007199254740993,25\ntreatment,9007199254740993,24\n"
+    )
+    code, out = _invoke(str(path))
+    assert code == 0, out
+    payload = json.loads(out[out.index("{") :])
+    assert payload["srm"]["observed"] == [9007199254740993, 9007199254740993]
+
+
+@pytest.mark.parametrize("cell", ["10.0000000000000001", "1.5e0"])
+def test_aggregated_csv_fractional_count_is_rejected(tmp_path: Path, cell: str) -> None:
+    path = tmp_path / "agg.csv"
+    path.write_text(_aggregated(visitors=cell, conversions="2"))
+    code, out = _invoke(str(path))
+    assert code == 1, out
+    assert "Traceback" not in out
+    assert f"Column 'visitors' must be a whole number in row 3, got {cell!r}." in out
+
+
+def test_aggregated_csv_zero_count_with_huge_exponent_is_zero(tmp_path: Path) -> None:
+    path = tmp_path / "agg.csv"
+    path.write_text("variant,visitors,conversions\ncontrol,10,0e99999999\ntreatment,10,3\n")
+    code, out = _invoke(str(path))
+    assert code == 0, out
+    assert json.loads(out[out.index("{") :])["comparisons"][0]["control_rate"] == 0.0
+
+
+@pytest.mark.parametrize("cell", ["10." + "0" * 5000, "0" * 5000 + "10"])
+def test_aggregated_csv_whole_count_with_many_digits_is_read(tmp_path: Path, cell: str) -> None:
+    path = tmp_path / "agg.csv"
+    path.write_text(f"variant,visitors,conversions\ncontrol,{cell},0\ntreatment,10,3\n")
+    code, out = _invoke(str(path))
+    assert code == 0, out
+    assert json.loads(out[out.index("{") :])["srm"]["observed"] == [10, 10]
+
+
+def test_aggregated_csv_fraction_with_huge_negative_exponent_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "agg.csv"
+    path.write_text(_aggregated(visitors="1e-99999999", conversions="0"))
+    code, out = _invoke(str(path))
+    assert code == 1, out
+    assert "Column 'visitors' must be a whole number in row 3, got '1e-99999999'." in out
+
+
 def _did(tmp_path: Path, *, outcome: str = "5", period: str = "2", treated: str = "1") -> str:
     lines = ["geo,week,sales,live"]
     for unit, base in (("a", 1), ("b", 2), ("c", 3), ("d", 5)):
