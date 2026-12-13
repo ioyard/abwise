@@ -677,9 +677,7 @@ def _require_method(*sources: Any) -> str:
 
 
 def _require_input(input_arg: str | None, input_opt: str | None, example: str) -> str:
-    """Return the input path; ``'-'`` means stdin. ``example`` is the command's stdin pipeline.
-
-    Stdin is read only when asked for with ``-``. Reading it implicitly would hang
+    """Stdin is read only when asked for with ``-``. Reading it implicitly would hang
     callers such as agents and CI jobs whose stdin is an open pipe that never closes.
     """
     path = _resolve_input(input_arg, input_opt)
