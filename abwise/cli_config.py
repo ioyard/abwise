@@ -1068,7 +1068,29 @@ def _validate_analyze_method_flags(
     relative_rope: str | None = None,
     primary_metric: str | None = None,
     stratum_flag: str | None = None,
+    method_source: str,
+    aa: bool,
 ) -> None:
+    if aa and effective_method == "group-sequential":
+        raise click.UsageError(
+            f"--aa does not apply to group-sequential (set by {method_source}): its looks need "
+            "--state, which --aa cannot use. Run the A/A check with --method fixed or sequential."
+        )
+    if aa:
+        aa_conflicts = [
+            flag
+            for flag, given in (
+                ("--state", state_path is not None),
+                ("--force", force),
+                ("--recommend" if recommend else "--no-recommend", recommend is not None),
+                ("--prob-threshold", prob_threshold is not None),
+                ("--max-expected-loss", max_expected_loss is not None),
+                ("--max-relative-expected-loss", max_relative_expected_loss is not None),
+            )
+            if given
+        ]
+        if aa_conflicts:
+            raise click.UsageError(f"--aa cannot be combined with {', '.join(aa_conflicts)}.")
     if sequential_tau is not None and effective_method != "sequential":
         raise click.UsageError(
             f"--sequential-tau only applies to --method sequential, not --method {effective_method}."

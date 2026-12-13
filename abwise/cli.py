@@ -811,22 +811,6 @@ def analyze(
                 f"--validate-only cannot be combined with {', '.join(wants_recommendation)}: "
                 "it runs no inference, so it makes no recommendation."
             )
-    if aa:
-        aa_conflicts: list[str] = []
-        if state_path is not None:
-            aa_conflicts.append("--state")
-        if force:
-            aa_conflicts.append("--force")
-        if recommend is not None:
-            aa_conflicts.append("--recommend" if recommend else "--no-recommend")
-        if prob_threshold is not None:
-            aa_conflicts.append("--prob-threshold")
-        if max_expected_loss is not None:
-            aa_conflicts.append("--max-expected-loss")
-        if max_relative_expected_loss is not None:
-            aa_conflicts.append("--max-relative-expected-loss")
-        if aa_conflicts:
-            raise click.UsageError(f"--aa cannot be combined with {', '.join(aa_conflicts)}.")
     if aa_resamples is not None:
         if not aa:
             raise click.UsageError("--aa-resamples requires --aa.")
@@ -965,9 +949,11 @@ def analyze(
         "expected_split": parsed_expected_split,
     }
 
-    def check_method_flags(effective_method: str) -> None:
+    def check_method_flags(effective_method: str, method_source: str) -> None:
         _validate_analyze_method_flags(
             effective_method=effective_method,
+            method_source=method_source,
+            aa=aa,
             sequential_tau=sequential_tau,
             prob_threshold=prob_threshold,
             max_expected_loss=max_expected_loss,
@@ -994,7 +980,7 @@ def analyze(
     if method is not None:
         # --method wins over the input and [tool.abwise], so a flag conflict with it exits 2
         # before reading the input could fail first.
-        check_method_flags(method)
+        check_method_flags(method, f"--method {method}")
         if non_inferiority_margin is not None:
             from .parsing import non_inferiority_conflict
 
@@ -1035,7 +1021,14 @@ def analyze(
 
     # _load_analysis_payload exits 2 unless --method, the JSON or [tool.abwise] gave a method.
     effective_method = str(input_payload["method"])
-    check_method_flags(effective_method)
+    if method is not None:
+        method_source = f"--method {method}"
+    elif config_payload.get("method") == effective_method:
+        method_source = f'method = "{effective_method}" in [tool.abwise]'
+    else:
+        source = "stdin" if input_path == "-" else input_path
+        method_source = f'"method": "{effective_method}" in the input {source}'
+    check_method_flags(effective_method, method_source)
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 
