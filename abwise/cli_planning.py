@@ -496,7 +496,9 @@ def duration(
             # When --method or --metric overrides the input's value, settings scoped to the
             # overridden method/metric were written for a different mode, so ignore them.
             method_overridden = method is not None and file_req.get("method", method) != method
-            metric_overridden = metric is not None and file_req.get("metric", metric) != metric
+            metric_overridden = (
+                metric is not None and file_req.get("metric", req["metric"]) != metric
+            )
             file_keys = set(file_req)
             if method_overridden:
                 file_keys -= set(_METHOD_SCOPED)
