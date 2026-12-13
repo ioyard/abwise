@@ -393,9 +393,6 @@ def interpret(state: PipelineState) -> PipelineState:
     res = state["result_json"]
     rec = res["recommendation"]
     flags = res.get("risk_flags", [])
-    # Under `--state` the verdict is decided on `decision_e_values`, which can come from an
-    # earlier look. With the `running_max` stopping rule the interval that agrees with it is
-    # the running interval; this look's own `ci_low`/`ci_high` can contain 0.
     seq = res["analysis_settings"].get("sequential_state") or {}
     decision_e = seq.get("decision_e_values") or {}
     running_ci = (seq.get("running_intervals") or {}) if seq.get("stopping_rule") == "running_max" else {}
