@@ -245,6 +245,7 @@ class TestStateFilesDoNotCross:
         result = _run(other, "--state", str(state))
         assert result.exit_code == 1, result.output
         assert "'checkout_exp' in the state file, 'pricing_exp' now" in result.output
+        assert "pass --experiment-name checkout_exp" in result.output
         assert state.read_text(encoding="utf-8") == before
 
     @pytest.mark.parametrize(
