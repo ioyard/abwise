@@ -31,6 +31,7 @@ from .state import (
     StateError,
     _is_int,
     _is_str_list,
+    require_ledger,
     treatments_mismatch,
 )
 
@@ -233,8 +234,7 @@ def _validate(data: Any, path: str) -> None:
     def fail(msg: str) -> StateError:
         return StateError(f"State file {path} is not a usable Bayesian state file: {msg}")
 
-    if not isinstance(data, dict):
-        raise fail("it must hold a JSON object.")
+    require_ledger(data, path)
     method = data.get("method")
     if method != BAYESIAN:
         if method is None and "treatments" in data:
