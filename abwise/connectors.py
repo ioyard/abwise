@@ -750,7 +750,7 @@ def _resolve_stratum_column(
     )
 
 
-def _reject_stratum_shift(
+def _reject_text_shifted_past_stratum(
     table: Table, stratum_col: str | None, slots: Sequence[tuple[str, str]]
 ) -> None:
     if stratum_col is None or table.roles is not None:
@@ -1096,7 +1096,9 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
     variant_col = other_cols[0]
     num_col = other_cols[1]
     den_col = other_cols[2]
-    _reject_stratum_shift(table, stratum_col, [("numerator", num_col), ("denominator", den_col)])
+    _reject_text_shifted_past_stratum(
+        table, stratum_col, [("numerator", num_col), ("denominator", den_col)]
+    )
     control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
     data_cols = [c for c in other_cols if c != control_col]
     if len(data_cols) != 3:
@@ -1471,7 +1473,7 @@ def _build_payload_from_row_level(
         raise ValueError("Row-level input requires at least 2 columns: variant name and outcome.")
     variant_col = other_cols[0]
     outcome_col = other_cols[1]
-    _reject_stratum_shift(table, stratum_col, [("outcome", outcome_col)])
+    _reject_text_shifted_past_stratum(table, stratum_col, [("outcome", outcome_col)])
     cov_cols = (
         []
         if covariate_column is None
