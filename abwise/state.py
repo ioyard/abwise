@@ -326,17 +326,17 @@ class LookHistory:
         mismatches = self._config_mismatches(inp, correction) + self._count_mismatches(inp)
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
-            renamed = all(m.startswith("experiment_name:") for m in mismatches)
+            only_renamed = all(m.startswith("experiment_name:") for m in mismatches)
+            force_advice = (
+                ""
+                if only_renamed
+                else " Pass --force to record the look anyway (flagged state_mismatch)."
+            )
             raise StateError(
                 f"This look does not continue the sequential experiment in {self.path} "
                 f"(look {self.look_number}):\n{listed}\n"
                 "Every look must re-analyze the cumulative data of the same experiment with "
-                "the same settings, or the always-valid error guarantee no longer holds."
-                + (
-                    ""
-                    if renamed
-                    else " Pass --force to record the look anyway (flagged state_mismatch)."
-                )
+                f"the same settings, or the always-valid error guarantee no longer holds.{force_advice}"
             )
         self.mismatches = mismatches
         self.forced = bool(mismatches)
