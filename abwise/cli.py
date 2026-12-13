@@ -49,7 +49,7 @@ from .cli_config import (
     _resolve_input,
     _validate_analyze_method_flags,
     _validate_sheet_option,
-    blame_config,
+    config_error_message,
 )
 from .cli_config import HELP_SECTIONS as HELP_SECTIONS
 from .cli_config import SectionedOption as SectionedOption
@@ -1045,7 +1045,7 @@ def analyze(
                 raise click.UsageError(conflict)
     config_payload, config_source = _load_project_config(use_config=not no_config)
     blame = functools.partial(
-        blame_config, config=config_payload, flags=defaults, config_source=config_source
+        config_error_message, config=config_payload, flags=defaults, config_source=config_source
     )
     try:
         input_payload, table_source = _load_analysis_payload(
@@ -1103,7 +1103,7 @@ def analyze(
             cli=non_inferiority_margin is not None,
         )
         if conflict is not None:
-            raise click.UsageError(blame(conflict, payload=input_payload) or conflict)
+            raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
 
     def load_history() -> LookHistory:
         assert state_path is not None
@@ -1183,9 +1183,9 @@ def analyze(
         result.analysis_settings.run_at = _utc_now_iso()
         _emit_analysis(result, output_path, report_path, history, state_json, text=text)
     except UsageOptionError as exc:
-        raise click.UsageError(blame(str(exc), payload=input_payload) or str(exc)) from exc
+        raise click.UsageError(blame(str(exc), merged_input=input_payload) or str(exc)) from exc
     except ValueError as exc:
-        raise click.ClickException(blame(str(exc), payload=input_payload) or str(exc)) from exc
+        raise click.ClickException(blame(str(exc), merged_input=input_payload) or str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 

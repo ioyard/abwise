@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 from click.testing import CliRunner
 from test_schema import validate_json_schema
@@ -110,22 +111,36 @@ class ProjectConfigTests(unittest.TestCase):
 ROWS_CSV = "variant,revenue\ncontrol,1\ncontrol,0\ncontrol,5\nt,2\nt,0\nt,7\n"
 
 
-class ConfigValueErrorTests(unittest.TestCase):
-    """An error caused by a [tool.abwise] value names that key and pyproject.toml (#578)."""
+class ConfigCase(NamedTuple):
+    config_line: str
+    src: str
+    same_value_flag: str | None
+    error_says: str
 
-    # (config line, input, the flag that sets the same value, what the error says)
+
+class ConfigValueErrorTests(unittest.TestCase):
     CASES = (
-        ("winsorize = 0.99", "in.csv", "--winsorize=0.99", "requires row-level ARPU data"),
-        ("winsorize = 0.3", "rows.csv", "--winsorize=0.3", "strictly between 0.5 and 1.0"),
-        ("alpha = 1.5", "in.csv", "--alpha=1.5", "alpha must be in (0, 1)"),
-        ("quantile = 0.95", "in.csv", "--quantile=0.95", "only applies to metric 'quantile'"),
-        ("bootstrap_samples = 50", "rows.csv", "--bootstrap-samples=50", ">= 100"),
-        ("bootstrap_samples = 200", "in.csv", "--bootstrap-samples=200", "row-level ARPU"),
-        ('covariate_column = "x"', "in.csv", "--covariate-column=x", "row-level CSV/XLSX"),
-        ('cuped_missing = "indicator"', "in.csv", "--cuped-missing=indicator", "row-level"),
-        ("cuped_folds = 1", "rows.csv", "--cuped-folds=1", ">= 2"),
-        ("winsorize = 0.99", "in.json", "--winsorize=0.99", "aggregated JSON inputs"),
-        ("rope = { foo = [0, 1] }", "in.csv", None, "unknown metric key(s): foo"),
+        ConfigCase("winsorize = 0.99", "in.csv", "--winsorize=0.99", "requires row-level ARPU"),
+        ConfigCase(
+            "winsorize = 0.3", "rows.csv", "--winsorize=0.3", "strictly between 0.5 and 1.0"
+        ),
+        ConfigCase("alpha = 1.5", "in.csv", "--alpha=1.5", "alpha must be in (0, 1)"),
+        ConfigCase(
+            "quantile = 0.95", "in.csv", "--quantile=0.95", "only applies to metric 'quantile'"
+        ),
+        ConfigCase("bootstrap_samples = 50", "rows.csv", "--bootstrap-samples=50", ">= 100"),
+        ConfigCase(
+            "bootstrap_samples = 200", "in.csv", "--bootstrap-samples=200", "row-level ARPU"
+        ),
+        ConfigCase(
+            'covariate_column = "x"', "in.csv", "--covariate-column=x", "row-level CSV/XLSX"
+        ),
+        ConfigCase(
+            'cuped_missing = "indicator"', "in.csv", "--cuped-missing=indicator", "row-level"
+        ),
+        ConfigCase("cuped_folds = 1", "rows.csv", "--cuped-folds=1", ">= 2"),
+        ConfigCase("winsorize = 0.99", "in.json", "--winsorize=0.99", "aggregated JSON inputs"),
+        ConfigCase("rope = { foo = [0, 1] }", "in.csv", None, "unknown metric key(s): foo"),
     )
 
     def setUp(self):

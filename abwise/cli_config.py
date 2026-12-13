@@ -317,9 +317,7 @@ _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
 }
 
 
-# The `[tool.abwise]` keys that `analyze` also takes as a flag of the same name. Errors
-# about these name the key (`alpha`) or the flag (`--alpha`).
-_FLAG_KEYS = (
+_ANALYZE_FLAG_KEYS = (
     "alpha",
     "quantile",
     "correction",
@@ -340,27 +338,20 @@ _FLAG_KEYS = (
 )
 
 
-def blame_config(
+def config_error_message(
     message: str,
     *,
     config: dict[str, Any],
     flags: dict[str, Any],
     config_source: str | None,
-    payload: dict[str, Any] | None = None,
-    keys: Sequence[str] = _FLAG_KEYS,
+    merged_input: dict[str, Any] | None = None,
+    keys: Sequence[str] = _ANALYZE_FLAG_KEYS,
 ) -> str | None:
-    """``message`` naming ``pyproject.toml``, or None when no ``[tool.abwise]`` value caused it.
-
-    A key is to blame when the message names it or its flag, the config set it, no flag
-    overrode it, and ``payload`` (the merged input, once built) still holds the config's
-    value. The flag the user never passed is replaced by the key. ``keys`` are the config
-    keys the command reads.
-    """
     blamed = []
     for key in keys:
         if key not in config or flags.get(key) is not None:
             continue
-        if payload is not None and payload.get(key) != config[key]:
+        if merged_input is not None and merged_input.get(key) != config[key]:
             continue
         flag = re.escape("--" + key.replace("_", "-"))
         named = re.sub(rf"(?<![\w-]){flag}(?![\w-])", key, message)

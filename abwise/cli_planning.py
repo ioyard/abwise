@@ -25,7 +25,7 @@ from .cli_config import (
     _parse_expected_split_option,
     _resolve_input,
     _validate_sheet_option,
-    blame_config,
+    config_error_message,
 )
 from .models import SCHEMA_VERSION
 
@@ -716,12 +716,12 @@ def duration(
     except UsageOptionError as exc:
         raise click.UsageError(str(exc)) from exc
     except (ValueError, json.JSONDecodeError) as exc:
-        blamed = blame_config(
+        blamed = config_error_message(
             str(exc),
             config=config,
             flags=flags,
             config_source=config_source,
-            payload=req,
+            merged_input=req,
             keys=("cuped_r_squared",),
         )
         raise click.ClickException(blamed or str(exc)) from exc
@@ -966,7 +966,7 @@ def power(
             cluster_design=cluster_design,
         )
     except ValueError as exc:
-        blamed = blame_config(
+        blamed = config_error_message(
             str(exc),
             config=config,
             flags={"cuped_r_squared": cuped_r_squared},
