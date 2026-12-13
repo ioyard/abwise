@@ -63,8 +63,8 @@ def _treated_flag(value: Any, where: str) -> bool:
         return words[text]
     try:
         exact = Decimal(text) if parse_number(text) is not None else None
-    except ArithmeticError:  # an exponent beyond Decimal's range
-        exact = None
+    except ArithmeticError:  # an exponent beyond Decimal's range; only a zero stays 0 or 1
+        exact = None if Decimal(text.partition("e")[0]) else Decimal(0)
     if exact in (0, 1):
         return exact == 1
     raise ValueError(f"'treated' must be 0 or 1 (or true/false) {where}, got {value!r}.")

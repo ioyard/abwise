@@ -619,7 +619,15 @@ def test_treated_that_only_rounds_to_binary_is_rejected(token):
         build_panel([{**rows[0], "treated": token}, *rows[1:]], HEADERS)
 
 
-@pytest.mark.parametrize(("one", "zero"), [("1.000", "0.0"), ("1e0", "-0"), (" 10e-1 ", "0e-400")])
+@pytest.mark.parametrize(
+    ("one", "zero"),
+    [
+        ("1.000", "0.0"),
+        ("1e0", "-0"),
+        (" 10e-1 ", "0e-400"),
+        ("1", "-0.0e10000000000000000000"),
+    ],
+)
 def test_treated_written_as_an_exact_decimal_is_accepted(one, zero):
     panel = _geo(np.random.default_rng(6))
     rows = [{**r, "treated": one if r["treated"] else zero} for r in _rows(panel)]
