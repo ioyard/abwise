@@ -159,6 +159,20 @@ def test_writable_file_in_read_only_directory_is_still_written(tmp_path: Path) -
     assert target.read_bytes() != OLD
 
 
+@not_root
+def test_read_only_file_is_not_replaced(tmp_path: Path) -> None:
+    # The directory allows a rename over the file, but the file's own mode forbids writing it.
+    target = existing(tmp_path / "out.json")
+    target.chmod(0o444)
+    try:
+        result = invoke([*POWER, "--output", str(target)])
+    finally:
+        target.chmod(0o644)
+    assert_write_error(result, target, "the file is read-only. Nothing was written.")
+    assert target.read_bytes() == OLD
+    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
+
+
 def _clash_cases(tmp: Path) -> list[tuple[list[str], Path, str]]:
     """(args, file that must survive, flag named in the error) for each command."""
     data = tmp / "in.csv"
