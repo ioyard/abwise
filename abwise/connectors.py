@@ -2579,11 +2579,6 @@ def _suggested_columns(headers: Sequence[str]) -> str | None:
 
 
 def _check_row_level_headers(headers: Sequence[str]) -> None:
-    """Reject a positional aggregated read whose headers name a row-level export with a unit.
-
-    Unique unit ids in the first column make a row-level export look aggregated, so suggest
-    the row-level ``--columns`` mapping instead of an aggregated layout error.
-    """
     columns = _suggested_columns(headers)
     if columns is None or "unit" not in map(_suggested_role, headers):
         return
