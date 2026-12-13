@@ -115,6 +115,27 @@ def test_plain_decimal_and_exponent_cells_still_parse(tmp_path: Path, cell: str)
     assert payload["srm"]["observed"] == [100000, 5000 if cell == ".5e4" else 1000]
 
 
+def test_aggregated_csv_count_past_float_precision_is_exact(tmp_path: Path) -> None:
+    path = tmp_path / "agg.csv"
+    path.write_text(
+        "variant,visitors,conversions\ncontrol,9007199254740993,25\ntreatment,9007199254740993,24\n"
+    )
+    code, out = _invoke(str(path))
+    assert code == 0, out
+    payload = json.loads(out[out.index("{") :])
+    assert payload["srm"]["observed"] == [9007199254740993, 9007199254740993]
+
+
+@pytest.mark.parametrize("cell", ["10.0000000000000001", "1.5e0"])
+def test_aggregated_csv_fractional_count_is_rejected(tmp_path: Path, cell: str) -> None:
+    path = tmp_path / "agg.csv"
+    path.write_text(_aggregated(visitors=cell, conversions="2"))
+    code, out = _invoke(str(path))
+    assert code == 1, out
+    assert "Traceback" not in out
+    assert f"Column 'visitors' must be a whole number in row 3, got {cell!r}." in out
+
+
 def _did(tmp_path: Path, *, outcome: str = "5", period: str = "2", treated: str = "1") -> str:
     lines = ["geo,week,sales,live"]
     for unit, base in (("a", 1), ("b", 2), ("c", 3), ("d", 5)):
