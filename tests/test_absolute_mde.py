@@ -283,20 +283,35 @@ def test_sequential_arpu_plan_does_not_depend_on_a_huge_baseline():
     assert back.power >= 0.8
 
 
-@pytest.mark.parametrize("file_metric", [{"metric": "conversion_rate"}, {}])
-def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path, file_metric: dict):
-    # A rate difference from a conversion file is not a difference in ARPU means. A file
-    # with no metric is a conversion_rate file, so --metric arpu overrides it too (#568).
+@pytest.mark.parametrize(
+    "file_req",
+    [
+        {"metric": "conversion_rate", "baseline_rate": 0.04},
+        {"metric": "conversion_rate"},
+        {},  # #568: no metric column, so the file is a conversion_rate file
+    ],
+)
+def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path, file_req: dict):
+    # A rate difference from a conversion file is not a difference in ARPU means.
     path = tmp_path / "plan.json"
-    path.write_text(json.dumps({"method": "fixed", **file_metric,
-                                "baseline_rate": 0.04, "absolute_mde": 0.002,
-                                "daily_traffic": 1000}))  # fmt: skip
+    path.write_text(json.dumps({"method": "fixed", **file_req, "absolute_mde": 0.002,
+                                "daily_traffic": 50000}))  # fmt: skip
     result = invoke(
         "duration", "--input", str(path), "--metric", "arpu", "--baseline-mean", "10",
-        "--baseline-sd", "5",
+        "--baseline-sd", "20",
     )  # fmt: skip
     assert result.exit_code == 1
     assert "--relative-mde (or --absolute-mde)" in result.output
+
+
+def test_metric_arpu_keeps_a_metricless_files_arpu_columns(tmp_path: Path):
+    path = tmp_path / "plan.csv"
+    path.write_text("method,baseline_mean,baseline_sd,relative_mde,daily_traffic\n"
+                    "fixed,10,20,0.05,50000\n")  # fmt: skip
+    result = invoke("duration", "--input", str(path), "--metric", "arpu")
+    assert result.exit_code == 0, result.output
+    assumptions = json.loads(result.stdout)["assumptions"]
+    assert assumptions["baseline_mean"] == 10 and assumptions["baseline_sd"] == 20
 
 
 def test_power_reports_a_negative_implied_relative_mde():
