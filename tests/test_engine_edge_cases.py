@@ -130,8 +130,86 @@ class ValidateInputErrors(unittest.TestCase):
             parse_payload({})
         with self.assertRaisesRegex(ValueError, "JSON object"):
             parse_payload([])  # ty: ignore[invalid-argument-type]
-        with self.assertRaisesRegex(ValueError, "Invalid input structure"):
-            parse_payload({"variants": [{"name": "a", "visitors": 1, "bogus": 2}]})
+
+
+class MalformedArmFields(unittest.TestCase):
+    def payload(self, **extra):
+        return {
+            "experiment_name": "x",
+            "primary_metric": "conversion_rate",
+            "variants": [
+                {"name": "control", "visitors": 1000, "conversions": 100, "is_control": True},
+                {"name": "t", "visitors": 1000, "conversions": 120, "is_control": False},
+            ],
+            **extra,
+        }
+
+    def check(self, payload, message):
+        with self.assertRaises(ValueError) as ctx:
+            parse_payload(payload)
+        self.assertEqual(str(ctx.exception), message)
+
+    def test_unknown_variant_field(self):
+        payload = self.payload()
+        payload["variants"][0]["colour"] = "red"
+        self.check(payload, "variants[0] ('control'): unknown field 'colour'.")
+
+    def test_several_unknown_variant_fields(self):
+        payload = self.payload()
+        payload["variants"][1].update(zeta=1, alpha=2)
+        self.check(payload, "variants[1] ('t'): unknown fields 'alpha', 'zeta'.")
+
+    def test_missing_variant_field(self):
+        payload = self.payload()
+        del payload["variants"][0]["visitors"]
+        self.check(payload, "variants[0] ('control'): missing required field 'visitors'.")
+
+    def test_variant_not_an_object(self):
+        payload = self.payload()
+        payload["variants"][0] = ["control"]
+        self.check(payload, "variants[0] must be a JSON object.")
+
+    def test_unknown_guardrail_arm_field(self):
+        payload = self.payload(
+            guardrails=[
+                {
+                    "name": "g",
+                    "metric": "conversion_rate",
+                    "variants": [
+                        {"name": "control", "conversions": 10, "oops": 1},
+                        {"name": "t", "conversions": 12},
+                    ],
+                }
+            ]
+        )
+        self.check(payload, "guardrails[0] ('g').variants[0] ('control'): unknown field 'oops'.")
+
+    def test_unknown_guardrail_field(self):
+        payload = self.payload(guardrails=[{"name": "g", "control": 0.1, "oops": 1}])
+        self.check(payload, "guardrails[0] ('g'): unknown field 'oops'.")
+
+    def test_unknown_secondary_metric_arm_field(self):
+        payload = self.payload(
+            secondary_metrics=[
+                {
+                    "name": "m",
+                    "metric": "conversion_rate",
+                    "variants": [
+                        {"name": "control", "conversions": 10},
+                        {"name": "t", "conversions": 12, "oops": 1},
+                    ],
+                }
+            ]
+        )
+        self.check(payload, "secondary_metrics[0] ('m').variants[1] ('t'): unknown field 'oops'.")
+
+    def test_unknown_stratum_arm_field(self):
+        arms = [
+            {"name": "control", "visitors": 500, "conversions": 50},
+            {"name": "t", "visitors": 500, "conversions": 60, "oops": 1},
+        ]
+        payload = self.payload(strata=[{"name": "s", "variants": arms}])
+        self.check(payload, "strata[0] ('s').variants[1] ('t'): unknown field 'oops'.")
 
 
 class DegenerateData(unittest.TestCase):
