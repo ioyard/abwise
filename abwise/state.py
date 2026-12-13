@@ -697,10 +697,10 @@ def _cuped_settings(inp: AnalysisInput) -> dict[str, Any] | None:
 
 def _winsorization(inp: AnalysisInput) -> dict[str, Any] | None:
     """The look's ``--winsorize`` quantile and whether it capped the covariates; None without."""
-    applied = inp.input_interpretation.get("winsorization")
+    applied = inp.winsorization
     if applied is None:
         return None
-    return {"quantile": applied["quantile"], "covariates": "covariates" in applied}
+    return {"quantile": applied.quantile, "covariates": applied.covariates}
 
 
 def _describe_winsorization(settings: dict[str, Any] | None) -> str:

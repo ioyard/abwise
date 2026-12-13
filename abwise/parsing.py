@@ -31,6 +31,7 @@ from .models import (
     RowArpuMomentsPayload,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
+    RowWinsorization,
     SecondaryMetricInput,
     StratumInput,
     VariantInput,
@@ -670,6 +671,7 @@ _INTERNAL_CARRIERS: dict[str, tuple[type, str]] = {
     "_cuped_row_moments": (RowCupedMomentsPayload, "CUPED moments"),
     "_arpu_row_moments": (RowArpuMomentsPayload, "ARPU moments"),
     "_ratio_row_moments": (RowRatioMomentsPayload, "ratio moments"),
+    "_winsorization": (RowWinsorization, "winsorization"),
 }
 
 
@@ -954,6 +956,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         covariate_names=payload.get("covariate_names"),
         cross_fit_cuped=cross_fit_cuped,
         cuped_row_moments=carriers.get("_cuped_row_moments"),
+        winsorization=carriers.get("_winsorization"),
     )
 
 
