@@ -469,7 +469,6 @@ def test_cli_quantile_flag_needs_a_quantile_metric(method: str) -> None:
 
 
 def test_cli_quantile_flags_pair_with_the_input_json(tmp_path: Path) -> None:
-    """The input JSON may give the metric or the level the flag pairs with."""
     payload = _quantile_primary(_lognormal(1, 500), _lognormal(2, 500))
     del payload["quantile"]
     path = tmp_path / "latency.json"

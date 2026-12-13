@@ -1043,7 +1043,6 @@ def analyze(
     # _load_analysis_payload exits 2 unless --method, the JSON or [tool.abwise] gave a method.
     effective_method = str(input_payload["method"])
     check_method_flags(effective_method)
-    # The input JSON may give the metric or the level a flag pairs with, so check the merge.
     if quantile is not None and input_payload.get("primary_metric") != "quantile":
         raise click.UsageError(
             "--quantile only applies with --primary-metric quantile, not primary metric "
