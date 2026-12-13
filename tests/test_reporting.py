@@ -385,7 +385,17 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("- **Decision**: Ship `v1`.", ship)
         self.assertIn("95% range:", ship)
         self.assertIn("chance of beating `control`", ship)
-        self.assertIn("expected loss if wrong:", ship)
+        self.assertIn("expected loss from choosing `v1` over `control`:", ship)
+        self.assertNotIn("if wrong", ship)
+
+        multi = _exec_section(
+            _report(
+                variants=_variants(("control", 10000, 400), ("v1", 10000, 460), ("v2", 10000, 410)),
+            )
+        )
+        self.assertIn("chance of being the best arm overall", multi)
+        self.assertIn("expected loss from choosing `v1` over `control`:", multi)
+        self.assertNotIn("if wrong", multi)
 
         lose = _exec_section(
             _report(
