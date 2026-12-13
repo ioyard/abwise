@@ -1901,7 +1901,7 @@ def _build_payload_from_aggregated(
             )
     elif len(metric_cols) == 2:
         if table.roles is None:
-            _check_row_level_headers(other_cols)
+            _reject_row_export_read_as_aggregated(other_cols)
             _check_positional_arpu_headers(variant_col, visitors_col, metric_cols)
         revenue_cols = (metric_cols[0], metric_cols[1])
     elif len(metric_cols) == 3:
@@ -1917,7 +1917,7 @@ def _build_payload_from_aggregated(
         )
     else:
         if table.roles is None:
-            _check_row_level_headers(other_cols)
+            _reject_row_export_read_as_aggregated(other_cols)
         col_list = ", ".join(str(c) for c in metric_cols)
         raise ValueError(
             f"Could not interpret {len(metric_cols)} metric columns ({col_list}).\n"
@@ -2578,7 +2578,7 @@ def _suggested_columns(headers: Sequence[str]) -> str | None:
     return shlex.quote(",".join(f"{role}={header}" for role, header in first.items()))
 
 
-def _check_row_level_headers(headers: Sequence[str]) -> None:
+def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:
     columns = _suggested_columns(headers)
     if columns is None or "unit" not in map(_suggested_role, headers):
         return
