@@ -564,11 +564,13 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             return (
                 f"- **Evidence**: `{focal.treatment}` has {prob:.1%} chance of beating "
                 f"`{focal.control}` and {focal.probability_best:.1%} chance of being the best "
-                f"arm overall (expected loss if wrong: {loss_str})."
+                f"arm overall (expected loss from choosing `{focal.treatment}` over "
+                f"`{focal.control}`: {loss_str})."
             )
         return (
             f"- **Evidence**: `{focal.treatment}` has {prob:.1%} chance of beating "
-            f"`{focal.control}` (expected loss if wrong: {loss_str})."
+            f"`{focal.control}` (expected loss from choosing `{focal.treatment}` over "
+            f"`{focal.control}`: {loss_str})."
         )
 
     other_losers = [
