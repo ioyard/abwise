@@ -139,7 +139,15 @@ def test_conversion_absolute_mde_must_keep_the_rate_inside_zero_one():
         fixed_horizon_duration_conversion(0.04, None, 50_000, absolute_mde=0.0)
 
 
-@pytest.mark.parametrize("mde", [["--relative-mde", "1e-18"], ["--absolute-mde", "1e-19"]])
+@pytest.mark.parametrize(
+    "effect",
+    [
+        ["--baseline-rate", "0.1", "--relative-mde", "1e-18"],
+        ["--baseline-rate", "0.1", "--absolute-mde", "1e-19"],
+        ["--baseline-rate", "1e-300", "--relative-mde", "1e-4"],
+        ["--baseline-rate", "5e-324", "--relative-mde", "0.5"],
+    ],
+)
 @pytest.mark.parametrize(
     "command",
     [
@@ -150,11 +158,11 @@ def test_conversion_absolute_mde_must_keep_the_rate_inside_zero_one():
         ["power", "--method", "sequential", "--n-per-variant", "10000"],
     ],
 )
-def test_a_conversion_mde_that_rounds_away_is_a_clean_error(command, mde):
-    result = invoke(*command, "--baseline-rate", "0.1", *mde)
+def test_a_conversion_mde_that_rounds_away_is_a_clean_error(command, effect):
+    result = invoke(*command, *effect)
     assert result.exit_code == 1, result.output
     assert isinstance(result.exception, SystemExit), result.exception
-    assert "rounds to the baseline_rate" in result.output
+    assert "rounds to zero in floating point" in result.output
 
 
 def test_zero_baseline_needs_baseline_sd_not_cv():
