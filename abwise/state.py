@@ -63,6 +63,7 @@ _REQUIRED = (
     "created_at",
     "looks",
 )
+_OPTIONAL = ("cuped_settings", "winsorization")
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
 _WINSORIZATION_FIELDS = ("quantile", "covariates")
 _LOOK_FIELDS = (
@@ -793,6 +794,9 @@ def _validate(data: Any, path: str) -> None:
     missing = [k for k in _REQUIRED if k not in data]
     if missing:
         raise fail(f"missing field(s) {', '.join(missing)}.")
+    extra = sorted(set(data) - set(_REQUIRED) - set(_OPTIONAL))
+    if extra:
+        raise fail(f"unknown field(s) {', '.join(extra)}.")
     for key in ("experiment_name", "control_variant"):
         if not isinstance(data[key], str):
             raise fail(f"{key} must be a string.")
