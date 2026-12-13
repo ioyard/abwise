@@ -1245,8 +1245,8 @@ def _refuse_constant_outcome_cap(
     rows are above the smallest value the cap is that value: every arm's mean becomes equal and
     the comparison reads as a clean null whatever the arms did. With ``k`` rows at the smallest
     value of ``n``, ``np.quantile``'s linear interpolation lifts the cap above it exactly when
-    ``Q > (k - 1) / (n - 1)``, so the message names the shortest decimal such ``Q``, checked on the data, and the ``Q`` that
-    caps at the 99th percentile of the rows above the smallest value, ``1 - 0.01 * (n - k) / n``.
+    ``Q > (k - 1) / (n - 1)``, so the message names the shortest decimal ``Q`` that does so,
+    checked on the data, and the ``Q`` that caps at the 99th percentile of the rows above the smallest value, ``1 - 0.01 * (n - k) / n``.
     """
     pooled = np.concatenate(list(groups.values()))
     lo = float(pooled.min())
