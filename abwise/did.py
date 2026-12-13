@@ -563,6 +563,11 @@ def _inference(fit: _Fit, alpha: float) -> dict[str, Any]:
     return result
 
 
+def _opposite_signs(a: float, b: float) -> bool:
+    """Whether ``a`` and ``b`` are nonzero with opposite signs; ``a * b < 0`` underflows (#463)."""
+    return a < 0.0 < b or b < 0.0 < a
+
+
 def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dict[str, Any]:
     """Refit without each unit in turn: does the result rest on one unit?
 
@@ -631,7 +636,7 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
         # itself moved inside the full panel's margin, or flipped sign.
         margin = effect["ci_high"] - estimate
         for refit in refits:
-            flipped = refit["estimate"] * estimate < 0.0
+            flipped = _opposite_signs(refit["estimate"], estimate)
             moved = not refit["significant"] and abs(refit["estimate"]) < margin
             if flipped or moved:
                 overturning.append(refit["unit"])
@@ -653,7 +658,7 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
         "estimate_without_most_influential": (
             None if influential is None else influential["estimate"]
         ),
-        "sign_changes": any(e * estimate < 0.0 for e in estimates),
+        "sign_changes": any(_opposite_signs(e, estimate) for e in estimates),
         "significance_changes": any(refit["significant"] != significant for refit in refits),
         "overturning_units": overturning,
         "refits": refits,
