@@ -965,3 +965,26 @@ def test_cli_outcome_error_names_the_column_and_row_once_quoted(tmp_path):
         in result.stderr
     ), result.stderr
     assert "''" not in result.stderr
+
+
+def test_cli_input_errors_speak_of_units_and_did(tmp_path):
+    from openpyxl import Workbook
+
+    runner = CliRunner()
+    blank = runner.invoke(cli, ["did", "-"], input="unit,period,outcome,treated\n,1,1,0\n")
+    assert blank.exit_code == 1
+    assert "its unit cell (column 'unit') is empty" in blank.stderr
+    assert "Fill in the unit name" in blank.stderr and "variant" not in blank.stderr
+
+    book = Workbook()
+    book.active.append(list(PANEL_ROLES))
+    book.active.append(["a", 1, 1.0, 0])
+    book.save(tmp_path / "panel.xlsx")
+    piped = runner.invoke(cli, ["did", "-"], input=(tmp_path / "panel.xlsx").read_bytes())
+    assert piped.exit_code == 1
+    assert "Pass the .xlsx file as INPUT (workbooks cannot be piped on stdin)" in piped.stderr
+    assert "--input-format" not in piped.stderr
+
+    missing = runner.invoke(cli, ["did"])
+    assert missing.exit_code == 2
+    assert "cat panel.csv | abwise did -" in missing.stderr and "analyze" not in missing.stderr
