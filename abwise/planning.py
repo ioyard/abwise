@@ -327,6 +327,11 @@ def _effect(
             f"{name} {mde:+g} puts the treatment rate at {p2:g}, outside (0, 1); "
             f"with baseline_rate {baseline_rate:g} it must be in {allowed}."
         )
+    if p2 == p1:
+        raise ValueError(
+            f"{name} {mde:+g} is too small to change baseline_rate {baseline_rate:g} in "
+            "floating point. Use a larger MDE."
+        )
     if abs(p2 - p1) < _MIN_PLANNABLE_CHANGE:
         raise ValueError(
             f"{name} {mde:+g} with baseline_rate {baseline_rate:g} changes the rate by "
