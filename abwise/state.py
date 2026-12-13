@@ -721,14 +721,25 @@ def _sign(value: float) -> int:
     return (value > 0) - (value < 0)
 
 
+def require_ledger(data: Any, path: str) -> None:
+    if not isinstance(data, dict):
+        raise StateError(
+            f"State file {path} is not an abwise state file: it must hold a JSON object."
+        )
+    if "state_schema_version" not in data:
+        raise StateError(
+            f"State file {path} is not an abwise state file (no state_schema_version); "
+            "delete it to start a new ledger, or pass the right file."
+        )
+
+
 def _validate(data: Any, path: str) -> None:
     """Raise ``StateError`` unless ``data`` has the shape this module reads and echoes."""
 
     def fail(msg: str) -> StateError:
         return StateError(f"State file {path} is not a usable abwise state file: {msg}")
 
-    if not isinstance(data, dict):
-        raise fail("it must hold a JSON object.")
+    require_ledger(data, path)
     version = data.get("state_schema_version")
     if version != STATE_SCHEMA_VERSION:
         raise fail(

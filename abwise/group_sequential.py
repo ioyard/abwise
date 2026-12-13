@@ -45,6 +45,7 @@ from .state import (
     _is_number,
     _is_str_list,
     _uses_cuped,
+    require_ledger,
 )
 
 if TYPE_CHECKING:
@@ -889,18 +890,20 @@ def _validate(data: Any, path: str) -> None:
     def fail(msg: str) -> StateError:
         return StateError(f"State file {path} is not a usable group-sequential state file: {msg}")
 
-    if not isinstance(data, dict):
-        raise fail("it must hold a JSON object.")
-    if data.get("method") == "bayesian":
+    require_ledger(data, path)
+    method = data.get("method")
+    if method == "bayesian":
         raise fail(
             "it records a bayesian test; analyze it with --method bayesian, or start a new "
             "state file."
         )
-    if data.get("method") != GROUP_SEQUENTIAL:
+    if method is None and "sequential_tau" in data:
         raise fail(
             "it records a sequential (mSPRT) test; analyze it with --method sequential, or "
             "start a new state file."
         )
+    if method is not None and method != GROUP_SEQUENTIAL:
+        raise fail(f'"method" is {method!r}, not "group-sequential"; start a new state file.')
     version = data.get("state_schema_version")
     if version != STATE_SCHEMA_VERSION:
         raise fail(
