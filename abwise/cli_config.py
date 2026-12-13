@@ -427,8 +427,6 @@ def _srm_reads_json(got: str) -> str:
 
 
 def load_srm_json(input_path: str) -> Any:
-    """Read ``srm`` input from a file or ``-``, naming CSV, a workbook or other text that is
-    not JSON instead of passing on the JSON decoder's 'Expecting value'."""
     try:
         raw = _read_stdin() if input_path == "-" else _read_text_file(input_path)
     except WorkbookInputError as exc:

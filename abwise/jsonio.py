@@ -13,7 +13,7 @@ _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 
 
 class WorkbookInputError(ValueError):
-    """An Excel workbook was read where CSV or JSON text was expected."""
+    pass
 
 
 def decode_utf8(data: bytes, *, piped: bool = False) -> str:
