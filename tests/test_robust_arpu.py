@@ -228,6 +228,29 @@ class RobustArpuIntegrationAndCliTests(unittest.TestCase):
             self.assertEqual(bad_conv.exit_code, 2, bad_conv.output)
             self.assertIn("row-level ARPU", bad_conv.output)
 
+    def test_a_cap_that_would_make_the_outcome_constant_is_refused(self):
+        # Issue #620: 0.5% of users pay, so the pooled 0.99 quantile is 0 and capping would
+        # turn every outcome into 0, reported as a clean null. The smallest quantile that keeps
+        # a spread is just above (k - 1) / (n - 1) = 1989 / 1999 for k = 1990 zeros of n = 2000.
+        runner = CliRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rare.csv"
+            rows = ["variant,revenue"]
+            rows += [f"control,{50 if i % 200 == 0 else 0}" for i in range(1000)]
+            rows += [f"treatment,{90 if i % 200 == 0 else 0}" for i in range(1000)]
+            path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            base = ["analyze", str(path), "--no-config", "--method", "fixed"]
+
+            refused = runner.invoke(cli, [*base, "--winsorize", "0.99"])
+            self.assertEqual(refused.exit_code, 1, refused.output)
+            self.assertIn("0.5%", refused.output)
+            self.assertIn("--winsorize 0.995", refused.output)
+
+            kept = runner.invoke(cli, [*base, "--winsorize", "0.995"])
+            self.assertEqual(kept.exit_code, 0, kept.output)
+            cap = json.loads(kept.stdout)["analysis_settings"]["input_interpretation"]
+            self.assertGreater(cap["winsorization"]["cap_value"], 0.0)
+
 
 # The 16-row CSV from issues #166 and #167.
 _ISSUE_CSV = (
