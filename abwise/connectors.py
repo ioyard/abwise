@@ -750,6 +750,34 @@ def _resolve_stratum_column(
     )
 
 
+def _reject_stratum_shift(
+    table: Table, stratum_col: str | None, slots: Sequence[tuple[str, str]]
+) -> None:
+    """Exit 2 when removing the stratum moved a column with no numbers into a numeric slot.
+
+    The other columns are read by position once the stratum is taken out, so pointing
+    ``--stratum-column`` at the variant or outcome column moves the real stratum into the
+    outcome slot, where the not-a-number error would blame a column that holds valid data.
+    """
+    if stratum_col is None or table.roles is not None:
+        return
+    cols = list(table.columns)
+    after = cols[cols.index(stratum_col) + 1 :]
+    for role, col in slots:
+        column = table.columns[col]
+        if col not in after or not isinstance(column, Factor):
+            continue
+        if any(parse_number(v) is not None for v in column.distinct if not is_blank(v)):
+            continue
+        raise UsageOptionError(
+            f"Stratum column '{stratum_col}' (column {cols.index(stratum_col) + 1}) is taken out "
+            f"before the other columns are read by position, so '{col}' lands in the {role} "
+            f"slot and holds no numbers. If '{col}' is the stratum, pass --stratum-column "
+            f"{shlex.quote(col)}; otherwise map the columns by header with --columns "
+            "role=header,... (see --help)."
+        )
+
+
 def _column_codes(table: Table, col_name: str) -> tuple[list[str], np.ndarray]:
     """Distinct non-empty stripped labels of ``col_name`` in first-seen order, plus row codes."""
     if col_name == next(iter(table.columns)):
@@ -1074,6 +1102,7 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
     variant_col = other_cols[0]
     num_col = other_cols[1]
     den_col = other_cols[2]
+    _reject_stratum_shift(table, stratum_col, [("numerator", num_col), ("denominator", den_col)])
     control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
     data_cols = [c for c in other_cols if c != control_col]
     if len(data_cols) != 3:
@@ -1448,6 +1477,7 @@ def _build_payload_from_row_level(
         raise ValueError("Row-level input requires at least 2 columns: variant name and outcome.")
     variant_col = other_cols[0]
     outcome_col = other_cols[1]
+    _reject_stratum_shift(table, stratum_col, [("outcome", outcome_col)])
     cov_cols = (
         []
         if covariate_column is None

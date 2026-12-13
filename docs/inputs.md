@@ -360,6 +360,7 @@ printf '{"method":"fixed","strata":[{"name":"mobile","variants":[{"name":"contro
   | abwise analyze -
 ```
 
+- The columns other than the stratum are read by position, so a `--stratum-column` that names the variant or outcome column moves a later column into a number slot. When that column holds no numbers (usually the real stratum), `analyze` exits `2` and names it.
 - `--stratum-column` is rejected on JSON inputs (use top-level `strata` instead) and cannot be combined with `--state`, `--covariate-column`, `--cuped-folds`, `--winsorize`, or `--bootstrap-samples` (exit code 2).
 - Every pair of strata gets an interaction contrast per treatment, so `strata × (strata − 1) / 2 × treatments` may not exceed 50,000 (at most 316 strata with one treatment, or 141 with five); more exits `1`. Merge strata into broader groups, and check that a `--stratum-column` holds a low-cardinality segment such as platform or country, not a unit ID.
 
