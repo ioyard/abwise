@@ -537,11 +537,6 @@ def _to_int(value: Any, field_name: str, row: int | None = None) -> int:
 
 
 def _exact_or_none(value: Any, field_name: str, row: int | None = None) -> Fraction | None:
-    """The exact value of a number cell, as ``_to_float_or_none`` accepts it.
-
-    A float keeps 53 bits, so ``9007199254740993`` and ``10.0000000000000001`` would round to
-    whole numbers. Counts are read from the cell's own digits instead.
-    """
     if _to_float_or_none(value, field_name, row) is None:
         return None
     return Fraction(value.strip() if isinstance(value, str) else value)
@@ -1866,7 +1861,7 @@ def _build_payload_from_aggregated(
             value = _exact_or_none(row.get(conversions_col), conversions_col, number)
             visitors = _exact_or_none(row.get(visitors_col), visitors_col, number)
             if value is None or visitors is None or visitors < 0 or visitors.denominator != 1:
-                continue  # parsing names the blank cell, the negative or the fractional count
+                continue
             if value.denominator != 1:
                 problem = f"holds {row.get(conversions_col)!r}, but conversions are whole counts"
             elif value > visitors:
