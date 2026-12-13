@@ -409,7 +409,7 @@ class HeadersNotFound(UsageOptionError):
     """Raised when headers that ``roles`` name are not in the file."""
 
     def __init__(self, missing: dict[str, str], available: list[str]) -> None:
-        self.missing = missing
+        self.header_by_role = missing
         self.available = available
         names = ", ".join(f"{name!r} ({role})" for role, name in missing.items())
         super().__init__(

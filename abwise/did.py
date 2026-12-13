@@ -117,7 +117,7 @@ def _and_list(words: Sequence[str]) -> str:
 
 def explain_missing_headers(exc: HeadersNotFound, mapped: Sequence[str]) -> str:
     """Say which panel headers are missing, telling defaulted roles from ``mapped`` ones."""
-    defaulted = [role for role in exc.missing if role not in mapped]
+    defaulted = [role for role in exc.header_by_role if role not in mapped]
     if not defaulted:
         return str(exc)
     example = ",".join(f"{role}=HEADER" for role in defaulted)
@@ -126,7 +126,7 @@ def explain_missing_headers(exc: HeadersNotFound, mapped: Sequence[str]) -> str:
         f"did reads columns named {_and_list(defaulted)} unless --columns maps them, and this "
         f"input {has}. Map them with --columns, e.g. --columns {example}."
     )
-    typos = [f"{name!r} ({role})" for role, name in exc.missing.items() if role in mapped]
+    typos = [f"{name!r} ({role})" for role, name in exc.header_by_role.items() if role in mapped]
     if typos:
         lacks = "a header the input lacks" if len(typos) == 1 else "headers the input lacks"
         message += f" --columns also names {lacks}: {', '.join(typos)}."
