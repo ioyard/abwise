@@ -858,6 +858,11 @@ def analyze(
 
     _reject_text_conflicts(text, output_path, report_path, validate_only)
     _reject_report_on_json_stdout(output_path, report_path)
+    if state_path == "-":
+        raise click.UsageError(
+            "--state needs a file path: abwise reads the look history from it and saves the "
+            "new look back, so '-' (stdin/stdout) cannot hold it."
+        )
     if force and state_path is None:
         raise click.UsageError("--force overrides --state checks, so it requires --state PATH.")
     input_path = _resolve_analyze_input(input_arg, input_opt)
