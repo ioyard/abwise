@@ -8,7 +8,7 @@ import shlex
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from fractions import Fraction
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -530,16 +530,16 @@ def _to_int(value: Any, field_name: str, row: int | None = None) -> int:
         )
     number = _exact_or_none(value, field_name, row)
     assert number is not None
-    if number.denominator != 1:
+    if number != number.to_integral_value():
         where = "" if row is None else f" in row {row}"
         raise ValueError(f"Column '{field_name}' must be a whole number{where}, got {value!r}.")
     return int(number)
 
 
-def _exact_or_none(value: Any, field_name: str, row: int | None = None) -> Fraction | None:
+def _exact_or_none(value: Any, field_name: str, row: int | None = None) -> Decimal | None:
     if _to_float_or_none(value, field_name, row) is None:
         return None
-    return Fraction(value.strip() if isinstance(value, str) else value)
+    return Decimal(value.strip() if isinstance(value, str) else value)
 
 
 def _to_float_or_none(value: Any, field_name: str, row: int | None = None) -> float | None:
@@ -1862,11 +1862,11 @@ def _build_payload_from_aggregated(
             visitors = _to_int(row.get(visitors_col), visitors_col, number)
             if value is None or visitors < 0:
                 continue
-            if value.denominator != 1:
+            if value != value.to_integral_value():
                 problem = f"holds {row.get(conversions_col)!r}, but conversions are whole counts"
             elif value > visitors:
                 problem = (
-                    f"holds {value} conversions but column '{visitors_col}' only "
+                    f"holds {int(value)} conversions but column '{visitors_col}' only "
                     f"{visitors} visitors, and conversions cannot exceed visitors. Count "
                     "visitors who converted, not conversion events"
                 )
