@@ -61,7 +61,6 @@ def _treated_flag(value: Any, where: str) -> bool:
     words = {**_TREATED_WORDS, **_UNTREATED_WORDS}
     if text in words:
         return words[text]
-    # Compare the exact decimal, not the float it rounds to (0.99999999999999999, 1e-400).
     try:
         exact = Decimal(text) if parse_number(text) is not None else None
     except ArithmeticError:  # an exponent beyond Decimal's range

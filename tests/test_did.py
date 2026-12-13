@@ -610,7 +610,6 @@ def test_bad_rows_are_rejected(change, message):
         build_panel(change(rows), HEADERS)
 
 
-# Each rounds to 0 or 1 as a float, but none of them is 0 or 1.
 @pytest.mark.parametrize(
     "token", ["0.99999999999999999", "1.0000000000000001", "1e-400", "1e-999999999999999999999"]
 )
