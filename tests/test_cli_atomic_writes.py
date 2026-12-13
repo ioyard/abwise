@@ -161,7 +161,6 @@ def test_writable_file_in_read_only_directory_is_still_written(tmp_path: Path) -
 
 @not_root
 def test_read_only_file_is_not_replaced(tmp_path: Path) -> None:
-    # The directory allows a rename over the file, but the file's own mode forbids writing it.
     target = existing(tmp_path / "out.json")
     target.chmod(0o444)
     try:

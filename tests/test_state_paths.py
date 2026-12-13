@@ -89,7 +89,6 @@ def test_a_state_file_that_cannot_be_replaced_atomically_is_not_written(
 @not_root
 @pytest.mark.parametrize("method", list(METHODS))
 def test_a_read_only_state_file_exits_1_and_writes_nothing(tmp_path: Path, method: str) -> None:
-    # A read-only ledger freezes an experiment: a scheduled run must not append to it (#604).
     state = tmp_path / "s.json"
     assert look(1, method, state).exit_code == 0
     before = state.read_bytes()
