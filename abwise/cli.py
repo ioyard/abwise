@@ -43,6 +43,7 @@ from .cli_config import (
     _parse_rope_option,
     _read_stdin,
     _read_text_file,
+    _reject_aa_under_group_sequential,
     _resolve_analyze_input,
     _resolve_input,
     _validate_analyze_method_flags,
@@ -814,6 +815,8 @@ def analyze(
                 "it runs no inference, so it makes no recommendation."
             )
     if aa:
+        if method == "group-sequential":
+            _reject_aa_under_group_sequential(f"--method {method}")
         aa_conflicts: list[str] = []
         if state_path is not None:
             aa_conflicts.append("--state")
@@ -972,9 +975,11 @@ def analyze(
         "expected_split": parsed_expected_split,
     }
 
-    def check_method_flags(effective_method: str) -> None:
+    def check_method_flags(effective_method: str, method_source: str) -> None:
         _validate_analyze_method_flags(
             effective_method=effective_method,
+            method_source=method_source,
+            aa=aa,
             sequential_tau=sequential_tau,
             prob_threshold=prob_threshold,
             max_expected_loss=max_expected_loss,
@@ -1001,7 +1006,7 @@ def analyze(
     if method is not None:
         # --method wins over the input and [tool.abwise], so a flag conflict with it exits 2
         # before reading the input could fail first.
-        check_method_flags(method)
+        check_method_flags(method, f"--method {method}")
         if non_inferiority_margin is not None:
             from .parsing import non_inferiority_conflict
 
@@ -1042,7 +1047,14 @@ def analyze(
 
     # _load_analysis_payload exits 2 unless --method, the JSON or [tool.abwise] gave a method.
     effective_method = str(input_payload["method"])
-    check_method_flags(effective_method)
+    if method is not None:
+        method_source = f"--method {method}"
+    elif config_payload.get("method") == effective_method:
+        method_source = f'method = "{effective_method}" in [tool.abwise]'
+    else:
+        source = "stdin" if input_path == "-" else input_path
+        method_source = f'"method": "{effective_method}" in the input {source}'
+    check_method_flags(effective_method, method_source)
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 

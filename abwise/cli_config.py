@@ -12,7 +12,7 @@ import tomllib
 from collections.abc import Callable, Sequence
 from difflib import get_close_matches
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import click
 
@@ -1041,6 +1041,13 @@ def _cli_stratum_flag(stratum_column: str | None, columns: str | None) -> str | 
     return None
 
 
+def _reject_aa_under_group_sequential(method_source: str) -> NoReturn:
+    raise click.UsageError(
+        f"--aa does not apply to group-sequential (set by {method_source}): its looks need "
+        "--state, which --aa cannot use. Run the A/A check with --method fixed or sequential."
+    )
+
+
 def _validate_analyze_method_flags(
     *,
     effective_method: str,
@@ -1065,7 +1072,11 @@ def _validate_analyze_method_flags(
     relative_rope: str | None = None,
     primary_metric: str | None = None,
     stratum_flag: str | None = None,
+    method_source: str,
+    aa: bool,
 ) -> None:
+    if aa and effective_method == "group-sequential":
+        _reject_aa_under_group_sequential(method_source)
     if sequential_tau is not None and effective_method != "sequential":
         raise click.UsageError(
             f"--sequential-tau only applies to --method sequential, not --method {effective_method}."
