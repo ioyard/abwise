@@ -610,6 +610,30 @@ def test_bad_rows_are_rejected(change, message):
         build_panel(change(rows), HEADERS)
 
 
+@pytest.mark.parametrize(
+    "token", ["0.99999999999999999", "1.0000000000000001", "1e-400", "1e-999999999999999999999"]
+)
+def test_treated_that_only_rounds_to_binary_is_rejected(token):
+    rows = _rows(_geo(np.random.default_rng(6)))
+    with pytest.raises(ValueError, match="'treated' must be 0 or 1"):
+        build_panel([{**rows[0], "treated": token}, *rows[1:]], HEADERS)
+
+
+@pytest.mark.parametrize(
+    ("one", "zero"),
+    [
+        ("1.000", "0.0"),
+        ("1e0", "-0"),
+        (" 10e-1 ", "0e-400"),
+        ("1", "-0.0e10000000000000000000"),
+    ],
+)
+def test_treated_written_as_an_exact_decimal_is_accepted(one, zero):
+    panel = _geo(np.random.default_rng(6))
+    rows = [{**r, "treated": one if r["treated"] else zero} for r in _rows(panel)]
+    assert np.array_equal(build_panel(rows, HEADERS).treated, panel.treated)
+
+
 def _design_error(treated: list[list[int]], message: str) -> None:
     d = np.array(treated, dtype=bool)
     y = np.random.default_rng(0).standard_normal(d.shape)
