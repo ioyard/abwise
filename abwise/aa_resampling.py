@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from .connectors import _column_codes
+from .decision import _is_bayesian_aa_flagged
 from .models import AnalysisInput, AnalysisResult, ComparisonResult
 from .parsing import DEFAULT_RANDOM_SEED, _uses_random_seed, resolve_expected_proportions
 from .table import Table
@@ -143,8 +144,8 @@ def ks_below_uniform(p_values: np.ndarray) -> tuple[float, float]:
 def null_p_value(comp: ComparisonResult) -> float:
     """The comparison's unadjusted p-value; for Bayesian ones, ``2 * min(P, 1 - P)``.
 
-    With ``P`` the probability that the treatment beats control, ``2 * min(P, 1 - P) <= alpha``
-    is the rule single-run ``--aa`` flags a Bayesian comparison by. That posterior tail is not
+    With ``P`` the probability that the treatment beats control, single-run ``--aa`` flags a
+    Bayesian comparison by ``decision._is_bayesian_aa_flagged`` on this tail. It is not
     a frequentist p-value in general (small or sparse arms can push it below uniform), which
     is what resampling it measures.
     """
@@ -158,6 +159,13 @@ def null_p_value(comp: ComparisonResult) -> float:
     if p is None:
         raise ValueError(f"The comparison of {comp.treatment} has no p-value to resample.")
     return p
+
+
+def null_rejected(comp: ComparisonResult, alpha: float) -> bool:
+    """Whether a resample counts this comparison as a false positive at ``alpha``."""
+    if comp.probability_beats_control is not None:
+        return _is_bayesian_aa_flagged(comp, alpha)
+    return null_p_value(comp) <= alpha
 
 
 def _binomial_tails(successes: int, trials: int, p: float) -> tuple[float, float]:
@@ -188,10 +196,10 @@ def holm_rejections(p_values: Sequence[float], level: float) -> list[bool]:
 
 
 def _summarize_comparison(
-    treatment: str, control: str, p_values: np.ndarray, alpha: float
+    treatment: str, control: str, p_values: np.ndarray, rejected: np.ndarray, alpha: float
 ) -> dict[str, Any]:
     n = int(p_values.size)
-    hits = int(np.count_nonzero(p_values <= alpha))
+    hits = int(np.count_nonzero(rejected))
     ci_low, ci_high = wilson_interval(hits, n)
     upper, lower = _binomial_tails(hits, n, alpha)
     quantiles = np.quantile(p_values, P_VALUE_QUANTILES)
@@ -317,6 +325,7 @@ def resample_aa(
     control = next(v.name for v in inp.variants if v.is_control)
     treatments = [v.name for v in inp.variants if not v.is_control]
     p_values = np.empty((resamples, len(treatments)))
+    rejected = np.empty((resamples, len(treatments)), dtype=bool)
     flagged = 0
     for i in range(resamples):
         order = rng.permutation(table.n_rows)
@@ -328,12 +337,14 @@ def resample_aa(
             Table(columns, table.n_rows, table.roles, table.row_numbers), analysis_seeds[i]
         )
         by_treatment = {c.treatment: c for c in result.comparisons}
-        p_values[i] = [null_p_value(by_treatment[t]) for t in treatments]
+        comps = [by_treatment[t] for t in treatments]
+        p_values[i] = [null_p_value(c) for c in comps]
+        rejected[i] = [null_rejected(c, inp.alpha) for c in comps]
         assert result.aa_check is not None
         flagged += not result.aa_check["null_preserved"]
 
     comparisons = [
-        _summarize_comparison(t, control, p_values[:, j], inp.alpha)
+        _summarize_comparison(t, control, p_values[:, j], rejected[:, j], inp.alpha)
         for j, t in enumerate(treatments)
     ]
     inflated = holm_rejections([c["inflation_p_value"] for c in comparisons], VERDICT_LEVEL)

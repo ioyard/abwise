@@ -31,6 +31,7 @@ from abwise.aa_resampling import (
 )
 from abwise.cli import cli
 from abwise.cli_config import _load_analysis_payload
+from abwise.decision import evaluate_aa_check
 from abwise.engine import analyze, parse_payload
 from abwise.schemas import get_schema
 
@@ -239,6 +240,25 @@ def test_bayesian_two_sided_tail_is_near_alpha(tmp_path):
     [comp] = resampling["comparisons"]
     assert comp["ci_low"] <= 0.05 <= comp["ci_high"]
     assert resampling["flagged_resamples"] == comp["false_positives"]
+
+
+@pytest.mark.parametrize("wins", [975, 25])
+def test_bayesian_tail_exactly_at_alpha_counts_as_false_positive(tmp_path, wins):
+    """``wins`` of 1,000 draws beat control: a two-sided tail of exactly alpha = 0.05."""
+    inp, rows, build, seed = _load(_conversion_csv(tmp_path), method="bayesian", samples=1000)
+
+    def at_cutoff(table, seed):
+        payload = split_resample_seed({**build(table), "random_seed": seed})[0]
+        result = analyze(parse_payload(payload), aa_mode=True)
+        result.comparisons = [
+            replace(c, probability_beats_control=wins / 1000) for c in result.comparisons
+        ]
+        result.aa_check = evaluate_aa_check(result, inp)
+        return result
+
+    summary = resample_aa(rows, at_cutoff, inp, resamples=100, seed=seed)
+    [comp] = summary["comparisons"]
+    assert summary["flagged_resamples"] == comp["false_positives"] == 100
 
 
 # --- Reproducibility and the real-assignment analysis ------------------------------------
