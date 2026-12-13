@@ -291,6 +291,23 @@ class AnalyzeErrorTests(TmpDirCase):
         )
         self.assertIn("cannot exceed visitors", result.output)
 
+    def test_blank_experiment_name_is_rejected(self):
+        for name, text in (("in.json", json.dumps(BASE_PAYLOAD)), ("in.csv", CSV_BASIC)):
+            for blank in ("", "  "):
+                with self.subTest(input=name, experiment_name=blank):
+                    result = self.analyze_error(
+                        name, text, extra=("--method", "fixed", "--experiment-name", blank)
+                    )
+                    self.assertIn("--experiment-name must be a non-empty string", result.output)
+
+    def test_experiment_name_is_stripped(self):
+        src = self.write("in.csv", CSV_BASIC)
+        result = self.run_cli(
+            ["analyze", "--input", src, "--method", "fixed", "--experiment-name", " checkout "]
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(json.loads(result.stdout)["experiment_name"], "checkout")
+
     def test_json_array_instead_of_object(self):
         # Regression (was a bug): abwise/cli.py _deep_merge(input_payload, defaults) raises an uncaught
         # TypeError for a top-level JSON array; expected a clean "Input must be a JSON
