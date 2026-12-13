@@ -1,9 +1,3 @@
-"""A variant on several rows of an aggregated table must not be "fixed" by summing (issue #477).
-
-Per-day rows of distinct users double-count anyone who returns on a second day, so the
-error tells the user not to sum and how to get one row per variant instead.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

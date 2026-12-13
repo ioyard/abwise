@@ -1757,7 +1757,6 @@ def _build_payload_from_row_level(
 
 
 def _repeated_rows_help(stratified: bool) -> str:
-    """Advice for repeated rows that never suggests summing them, which double-counts users."""
     stratum = "" if stratified else ", or pass a segment column as --stratum-column"
     return (
         "If these are per-day or per-segment rows, do not sum them. A user seen on two days "
