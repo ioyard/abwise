@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shlex
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -139,6 +140,14 @@ def _locked(path: str) -> Iterator[None]:
 
 class StateError(ValueError):
     """A state file that cannot be used, or a look that breaks it (exit code 1)."""
+
+
+def name_hint(recorded: str) -> str:
+    """The fix for a look whose experiment_name differs from the state file's."""
+    return (
+        "CSV and XLSX inputs are named after the file; "
+        f"pass --experiment-name {shlex.quote(recorded)}"
+    )
 
 
 class TauPins:
@@ -318,12 +327,18 @@ class LookHistory:
         mismatches = self._config_mismatches(inp, correction) + self._count_mismatches(inp)
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
+            # A renamed look only needs its name back: --force would flag every later look.
+            renamed = all(m.startswith("experiment_name:") for m in mismatches)
             raise StateError(
                 f"This look does not continue the sequential experiment in {self.path} "
                 f"(look {self.look_number}):\n{listed}\n"
                 "Every look must re-analyze the cumulative data of the same experiment with "
-                "the same settings, or the always-valid error guarantee no longer holds. Pass "
-                "--force to record the look anyway (flagged state_mismatch)."
+                "the same settings, or the always-valid error guarantee no longer holds."
+                + (
+                    ""
+                    if renamed
+                    else " Pass --force to record the look anyway (flagged state_mismatch)."
+                )
             )
         self.mismatches = mismatches
         self.forced = bool(mismatches)
@@ -343,11 +358,7 @@ class LookHistory:
         for field in _CONFIG_FIELDS:
             before = self._data[field]
             if now[field] != before:
-                hint = (
-                    " (CSV and XLSX inputs are named after the file; pass --experiment-name)"
-                    if field == "experiment_name"
-                    else ""
-                )
+                hint = f" ({name_hint(before)})" if field == "experiment_name" else ""
                 out.append(f"{field}: {before!r} in the state file, {now[field]!r} now{hint}")
         # Absent in files written without CUPED, or before these settings were recorded.
         before, current = self._data.get("cuped_settings"), _cuped_settings(inp)
