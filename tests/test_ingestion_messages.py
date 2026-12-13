@@ -181,6 +181,14 @@ def test_csv_read_as_json_is_named(tmp_path, args, stdin):
     )
 
 
+def test_quoted_header_csv_read_as_json_is_named(tmp_path):
+    quoted = '"variant","visitors","conversions"\n"control",100,10\n'
+    code, err = run(tmp_path, quoted, name="in.json")
+    assert code == 1
+    assert "which looks like CSV" in err
+    assert "Extra data" not in err
+
+
 def test_invalid_json_that_is_not_csv_keeps_the_parser_error(tmp_path):
     code, err = run(tmp_path, '{"variants": [', name="in.json")
     assert code == 1
