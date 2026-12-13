@@ -1754,7 +1754,6 @@ def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
             f"the result rests on one unit: without {overturning[0]} the estimate {change}"
         )
     else:
-        # Each unit overturns the result on its own refit, so they are alternatives, not a set.
         either = f"{', '.join(overturning[:-1])} or {overturning[-1]}" if overturning else ""
         influential = (
             f"the result is fragile: without any one of {either} the estimate {change}, "

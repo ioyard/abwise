@@ -470,8 +470,6 @@ def test_a_significant_result_that_rests_on_one_unit_is_flagged():
 
 
 def test_several_units_that_each_overturn_the_result_are_named_as_alternatives():
-    # #606: each listed unit overturns the result on its own refit, so the report must not
-    # say the result rests on one unit and then name four.
     outcome = np.array(
         [
             [77.8013, 75.3834, 76.7672, 75.6223],
