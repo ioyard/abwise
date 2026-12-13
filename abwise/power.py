@@ -323,7 +323,9 @@ def power_analysis(
                 if n_per_variant is not None
                 else f"{resolved_n_total:,} total users ({n_by_variant})"
             )
-            up_to = f"difference up to {max_mde:g}" if absolute else f"lift up to {max_mde:+.0%}"
+            up_to = (
+                f"difference up to {max_mde:g}" if absolute else f"lift up to {max_mde * 100:+.4g}%"
+            )
             raise ValueError(
                 f"No {up_to} reaches power {power:.0%} with {size_desc}; increase the sample size."
             )
