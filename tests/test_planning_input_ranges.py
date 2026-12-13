@@ -84,7 +84,8 @@ def test_extreme_baseline_mean_plans_like_any_other_unit():
 
 
 def test_power_mde_solve_explains_a_baseline_with_no_room_to_rise():
-    result = _run([*POWER, "--baseline-rate", "0.999999"])
+    # The largest float below 1: no treatment rate lies strictly between it and 1.
+    result = _run([*POWER, "--baseline-rate", "0.9999999999999999"])
     _assert_clean_failure(result, "no room for a positive lift")
 
 

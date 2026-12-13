@@ -5,8 +5,9 @@ from typing import Any
 import numpy as np
 import pytest
 from click.testing import CliRunner
+from scipy.optimize import brentq
 from statsmodels.stats.power import NormalIndPower
-from statsmodels.stats.proportion import proportions_ztest
+from statsmodels.stats.proportion import power_proportions_2indep, proportions_ztest
 
 from abwise.cli import cli
 from abwise.planning import (
@@ -79,6 +80,30 @@ def test_round_trips_with_duration(plan, kwargs, method, metric):
     mde = power_analysis(metric=metric, method=method, n_per_variant=n, power=0.8, **kwargs)
     assert mde.relative_mde == pytest.approx(0.1, rel=0.01)
     assert mde.power == pytest.approx(0.8, abs=1e-6)
+
+
+def test_conversion_mde_near_a_rate_of_one_matches_statsmodels():
+    # #457: the lift search stopped at a treatment rate of 1 - 1e-6, so this MDE was rejected.
+    baseline, n = 0.9999995, 10**9
+    res = power_analysis(
+        metric="conversion_rate", method="fixed", n_per_variant=n, power=0.8,
+        baseline_rate=baseline,
+    )  # fmt: skip
+    expected = brentq(
+        lambda d: power_proportions_2indep(d, baseline, n, return_results=False) - 0.8,
+        0.0, 1e-7, xtol=1e-16,
+    )  # fmt: skip
+    assert res.absolute_mde == pytest.approx(expected, rel=1e-6)
+    assert res.power == pytest.approx(0.8, abs=1e-6)
+
+
+def test_sequential_conversion_mde_near_a_rate_of_one_solves():
+    res = power_analysis(
+        metric="conversion_rate", method="sequential", n_per_variant=10**9, power=0.8,
+        baseline_rate=0.9999995,
+    )  # fmt: skip
+    assert res.power == pytest.approx(0.8, abs=1e-6)
+    assert 0.9999995 + res.absolute_mde < 1
 
 
 def test_bonferroni_lowers_power_for_more_variants():
