@@ -184,6 +184,18 @@ class RowRatioMomentsPayload:
     strata: dict[str, dict[str, tuple[float, float, float]]]
 
 
+@dataclass(frozen=True)
+class RowWinsorization:
+    """Internal carrier for the ``--winsorize`` capping a row-level connector applied.
+
+    Instantiated only by row-level connectors, never by JSON deserialization, so a ``--state``
+    file records the capping that happened, not an ``input_interpretation`` the input claims.
+    """
+
+    quantile: float
+    covariates: bool
+
+
 @dataclass
 class AnalysisInput:
     experiment_name: str
@@ -214,6 +226,7 @@ class AnalysisInput:
     strata: list[StratumInput] = field(default_factory=list)
     covariate_names: list[str] | None = None
     cross_fit_cuped: CrossFitCupedPayload | None = None
+    winsorization: RowWinsorization | None = None
     cuped_row_moments: RowCupedMomentsPayload | None = None
 
 

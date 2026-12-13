@@ -64,6 +64,7 @@ _REQUIRED = (
     "looks",
 )
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
+_WINSORIZATION_FIELDS = ("quantile", "covariates")
 _LOOK_FIELDS = (
     "look_number",
     "timestamp",
@@ -353,6 +354,13 @@ class LookHistory:
             added = _new_missing_indicators(before, current, inp)
             if _cuped_changed(before, _without_covariates(current, added)):
                 out.append(f"cuped_settings: {before!r} in the state file, {current!r} now")
+        if "winsorization" in self._data:
+            before, current = self._data["winsorization"], _winsorization(inp)
+            if before != current:
+                out.append(
+                    f"winsorization: {_describe_winsorization(before)} in the state file, "
+                    f"{_describe_winsorization(current)} now"
+                )
         treatments = [v.name for v in inp.variants if not v.is_control]
         changed = treatments_mismatch(self._data["treatments"], inp)
         if changed:
@@ -547,6 +555,7 @@ class LookHistory:
                 "correction": correction,
                 "control_variant": result.control_variant,
                 "cuped": _uses_cuped(inp),
+                "winsorization": _winsorization(inp),
                 "treatments": [c.treatment for c in result.comparisons],
                 "sequential_tau": {},
                 "sequential_tau_explicit": [],
@@ -685,6 +694,38 @@ def _cuped_settings(inp: AnalysisInput) -> dict[str, Any] | None:
     }
 
 
+def _winsorization(inp: AnalysisInput) -> dict[str, Any] | None:
+    applied = inp.winsorization
+    if applied is None:
+        return None
+    return {"quantile": applied.quantile, "covariates": applied.covariates}
+
+
+def _describe_winsorization(settings: dict[str, Any] | None) -> str:
+    if settings is None:
+        return "no --winsorize"
+    covariates = " --winsorize-covariates" if settings["covariates"] else ""
+    return f"--winsorize {settings['quantile']}{covariates}"
+
+
+def _winsorization_problem(data: dict[str, Any]) -> str | None:
+    settings = data.get("winsorization")
+    if settings is None:
+        return None
+    if (
+        not isinstance(settings, dict)
+        or set(settings) != set(_WINSORIZATION_FIELDS)
+        or not _is_number(settings["quantile"])
+        or not 0.5 < settings["quantile"] < 1
+        or not isinstance(settings["covariates"], bool)
+    ):
+        return (
+            "winsorization must be null or an object with a quantile between 0.5 and 1 and "
+            "covariates true or false."
+        )
+    return None
+
+
 def _cuped_changed(before: dict[str, Any], current: dict[str, Any]) -> bool:
     """Whether two looks' CUPED settings differ; unnamed covariates (JSON input) match any name."""
     unnamed = before["covariates"] is None or current["covariates"] is None
@@ -768,6 +809,9 @@ def _validate(data: Any, path: str) -> None:
         not isinstance(settings, dict) or set(settings) != set(_CUPED_SETTINGS_FIELDS)
     ):
         raise fail(f"cuped_settings must have exactly {', '.join(_CUPED_SETTINGS_FIELDS)}.")
+    winsorization = _winsorization_problem(data)
+    if winsorization:
+        raise fail(winsorization)
     if not _is_str_list(data["treatments"]) or not data["treatments"]:
         raise fail("treatments must be a non-empty list of variant names.")
     taus: Any = data["sequential_tau"]

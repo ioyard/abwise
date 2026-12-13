@@ -21,6 +21,7 @@ from .models import (
     RowArpuMomentsPayload,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
+    RowWinsorization,
 )
 from .stats import (
     MAX_BOOTSTRAP_DRAWS,
@@ -1600,6 +1601,9 @@ def _build_payload_from_row_level(
                     cov_mats, cov_cols, winsorize
                 )
             extra_interpretation["winsorization"] = winsor_diag
+            extra_interpretation["_winsorization"] = RowWinsorization(
+                winsor_diag["quantile"], winsorize_covariates
+            )
         else:
             arrays = raw_arrays
         if cov_mats and missing_indicator:
