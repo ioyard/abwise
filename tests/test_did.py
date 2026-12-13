@@ -521,8 +521,6 @@ def test_a_move_to_or_from_zero_is_not_a_sign_change():
 
 @pytest.mark.parametrize("scale", [1.0, 1e-200])
 def test_a_sign_change_is_found_at_any_scale(scale):
-    # #463: the untreated units do not change, and the treated changes 5, -1, -2 average 2/3;
-    # without the first it is -3/2. At 1e-200 the product of the two underflows to -0.0.
     change = np.array([5.0, -1.0, -2.0, 0.0, 0.0]) * scale
     treated = np.zeros((5, 2), dtype=bool)
     treated[:3, 1] = True

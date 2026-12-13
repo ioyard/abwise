@@ -564,7 +564,6 @@ def _inference(fit: _Fit, alpha: float) -> dict[str, Any]:
 
 
 def _opposite_signs(a: float, b: float) -> bool:
-    """Whether ``a`` and ``b`` are nonzero with opposite signs; ``a * b < 0`` underflows (#463)."""
     return a < 0.0 < b or b < 0.0 < a
 
 
