@@ -131,7 +131,6 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertEqual((settings["samples"], settings["random_seed"]), (None, None))
 
     def test_method_flag_overrides_non_string_file_method(self):
-        # #462: an array or object method crashed with "unhashable type".
         for file_method in ([], {}, ["fixed"]):
             with self.subTest(file_method=file_method):
                 src = self.dir / "in.json"
