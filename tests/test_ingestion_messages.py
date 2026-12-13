@@ -188,7 +188,6 @@ JSON_INPUTS = {
 @pytest.mark.parametrize("command", sorted(JSON_INPUTS))
 @pytest.mark.parametrize("via_stdin", [False, True])
 def test_json_input_encoding_is_named(tmp_path, command, via_stdin):
-    """JSON files and piped JSON get the named encoding messages CSV gets (#585)."""
     text, args = JSON_INPUTS[command]
     path = tmp_path / "in.json"
     for data, phrase in [
@@ -207,7 +206,6 @@ def test_json_input_encoding_is_named(tmp_path, command, via_stdin):
 
 
 def test_workbook_read_as_json_is_named(tmp_path):
-    """An .xlsx forced to --input-format json gets the workbook message, as with csv (#585)."""
     book = tmp_path / "book.xlsx"
     book.write_bytes(b"PK\x03\x04" + b"\0" * 64)
     for fmt in ["json", "csv"]:
