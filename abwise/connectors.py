@@ -203,7 +203,12 @@ def read_table(
         return _read_csv_lines(io.StringIO(text, newline=""), roles, variants=variants)
 
     if suffix in {".xlsx", ".xlsm"}:
-        rows = _read_sheet_rows(path, sheet)
+        title, rows = _read_sheet_rows(path, sheet)
+        mapped = None
+        if roles is not None and rows:
+            names = set(roles.values())
+            mapped = [i for i, h in enumerate(rows[0]) if h is not None and str(h).strip() in names]
+        _reject_uncached_formulas(path, title, rows, mapped)
         _check_header_row(rows, positional=roles is None)
         if len(rows) < 2:
             return []
@@ -258,8 +263,8 @@ def _reject_non_csv(text: str) -> None:
                 )
 
 
-def _read_sheet_rows(path: str, sheet: str | None) -> list[tuple[Any, ...]]:
-    """Every row of one sheet of an .xlsx/.xlsm workbook, empty rows included.
+def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any, ...]]]:
+    """The title and every row of one sheet of an .xlsx/.xlsm workbook, empty rows included.
 
     A path that cannot be opened raises ``OSError``, as for CSV. A file that opens but cannot
     be parsed as a workbook raises ``ValueError``.
@@ -290,14 +295,22 @@ def _read_sheet_rows(path: str, sheet: str | None) -> list[tuple[Any, ...]]:
             f"Workbook has {len(sheets)} sheets with data: "
             f"{', '.join(ws.title for ws in sheets)}. Pass --sheet to choose one."
         )
+    return sheets[0].title, rows
+
+
+def _reject_uncached_formulas(
+    path: str, title: str, rows: list[tuple[Any, ...]], body_columns: Sequence[int] | None
+) -> None:
+    def gaps(r: int, values: tuple[Any, ...]) -> list[int]:
+        if all(map(is_blank, values)):
+            return []
+        is_header = r == 0
+        read = range(len(values)) if is_header or body_columns is None else body_columns
+        return [c for c in read if c < len(values) and values[c] is None]
+
     # A formula saved without its result reads as an empty cell, so look for one behind gaps.
-    if any(None in row and not all(map(is_blank, row)) for row in rows):
-        _reject_uncached_formulas(path, sheets[0].title, rows)
-    return rows
-
-
-def _reject_uncached_formulas(path: str, title: str, rows: list[tuple[Any, ...]]) -> None:
-    """Raise if an empty cell in a row with data is a formula with no saved result."""
+    if not any(gaps(r, values) for r, values in enumerate(rows)):
+        return
     from openpyxl import load_workbook
     from openpyxl.utils import get_column_letter
 
@@ -306,11 +319,9 @@ def _reject_uncached_formulas(path: str, title: str, rows: list[tuple[Any, ...]]
         wb = load_workbook(filename=f, read_only=True, data_only=False)
         try:
             for r, (values, cells) in enumerate(zip(rows, wb[title].iter_rows(), strict=False)):
-                if None not in values or all(map(is_blank, values)):
-                    continue
-                for c, (value, cell) in enumerate(zip(values, cells, strict=False)):
-                    if value is None and cell.data_type == "f":
-                        found = f"{get_column_letter(c + 1)}{r + 1}", cell.value
+                for c in gaps(r, values):
+                    if c < len(cells) and cells[c].data_type == "f":
+                        found = f"{get_column_letter(c + 1)}{r + 1}", cells[c].value
                         break
                 if found:
                     break
