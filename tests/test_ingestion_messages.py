@@ -113,6 +113,13 @@ def test_one_wide_row_is_not_called_a_title(tmp_path, csv):
     assert "title" not in err
 
 
+def test_blank_first_line_is_an_error_not_a_crash(tmp_path):
+    code, err = run(tmp_path, "\n" + AGG)
+    assert code == 1
+    assert "line 2 has 3 cells but the header has 0" in err
+    assert "Traceback" not in err
+
+
 @pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le"])
 @pytest.mark.parametrize("via_stdin", [False, True])
 def test_utf16_input_is_named(tmp_path, via_stdin, encoding):
