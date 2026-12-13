@@ -144,8 +144,8 @@ def ks_below_uniform(p_values: np.ndarray) -> tuple[float, float]:
 def null_p_value(comp: ComparisonResult) -> float:
     """The comparison's unadjusted p-value; for Bayesian ones, ``2 * min(P, 1 - P)``.
 
-    With ``P`` the probability that the treatment beats control, ``2 * min(P, 1 - P) <= alpha``
-    is the rule single-run ``--aa`` flags a Bayesian comparison by. That posterior tail is not
+    With ``P`` the probability that the treatment beats control, single-run ``--aa`` flags a
+    Bayesian comparison by ``decision._is_bayesian_aa_flagged`` on this tail. It is not
     a frequentist p-value in general (small or sparse arms can push it below uniform), which
     is what resampling it measures.
     """
