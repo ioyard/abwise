@@ -12,7 +12,7 @@ import tomllib
 from collections.abc import Callable, Sequence
 from difflib import get_close_matches
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import click
 
@@ -1044,6 +1044,13 @@ def _cli_stratum_flag(stratum_column: str | None, columns: str | None) -> str | 
     return None
 
 
+def _reject_aa_under_group_sequential(method_source: str) -> NoReturn:
+    raise click.UsageError(
+        f"--aa does not apply to group-sequential (set by {method_source}): its looks need "
+        "--state, which --aa cannot use. Run the A/A check with --method fixed or sequential."
+    )
+
+
 def _validate_analyze_method_flags(
     *,
     effective_method: str,
@@ -1072,25 +1079,7 @@ def _validate_analyze_method_flags(
     aa: bool,
 ) -> None:
     if aa and effective_method == "group-sequential":
-        raise click.UsageError(
-            f"--aa does not apply to group-sequential (set by {method_source}): its looks need "
-            "--state, which --aa cannot use. Run the A/A check with --method fixed or sequential."
-        )
-    if aa:
-        aa_conflicts = [
-            flag
-            for flag, given in (
-                ("--state", state_path is not None),
-                ("--force", force),
-                ("--recommend" if recommend else "--no-recommend", recommend is not None),
-                ("--prob-threshold", prob_threshold is not None),
-                ("--max-expected-loss", max_expected_loss is not None),
-                ("--max-relative-expected-loss", max_relative_expected_loss is not None),
-            )
-            if given
-        ]
-        if aa_conflicts:
-            raise click.UsageError(f"--aa cannot be combined with {', '.join(aa_conflicts)}.")
+        _reject_aa_under_group_sequential(method_source)
     if sequential_tau is not None and effective_method != "sequential":
         raise click.UsageError(
             f"--sequential-tau only applies to --method sequential, not --method {effective_method}."

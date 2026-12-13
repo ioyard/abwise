@@ -401,7 +401,7 @@ printf 'variant,visitors,conversions\ncontrol,20000,800\ntreatment,20000,805\n' 
   - `aa_check.passed`: `true` when `srm_passed`, `srm_failed_strata` is empty, `null_preserved`, `covariate_balanced` is not `false`, `unit_checks_passed` is not `false`, and neither `covariate_leakage_suspected` (see [Covariate leakage check](#covariate-leakage-check)) nor `blank_outcome_imbalance` (differential blank outcome rates across arms at `p < 0.001`) is in `risk_flags`.
 - **Failure handling:** when `aa_check.passed` is `false`, `aa_validation_failed` is added to `risk_flags`. The command still exits `0` on valid input (consistent with `abwise srm`), so inspect `aa_check.passed`.
 - **Disabled recommendations and incompatible flags:** `--aa` forces `recommendation` to `null` (even if the input JSON or `pyproject.toml` enabled `decision_policy`), and exits `2` if combined with `--validate-only`, `--state`, `--force`, `--recommend` / `--no-recommend`, `--prob-threshold`, `--max-expected-loss`, or `--max-relative-expected-loss`.
-- **Not for group-sequential:** each group-sequential look needs `--state`, which `--aa` cannot use, so `--aa` exits `2` under `--method group-sequential`, whether the method comes from the flag, the input JSON or `[tool.ablift]`. Run the A/A check with `--method fixed` or `sequential`; `--method` overrides the other two.
+- **Not for group-sequential:** each group-sequential look needs `--state`, which `--aa` cannot use, so `--aa` exits `2` under `--method group-sequential`, whether the method comes from the flag, the input JSON or `[tool.abwise]`. Run the A/A check with `--method fixed` or `sequential`; `--method` overrides the other two.
 
 ### Repeated A/A resampling (`--aa-resamples N`)
 

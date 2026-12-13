@@ -42,6 +42,7 @@ from .cli_config import (
     _parse_prior_nig_option,
     _parse_rope_option,
     _read_stdin,
+    _reject_aa_under_group_sequential,
     _resolve_analyze_input,
     _resolve_input,
     _validate_analyze_method_flags,
@@ -811,6 +812,24 @@ def analyze(
                 f"--validate-only cannot be combined with {', '.join(wants_recommendation)}: "
                 "it runs no inference, so it makes no recommendation."
             )
+    if aa:
+        if method == "group-sequential":
+            _reject_aa_under_group_sequential(f"--method {method}")
+        aa_conflicts: list[str] = []
+        if state_path is not None:
+            aa_conflicts.append("--state")
+        if force:
+            aa_conflicts.append("--force")
+        if recommend is not None:
+            aa_conflicts.append("--recommend" if recommend else "--no-recommend")
+        if prob_threshold is not None:
+            aa_conflicts.append("--prob-threshold")
+        if max_expected_loss is not None:
+            aa_conflicts.append("--max-expected-loss")
+        if max_relative_expected_loss is not None:
+            aa_conflicts.append("--max-relative-expected-loss")
+        if aa_conflicts:
+            raise click.UsageError(f"--aa cannot be combined with {', '.join(aa_conflicts)}.")
     if aa_resamples is not None:
         if not aa:
             raise click.UsageError("--aa-resamples requires --aa.")

@@ -448,7 +448,6 @@ def test_the_state_and_plan_flags_belong_to_their_methods(tmp_path: Path) -> Non
             "--method group-sequential",
         ),
         ("input", (), '"method": "group-sequential" in the input'),
-        ("input", ("--state", "gs.json"), '"method": "group-sequential" in the input'),
         ("config", (), 'method = "group-sequential" in [tool.abwise]'),
     ],
 )
