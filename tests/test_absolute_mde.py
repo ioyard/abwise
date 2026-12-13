@@ -2,7 +2,9 @@
 
 import json
 import math
+from decimal import Decimal, localcontext
 from pathlib import Path
+from statistics import NormalDist
 
 import pytest
 from click.testing import CliRunner
@@ -137,6 +139,48 @@ def test_conversion_absolute_mde_must_keep_the_rate_inside_zero_one():
         fixed_horizon_duration_conversion(0.04, None, 50_000, absolute_mde=0.97)
     with pytest.raises(ValueError, match="absolute_mde must be non-zero"):
         fixed_horizon_duration_conversion(0.04, None, 50_000, absolute_mde=0.0)
+
+
+@pytest.mark.parametrize(
+    ("effect", "message"),
+    [
+        (["--baseline-rate", "0.1", "--relative-mde", "1e-18"], "too small to change"),
+        (["--baseline-rate", "0.1", "--absolute-mde", "1e-19"], "too small to change"),
+        (["--baseline-rate", "1e-300", "--relative-mde", "1e-4"], "below the floating-point"),
+        (["--baseline-rate", "5e-324", "--relative-mde", "0.5"], "below the floating-point"),
+        (["--baseline-rate", "1e-160", "--relative-mde", "0.1"], "below the floating-point"),
+        (["--baseline-rate", "1.49e-153", "--relative-mde", "0.1"], "below the floating-point"),
+    ],
+)
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["duration", "--method", "fixed", "--daily-traffic", "1000"],
+        ["duration", "--method", "sequential", "--daily-traffic", "1000"],
+        ["duration", "--method", "bayesian", "--daily-traffic", "1000"],
+        ["power", "--method", "fixed", "--n-per-variant", "10000"],
+        ["power", "--method", "sequential", "--n-per-variant", "10000"],
+    ],
+)
+def test_a_conversion_change_below_float_resolution_is_a_clean_error(command, effect, message):
+    result = invoke(*command, *effect)
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert message in result.output
+
+
+def test_a_change_just_above_float_resolution_plans_the_closed_form():
+    with localcontext() as ctx:
+        ctx.prec = 60
+        p1, p2 = Decimal(1.5e-153), Decimal(1.5e-153 * 1.1)
+        z_alpha, z_beta = Decimal(NormalDist().inv_cdf(0.975)), Decimal(NormalDist().inv_cdf(0.8))
+        p_bar = (p1 + p2) / 2
+        root = (z_alpha * (2 * p_bar * (1 - p_bar)).sqrt()
+                + z_beta * (p1 * (1 - p1) + p2 * (1 - p2)).sqrt())  # fmt: skip
+        expected = float((root / (p2 - p1)) ** 2)
+    out = ok("duration", "--method", "fixed", "--baseline-rate", "1.5e-153",
+             "--relative-mde", "0.1", "--daily-traffic", "1000")  # fmt: skip
+    assert out["n_per_variant"] == pytest.approx(expected, rel=1e-12)
 
 
 def test_zero_baseline_needs_baseline_sd_not_cv():
