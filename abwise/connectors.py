@@ -457,7 +457,6 @@ def _not_a_workbook(path: str) -> str | None:
 
 
 def _is_preamble(header: list[str]) -> bool:
-    """Whether a CSV's first line is a title (one cell) or Excel's ``sep=`` hint, not a header."""
     return len(header) == 1 or header[0].strip().lower().startswith("sep=")
 
 
