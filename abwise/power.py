@@ -237,8 +237,6 @@ def power_analysis(
             )
             return achieved, delta
 
-        # The largest lift whose treatment rate stays below 1, as _effect requires. A 1 - 1e-6
-        # cap here rejected MDEs that a baseline above 0.999999 reaches (#457).
         growth = math.nextafter(1.0, 0.0) / baseline_rate
         while baseline_rate * growth >= 1:
             growth = math.nextafter(growth, 0.0)

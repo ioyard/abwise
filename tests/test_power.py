@@ -83,7 +83,6 @@ def test_round_trips_with_duration(plan, kwargs, method, metric):
 
 
 def test_conversion_mde_near_a_rate_of_one_matches_statsmodels():
-    # #457: the lift search stopped at a treatment rate of 1 - 1e-6, so this MDE was rejected.
     baseline, n = 0.9999995, 10**9
     res = power_analysis(
         metric="conversion_rate", method="fixed", n_per_variant=n, power=0.8,
