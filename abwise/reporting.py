@@ -374,7 +374,11 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"- **Decision**: Do not ship — {subject} underperformed "
                     f"`{result.control_variant}`."
                 )
-            held = [c for c in eligible if c.significant and c.absolute_lift > 0]
+            held = [
+                c
+                for c in eligible
+                if c.significant and c.absolute_lift > 0 and c.rope_status is not None
+            ]
             if result.method == "fixed" and held:
                 names = ", ".join(f"`{c.treatment}`" for c in held)
                 verb = "is" if len(held) == 1 else "are"
