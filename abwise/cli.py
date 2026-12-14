@@ -1325,13 +1325,13 @@ Examples:
     "input_arg",
     metavar="[INPUT]",
     required=False,
-    type=click.Path(dir_okay=False, allow_dash=True),
+    type=click.Path(exists=True, dir_okay=False, allow_dash=True),
 )
 @click.option(
     "--input",
     "input_opt",
     default=None,
-    type=click.Path(dir_okay=False, allow_dash=True),
+    type=click.Path(exists=True, dir_okay=False, allow_dash=True),
     help="Panel CSV/XLSX file, or '-' for CSV on stdin (alias for INPUT).",
 )
 @click.option(
