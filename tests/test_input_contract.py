@@ -478,3 +478,33 @@ def test_null_means_omitted_through_the_python_api(seed_name, path):
     parsed_null, parsed_without = parse_payload(with_null), parse_payload(without)
     validate_input(parsed_null)
     assert asdict(parsed_null) == asdict(parsed_without)
+
+
+# The schema leaves input_interpretation's contents open, but the report and --state read
+# these fields as numbers, counts and maps; a JSON caller can claim any of them (issue #510).
+_MALFORMED_INTERPRETATION = [
+    ({"blank_outcomes": 1}, "input_interpretation.blank_outcomes"),
+    ({"blank_outcomes": {"control": -1}}, "input_interpretation.blank_outcomes.control"),
+    ({"blank_outcome_check": {"blank_rates": 1}}, "input_interpretation.blank_outcome_check"),
+    ({"blank_outcome_check": {"threshold": None}}, "blank_outcome_check.threshold"),
+    ({"winsorization": {"cap_value": [1]}}, "input_interpretation.winsorization.cap_value"),
+    ({"arpu_tail_diagnostics": {"heavy_tailed": True, "max_cv": "x"}}, "max_cv"),
+    ({"cuped": {"enabled": True, "theta": {"a": 1}}}, "input_interpretation.cuped.theta"),
+    ({"cuped": {"enabled": True, "covariates": [{"theta": "x"}]}}, "cuped.covariates[0].theta"),
+    ({"bootstrap_ci": {"t": {"ci_low": [1]}}}, "input_interpretation.bootstrap_ci.t.ci_low"),
+    ({"column_roles": 1}, "input_interpretation.column_roles"),
+    ({"cuped_missing": {"covariates": {"x": 1}}}, "input_interpretation.cuped_missing"),
+]
+
+
+@pytest.mark.parametrize(("interpretation", "named"), _MALFORMED_INTERPRETATION)
+def test_malformed_interpretation_metadata_is_rejected_by_name(interpretation, named):
+    payload = _conversion("fixed") | {"input_interpretation": interpretation}
+    payload["variants"][1]["name"] = "t"
+    assert validate_json_schema(payload, SCHEMA) == []
+    result = CliRunner().invoke(
+        cli, ["analyze", "-", "--no-config", "--text"], input=json.dumps(payload)
+    )
+    assert result.exit_code == 1, result.output
+    assert "Traceback" not in result.output
+    assert named in result.stderr
