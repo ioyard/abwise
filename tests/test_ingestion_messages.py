@@ -86,6 +86,40 @@ def test_comment_lines_are_named(tmp_path):
     assert "Lines starting with '#' look like comments" in err
 
 
+@pytest.mark.parametrize(
+    ("preamble", "header_cells"),
+    [("Checkout test export 2026-12-01\n", 1), ("sep=,\n", 2), ("Export\n\n", 1)],
+)
+def test_line_above_the_header_is_named(tmp_path, preamble, header_cells):
+    code, err = run(tmp_path, preamble + AGG)
+    assert code == 1
+    assert f"has 3 cells but the header has {header_cells}" in err
+    assert "Line 1 looks like a title or sep= line above the header" in err
+    assert "Quote any cell" not in err
+
+
+@pytest.mark.parametrize(
+    "csv",
+    [
+        "variant,visitors,conversions\ncontrol, A,100,10\ntreatment,100,20\n",
+        "variant,visitors,conversions\ncontrol,100,10,5\n",
+        "variant,visitors\ncontrol,100,10\ntreatment,100,20\n",
+    ],
+)
+def test_one_wide_row_is_not_called_a_title(tmp_path, csv):
+    code, err = run(tmp_path, csv)
+    assert code == 1
+    assert "Quote any cell that contains a comma." in err
+    assert "title" not in err
+
+
+def test_blank_first_line_is_an_error_not_a_crash(tmp_path):
+    code, err = run(tmp_path, "\n" + AGG)
+    assert code == 1
+    assert "line 2 has 3 cells but the header has 0" in err
+    assert "Traceback" not in err
+
+
 @pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le"])
 @pytest.mark.parametrize("via_stdin", [False, True])
 def test_utf16_input_is_named(tmp_path, via_stdin, encoding):
