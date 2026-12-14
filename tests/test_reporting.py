@@ -380,6 +380,82 @@ class ExecutiveSummaryTests(unittest.TestCase):
         )
         self.assertIn("- **Status**: `v1` trails `control`", trailing)
 
+    def test_rollback_names_the_losing_arm_when_a_guardrail_excluded_a_winner(self):
+        # Issue #506: `good` wins on the primary metric but fails the cost guardrail; only
+        # `bad` regressed, so the decision must not say every treatment did.
+        variants = _variants(("c", 1000, 200), ("good", 1000, 400), ("bad", 1000, 30))
+        guardrails = [
+            {
+                "name": "cost",
+                "metric": "conversion_rate",
+                "variants": _variants(("c", 1000, 100), ("good", 1000, 300), ("bad", 1000, 100)),
+                "direction": "decrease",
+                "max_relative_change": 0.1,
+            }
+        ]
+        for method in ("sequential", "fixed"):
+            payload = {
+                "method": method,
+                "decision_policy": {"enabled": True},
+                "variants": variants,
+                "guardrails": guardrails,
+            }
+            result = analyze(parse_payload(payload))
+            assert result.recommendation is not None
+            rationale = result.recommendation.rationale
+            self.assertNotIn("every treatment", rationale, method)
+            self.assertIn("lift detected for bad (", rationale, method)
+            self.assertIn("Excluded due to guardrail failure: good.", rationale, method)
+            summary = _exec_section(build_markdown_report(result))
+            self.assertNotIn("All treatments", summary, method)
+        rollback = _exec_section(
+            _report(
+                method="sequential",
+                decision_policy={"enabled": True},
+                variants=variants,
+                guardrails=guardrails,
+            )
+        )
+        self.assertIn(
+            "- **Decision**: Stop and roll back — `bad` performed significantly worse than `c`;"
+            " `good` failed a guardrail.",
+            rollback,
+        )
+
+    def test_bayesian_losers_rationale_names_arms_when_a_guardrail_excluded_one(self):
+        variants = _variants(
+            ("c", 10000, 600), ("good", 10000, 800), ("bad_a", 10000, 400), ("bad_b", 10000, 350)
+        )
+        guardrails = [
+            {
+                "name": "cost",
+                "metric": "conversion_rate",
+                "variants": _variants(
+                    ("c", 10000, 100),
+                    ("good", 10000, 300),
+                    ("bad_a", 10000, 100),
+                    ("bad_b", 10000, 100),
+                ),
+                "direction": "decrease",
+                "max_relative_change": 0.1,
+            }
+        ]
+        payload = {
+            "method": "bayesian",
+            "samples": 20000,
+            "random_seed": 7,
+            "decision_policy": {"enabled": True},
+            "variants": variants,
+            "guardrails": guardrails,
+        }
+        result = analyze(parse_payload(payload))
+        assert result.recommendation is not None
+        self.assertEqual(result.recommendation.action, "do_not_ship")
+        rationale = result.recommendation.rationale
+        self.assertNotIn("Every treatment", rationale)
+        self.assertIn("bad_a, bad_b are unlikely to beat control", rationale)
+        self.assertIn("Excluded due to guardrail failure: good.", rationale)
+
     def test_fixed_horizon_outcomes(self):
         ship = _exec_section(
             _report(
