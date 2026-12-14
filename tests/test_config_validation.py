@@ -146,7 +146,6 @@ def test_planning_still_reads_cuped_r_squared(project, command):
     ],
 )
 def test_json_input_ignores_row_level_options_at_their_defaults(project, body, flags):
-    """#573: a row-level option written out at its default does not break a JSON analysis."""
     plain = CliRunner().invoke(cli, [*COMMANDS["analyze-json"], "--no-config"])
     result, _ = run(project, body, [*COMMANDS["analyze-json"], *flags])
     assert result.exit_code == 0, result.output

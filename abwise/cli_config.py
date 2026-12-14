@@ -492,6 +492,9 @@ def _merge_json_payload(
     return payload
 
 
+_ROW_ONLY_KEYS_AT_DEFAULT_FOR_JSON = frozenset({"cuped_missing", "winsorize_covariates"})
+
+
 def _reject_row_only_options_for_json(merged_defaults: dict[str, Any]) -> None:
     from .connectors import UsageOptionError
 
@@ -791,13 +794,10 @@ def _load_analysis_payload(
                 scoped = {k: v for k, v in scoped.items() if k != "rope"}
             else:
                 scoped = {**scoped, "rope": filtered_rope}
-        # The row-level options that passed the check above sit at their defaults (cuped_missing
-        # "error", winsorize_covariates false), which mean nothing to aggregated JSON.
-        row_only = {"cuped_missing", "winsorize_covariates"}
         return _merge_json_payload(
             input_payload,
-            {k: v for k, v in scoped.items() if k not in row_only},
-            {k: v for k, v in defaults.items() if k not in row_only},
+            {k: v for k, v in scoped.items() if k not in _ROW_ONLY_KEYS_AT_DEFAULT_FOR_JSON},
+            {k: v for k, v in defaults.items() if k not in _ROW_ONLY_KEYS_AT_DEFAULT_FOR_JSON},
         )
 
     suffix = "" if input_path == "-" else Path(input_path).suffix.lower()
