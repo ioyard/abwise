@@ -200,6 +200,12 @@ def test_flag_conflicting_with_json_strata_names_the_strata(
     assert "--stratum-column" not in result.stderr
 
 
+def test_relative_rope_flag_with_json_strata_and_json_method_exits_2() -> None:
+    payload = json.loads(STRATA_JSON) | {"method": "fixed"}
+    result = analyze("-", "--relative-rope", "0.02", stdin=json.dumps(payload))
+    fails(result, 2, "--relative-rope", "JSON 'strata'", "--method bayesian")
+
+
 def test_json_relative_rope_with_json_strata_stays_an_input_error() -> None:
     payload = json.loads(STRATA_JSON) | {"method": "sequential", "relative_rope": [-0.02, 0.02]}
     result = analyze("-", stdin=json.dumps(payload))
@@ -351,10 +357,7 @@ def test_json_recommendation_with_group_sequential_names_the_field(tmp_path: Pat
     assert "pyproject.toml" not in result.stderr
 
 
-def test_relative_rope_flag_with_json_strata_and_json_method_exits_2() -> None:
-    payload = json.loads(STRATA_JSON) | {"method": "fixed"}
-    result = analyze("-", "--relative-rope", "0.02", stdin=json.dumps(payload))
-    fails(result, 2, "--relative-rope", "JSON 'strata'", "--method bayesian")
+# --- Flags with strata from [tool.abwise] -------------------------------------------------------
 
 
 def test_config_stratum_column_with_relative_rope_flag_stays_an_input_error(

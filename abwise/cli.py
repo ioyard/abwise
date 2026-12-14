@@ -1099,13 +1099,17 @@ def analyze(
     else:
         source = "stdin" if input_path == "-" else input_path
         method_source = f'"method": "{effective_method}" in the input {source}'
-    config_strata = table_source is not None and stratum_flag is None
-    strata_source = (
-        (stratum_flag or ("strata from [tool.abwise]" if config_strata else "JSON 'strata'"))
-        if input_payload.get("strata")
-        else None
-    )
-    check_method_flags(effective_method, method_source, None if config_strata else strata_source)
+    strata_source: str | None = None
+    invocation_strata: str | None = None
+    if not input_payload.get("strata"):
+        pass
+    elif stratum_flag is not None:
+        strata_source = invocation_strata = stratum_flag
+    elif table_source is None:
+        strata_source = invocation_strata = "JSON 'strata'"
+    else:
+        strata_source = "strata from [tool.abwise]"
+    check_method_flags(effective_method, method_source, invocation_strata)
     config_quantile = config_payload.get("quantile")
     quantile_from_config = (
         quantile is None
