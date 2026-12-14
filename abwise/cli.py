@@ -1081,11 +1081,20 @@ def analyze(
         source = "stdin" if input_path == "-" else input_path
         method_source = f'"method": "{effective_method}" in the input {source}'
     check_method_flags(effective_method, method_source)
-    if quantile is not None and input_payload.get("primary_metric") != "quantile":
-        raise click.UsageError(
+    config_quantile = config_payload.get("quantile")
+    quantile_from_config = (
+        quantile is None
+        and config_quantile is not None
+        and input_payload.get("quantile") == config_quantile
+    )
+    if (quantile is not None or quantile_from_config) and input_payload.get(
+        "primary_metric"
+    ) != "quantile":
+        conflict = (
             "--quantile only applies with --primary-metric quantile, not primary metric "
             f"{input_payload.get('primary_metric') or 'conversion_rate'}."
         )
+        raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
     if primary_metric == "quantile" and input_payload.get("quantile") is None:
         raise click.UsageError(
             "--primary-metric quantile needs --quantile, the level in (0, 1) (0.95 for a p95, "
