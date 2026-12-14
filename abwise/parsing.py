@@ -902,6 +902,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         payload, method, input_interpretation, cross_fit_cuped=cross_fit_cuped
     )
 
+    decision_policy = DecisionPolicy()
     if decision_policy_payload is not None:
         if not isinstance(decision_policy_payload, dict):
             raise ValueError("'decision_policy' must be a JSON object.")
@@ -935,17 +936,13 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         if not isinstance(enabled, bool):
             # bool("false") is True: a quoted flag used to switch recommendations on.
             raise ValueError(f"decision_policy.enabled must be true or false, got {enabled!r}.")
-        if method == "bayesian" and enabled:
-            thresholds = _parse_thresholds(decision_policy_payload)
-        else:
-            thresholds = None
-        decision_policy = DecisionPolicy(
-            enabled=enabled,
-            thresholds=thresholds,
-            source="decision_policy",
-        )
-    else:
-        decision_policy = DecisionPolicy(enabled=False, thresholds=None, source="none")
+        if enabled:
+            thresholds = (
+                _parse_thresholds(decision_policy_payload) if method == "bayesian" else None
+            )
+            decision_policy = DecisionPolicy(
+                enabled=True, thresholds=thresholds, source="decision_policy"
+            )
 
     samples = _as_int_if_integral(payload.get("samples"))
     random_seed = _as_int_if_integral(payload.get("random_seed"))

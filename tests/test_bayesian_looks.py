@@ -109,6 +109,28 @@ class TestFlagNeedsASecondLook:
         assert FLAG not in _flags(_run(src, "--state", str(state), "--look-id", "retry"))
         assert state.read_text(encoding="utf-8") == before
 
+    @pytest.mark.parametrize("disable", ["flag", "input"])
+    def test_a_rerun_with_recommendations_switched_off_is_not_a_new_look(
+        self, disable: str, tmp_path: Path
+    ):
+        state = tmp_path / "exp.bayes.json"
+        src = _write(tmp_path, "final.json", _payload())
+        if disable == "flag":
+            rerun_src, extra = src, ["--no-recommend"]
+        else:
+            off = _payload(decision_policy={"enabled": False})
+            rerun_src, extra = _write(tmp_path, "off.json", off), []
+
+        first = _run(src, "--state", str(state))
+        assert FLAG not in _flags(first)
+        before = state.read_text(encoding="utf-8")
+        rerun = _run(rerun_src, "--state", str(state), *extra)
+        assert FLAG not in _flags(rerun)
+        assert state.read_text(encoding="utf-8") == before
+        settings = [json.loads(r.stdout)["analysis_settings"] for r in (first, rerun)]
+        assert settings[0]["input_hash"] == settings[1]["input_hash"]
+        assert settings[0]["decision_policy"] == settings[1]["decision_policy"]
+
     @pytest.mark.parametrize("rope_flag", ["--rope", "--relative-rope"])
     def test_a_changed_rope_on_the_same_data_is_a_new_look(self, rope_flag: str, tmp_path: Path):
         state = str(tmp_path / "exp.bayes.json")
