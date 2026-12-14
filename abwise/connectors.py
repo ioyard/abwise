@@ -1017,8 +1017,11 @@ def detect_input_shape(
             f"Variant name(s) {', '.join(_repeated_names(table))} appear in more than one row, "
             "so this is row-level input (name, outcome [, is_control]), but "
             f"{' and '.join(stray.values())}, which is neither an outcome nor is_control."
-            + ("" if named_variant else " Delete the column.")
-            + _mapping_hint(list(table.columns))
+            + (
+                _mapping_hint(list(table.columns), lead=" Map the columns by header instead:")
+                if named_variant
+                else " Delete the column." + _mapping_hint(list(table.columns))
+            )
         )
     ratio_hint = (
         "If each row is one randomized unit with a numerator and a denominator, pass "
@@ -2705,12 +2708,12 @@ def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:
     )
 
 
-def _mapping_hint(headers: Sequence[str]) -> str:
+def _mapping_hint(headers: Sequence[str], lead: str = " Or map the columns by header:") -> str:
     """The --columns mapping the header names, else the general positional hint."""
     columns = _suggested_columns(headers)
     if columns is None:
         return _POSITIONAL_HINT
-    return f" Or map the columns by header:\n  --columns {columns}"
+    return f"{lead}\n  --columns {columns}"
 
 
 def _positional_number_error(headers: Sequence[str], exc: _NotANumberCell) -> str:
