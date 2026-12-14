@@ -330,7 +330,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             losers = [
                 c.treatment
                 for c in result.comparisons
-                if c.treatment not in blocked and c.significant and c.absolute_lift < 0
+                if c.treatment not in blocked and _decided_direction(result, c) < 0
             ]
             subject = (
                 "All treatments"
