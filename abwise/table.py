@@ -20,6 +20,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, overload
 
 import numpy as np
@@ -53,6 +54,18 @@ def parse_number(value: Any) -> float | None:
     else:
         return None
     return number if math.isfinite(number) else None
+
+
+def exact_number(text: str) -> Decimal | None:
+    """The exact value of text ``parse_number`` accepts, or None when Decimal cannot hold it.
+
+    Decimal refuses an exponent beyond about 10**18 that float takes. Such a number is exactly 0
+    when its digits are all zero; otherwise it has no exact value here.
+    """
+    try:
+        return Decimal(text)
+    except ArithmeticError:
+        return None if Decimal(re.split("[eE]", text.strip())[0]) else Decimal(0)
 
 
 def not_a_number(field_name: str, value: Any, row: int | None) -> str:

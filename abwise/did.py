@@ -26,7 +26,7 @@ import numpy as np
 from .frequentist import student_t_ppf, student_t_two_sided_p
 from .models import SCHEMA_VERSION
 from .stats import _krishnamoorthy_yu_df, check_alpha_floor, f_survival
-from .table import HeadersNotFound, UsageOptionError, parse_number, variant_name
+from .table import HeadersNotFound, UsageOptionError, exact_number, parse_number, variant_name
 
 PANEL_ROLES = ("unit", "period", "outcome", "treated")
 
@@ -61,10 +61,7 @@ def _treated_flag(value: Any, where: str) -> bool:
     words = {**_TREATED_WORDS, **_UNTREATED_WORDS}
     if text in words:
         return words[text]
-    try:
-        exact = Decimal(text) if parse_number(text) is not None else None
-    except ArithmeticError:  # an exponent beyond Decimal's range; only a zero stays 0 or 1
-        exact = None if Decimal(text.partition("e")[0]) else Decimal(0)
+    exact = exact_number(text) if parse_number(text) is not None else None
     if exact in (0, 1):
         return exact == 1
     raise ValueError(f"'treated' must be 0 or 1 (or true/false) {where}, got {value!r}.")
@@ -104,7 +101,16 @@ def _pre_period_times(labels: Sequence[str]) -> np.ndarray:
     if isinstance(keys[0], datetime):
         elapsed = [Decimal((k - keys[0]) // timedelta(microseconds=1)) for k in keys]
     else:
-        elapsed = [Decimal(label.strip()) - Decimal(labels[0].strip()) for label in labels]
+        exact: list[Decimal] = []
+        for label in labels:
+            value = exact_number(label)
+            if value is None:
+                raise ValueError(
+                    f"Period {label!r} has an exponent too large in magnitude to place exactly; "
+                    "write periods as plain decimals such as 0, 1 or 2.5."
+                )
+            exact.append(value)
+        elapsed = [value - exact[0] for value in exact]
     steps = [b - a for a, b in zip(elapsed, elapsed[1:], strict=False)]
     n = len(labels)
     # Labels written from binary floats (0.30000000000000004) are evenly spaced too.
