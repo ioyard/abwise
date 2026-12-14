@@ -20,6 +20,7 @@ from .jsonio import decode_utf8
 from .models import (
     CrossFitCupedPayload,
     RowArpuMomentsPayload,
+    RowBootstrapCI,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
     RowWinsorization,
@@ -1771,7 +1772,7 @@ def _build_payload_from_row_level(
                         "n_bootstrap": int(bootstrap_samples),
                         "confidence_level": interval_level(alpha_boot),
                     }
-                extra_interpretation["bootstrap_ci"] = boot_ci
+                extra_interpretation["bootstrap_ci"] = RowBootstrapCI(boot_ci)
 
     column_roles = {"variant": variant_col, "outcome": outcome_col}
     if len(cov_cols) == 1:

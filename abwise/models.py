@@ -196,6 +196,14 @@ class RowWinsorization:
     covariates: bool
 
 
+class RowBootstrapCI(dict):
+    """``input_interpretation.bootstrap_ci`` as ``--bootstrap-samples`` computed it from rows.
+
+    Instantiated only by row-level connectors, never by JSON deserialization, so a JSON
+    ``bootstrap_ci`` cannot pass for an interval abwise computed.
+    """
+
+
 @dataclass
 class AnalysisInput:
     experiment_name: str
