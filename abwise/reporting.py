@@ -174,6 +174,33 @@ def _blocks(g: GuardrailResult) -> bool:
     return not g.passed and g.outcome != "inconclusive"
 
 
+def _gs_crossing(result: AnalysisResult, comp: ComparisonResult) -> tuple[int, float, float] | None:
+    """A group-sequential comparison's first crossing: its look, ``z`` and boundary, or None."""
+    gs = result.analysis_settings.group_sequential
+    if gs is None or not comp.significant:
+        return None
+    first = gs["first_crossing_look"][comp.treatment]
+    if first is None:
+        return None
+    if first == gs["look_number"]:
+        return first, comp.test_statistic or 0.0, gs["critical_values"][comp.treatment]
+    look = gs["previous_looks"][first - 1]["comparisons"][comp.treatment]
+    return first, look["z"], look["critical_value"]
+
+
+def _significant_sign(result: AnalysisResult, comp: ComparisonResult) -> int:
+    """``+1`` or ``-1``: the direction a significant comparison was decided in; ``0`` if not.
+
+    A group-sequential verdict is decided at its first crossing and kept, so its direction is
+    that crossing's ``z``, which a later look's lift can contradict (#504).
+    """
+    if not comp.significant:
+        return 0
+    crossing = _gs_crossing(result, comp)
+    value = comp.absolute_lift if crossing is None else crossing[1]
+    return (value > 0) - (value < 0)
+
+
 def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult | None, bool]:
     if not result.comparisons:
         return None, False
@@ -199,7 +226,7 @@ def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult |
         )
         return focal, False
 
-    sig_pos = [c for c in pool if c.significant and c.absolute_lift > 0]
+    sig_pos = [c for c in pool if _significant_sign(result, c) > 0]
     if sig_pos:
         return max(sig_pos, key=lambda c: c.absolute_lift), False
 
@@ -377,8 +404,8 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
         return "- **Status**: Analysis complete (no decision policy enabled)."
 
     if result.method in ("sequential", "fixed", "group-sequential"):
-        sig_pos = [c for c in result.comparisons if c.significant and c.absolute_lift > 0]
-        sig_neg = [c for c in result.comparisons if c.significant and c.absolute_lift < 0]
+        sig_pos = [c for c in result.comparisons if _significant_sign(result, c) > 0]
+        sig_neg = [c for c in result.comparisons if _significant_sign(result, c) < 0]
         if sig_pos:
             names = ", ".join(f"`{c.treatment}`" for c in sig_pos)
             return (
@@ -576,7 +603,7 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
     other_losers = [
         c.treatment
         for c in result.comparisons
-        if c.treatment != focal.treatment and c.significant and c.absolute_lift < 0
+        if c.treatment != focal.treatment and _significant_sign(result, c) < 0
     ]
     loser_note = ""
     if other_losers:
@@ -638,6 +665,16 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             if critical is not None
             else f"no alpha to spend at look {gs['look_number']}"
         )
+        crossing = _gs_crossing(result, focal)
+        if crossing is not None and crossing[0] < gs["look_number"]:
+            first, z, critical_then = crossing
+            side, direction = ("upper", "positive lift") if z > 0 else ("lower", "drop")
+            return (
+                f"- **Evidence**: Group-sequential test crossed the {side} boundary at look "
+                f"{first} for `{focal.treatment}` (z = {z:+.2f} vs boundary {critical_then:.2f}), "
+                f"indicating a statistically significant {direction}; the test can stop. Later "
+                f"looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
+            )
         if focal.significant:
             direction = "positive lift" if focal.absolute_lift > 0 else "drop"
             return (

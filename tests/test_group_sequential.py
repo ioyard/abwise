@@ -330,7 +330,7 @@ def test_the_report_names_the_crossing_not_the_latest_lift(tmp_path: Path) -> No
         "crossed the upper boundary at look 1 for `t` (z = +6.26 vs boundary 2.96), indicating "
         "a statistically significant positive lift" in result.output
     )
-    assert "z = -0.04 vs boundary 1.97 at look 2" in result.output
+    assert "|z| = 0.04 vs boundary 1.97 at look 2" in result.output
 
 
 def test_a_test_that_overruns_spends_the_rest_at_its_last_look(tmp_path: Path) -> None:
