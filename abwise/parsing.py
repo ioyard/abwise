@@ -902,6 +902,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         payload, method, input_interpretation, cross_fit_cuped=cross_fit_cuped
     )
 
+    decision_policy = DecisionPolicy()
     if decision_policy_payload is not None:
         if not isinstance(decision_policy_payload, dict):
             raise ValueError("'decision_policy' must be a JSON object.")
@@ -942,10 +943,6 @@ def _parse_payload(payload: dict) -> AnalysisInput:
             decision_policy = DecisionPolicy(
                 enabled=True, thresholds=thresholds, source="decision_policy"
             )
-        else:
-            decision_policy = DecisionPolicy()
-    else:
-        decision_policy = DecisionPolicy()
 
     samples = _as_int_if_integral(payload.get("samples"))
     random_seed = _as_int_if_integral(payload.get("random_seed"))
