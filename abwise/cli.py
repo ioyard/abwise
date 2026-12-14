@@ -1099,9 +1099,6 @@ def analyze(
     else:
         source = "stdin" if input_path == "-" else input_path
         method_source = f'"method": "{effective_method}" in the input {source}'
-    # JSON input carries its strata in the file, as it rejects --stratum-column; a table gets
-    # them from a flag or [tool.abwise]. --relative-rope with [tool.abwise] strata stays the
-    # engine's input error (exit 1, #450).
     config_strata = table_source is not None and stratum_flag is None
     strata_source = (
         (stratum_flag or ("strata from [tool.abwise]" if config_strata else "JSON 'strata'"))

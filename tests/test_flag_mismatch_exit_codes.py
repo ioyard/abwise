@@ -194,8 +194,6 @@ STRATA_JSON = json.dumps(
 def test_flag_conflicting_with_json_strata_names_the_strata(
     tmp_path: Path, flags: tuple[str, ...], flag: str
 ) -> None:
-    # Issue #582: the strata came from the input, so the error names JSON 'strata', not
-    # --stratum-column (which JSON input rejects), and exits 2 because the flag is the conflict.
     (tmp_path / "strata.json").write_text(STRATA_JSON, encoding="utf-8")
     result = analyze(str(tmp_path / "strata.json"), *flags)
     fails(result, 2, flag, "JSON 'strata'")
@@ -353,11 +351,7 @@ def test_json_recommendation_with_group_sequential_names_the_field(tmp_path: Pat
     assert "pyproject.toml" not in result.stderr
 
 
-# --- relative_rope with strata from the input or [tool.abwise] --------------------------------
-
-
 def test_relative_rope_flag_with_json_strata_and_json_method_exits_2() -> None:
-    # Issue #582: the flag conflicts with the input's shape, wherever the method came from.
     payload = json.loads(STRATA_JSON) | {"method": "fixed"}
     result = analyze("-", "--relative-rope", "0.02", stdin=json.dumps(payload))
     fails(result, 2, "--relative-rope", "JSON 'strata'", "--method bayesian")
