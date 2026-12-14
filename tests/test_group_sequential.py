@@ -315,6 +315,24 @@ def test_three_planned_looks_cross_at_the_second(tmp_path: Path) -> None:
     fails(run_look(tmp_path, DAYS[2]), 1, "reached its planned maximum")
 
 
+def test_the_report_names_the_crossing_not_the_latest_lift(tmp_path: Path) -> None:
+    # Look 1 crosses the upper boundary; look 2's lift is slightly negative and far inside it.
+    first = write_arms(tmp_path / "a.json", {"control": (1000, 100), "t": (1000, 200)})
+    last = write_arms(tmp_path / "b.json", {"control": (2000, 301), "t": (2000, 300)})
+    max_n = ("--max-n-total", "4000")
+    ok(run_look(tmp_path, first, *max_n))
+    result = run_look(tmp_path, last, *max_n, "--text")
+    assert result.exit_code == 0, result.output
+    assert "significant negative lift" not in result.output
+    assert "drop" not in result.output
+    assert "Statistically significant positive lift for `t`" in result.output
+    assert (
+        "crossed the upper boundary at look 1 for `t` (z = +6.26 vs boundary 2.96), indicating "
+        "a statistically significant positive lift" in result.output
+    )
+    assert "z = -0.04 vs boundary 1.97 at look 2" in result.output
+
+
 def test_a_test_that_overruns_spends_the_rest_at_its_last_look(tmp_path: Path) -> None:
     first = write_arms(tmp_path / "a.json", {"control": (20000, 800), "B": (20000, 830)})
     last = write_arms(tmp_path / "b.json", {"control": (60000, 2400), "B": (60000, 2480)})
