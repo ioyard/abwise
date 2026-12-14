@@ -1437,5 +1437,22 @@ def test_row_level_stratified_csv_with_all_rollup_is_rejected(tmp_path: Path) ->
     assert "Stratum 'All' equals the sum of the other strata in every arm" in result.output
 
 
+def test_two_strata_one_segment_plus_all_rollup_is_rejected(tmp_path: Path) -> None:
+    csv_text = (
+        "segment,variant,visitors,conversions\n"
+        "mobile,control,12000,480\n"
+        "mobile,treatment,12000,540\n"
+        "All,control,12000,480\n"
+        "All,treatment,12000,540\n"
+    )
+    path = tmp_path / "two_strata_all.csv"
+    path.write_text(csv_text, encoding="utf-8")
+    result = CliRunner().invoke(
+        cli, ["analyze", str(path), "--method", "fixed", "--stratum-column", "segment"]
+    )
+    assert result.exit_code == 1, result.output
+    assert "Stratum 'All' equals the sum of the other strata in every arm" in result.output
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -609,6 +609,37 @@ def _looks_like_rollup_name(name: str) -> bool:
     return normalized in _ROLLUP_EXACT_NAMES or normalized.startswith(_ROLLUP_PREFIXES)
 
 
+def _vector_equals_sum(candidate: Any, others: list[Any]) -> bool:
+    if candidate is None and all(v is None for v in others):
+        return True
+    if not isinstance(candidate, list) or any(not isinstance(v, list) for v in others):
+        return False
+    if any(len(v) != len(candidate) for v in others):
+        return False
+    for idx, cand_val in enumerate(candidate):
+        other_vals = [v[idx] for v in others]
+        if not _is_finite_number(cand_val) or any(not _is_finite_number(v) for v in other_vals):
+            return False
+        if not math.isclose(
+            float(cand_val), sum(float(v) for v in other_vals), rel_tol=1e-6, abs_tol=1e-9
+        ):
+            return False
+    return True
+
+
+def _matrix_equals_sum(candidate: Any, others: list[Any]) -> bool:
+    if candidate is None and all(v is None for v in others):
+        return True
+    if not isinstance(candidate, list) or any(not isinstance(v, list) for v in others):
+        return False
+    if any(len(v) != len(candidate) for v in others):
+        return False
+    return all(
+        _vector_equals_sum(candidate[row_idx], [v[row_idx] for v in others])
+        for row_idx in range(len(candidate))
+    )
+
+
 def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> bool:
     """True when ``candidate`` equals the arithmetic sum of ``others`` across active fields."""
     if candidate.visitors != sum(v.visitors for v in others):
@@ -628,8 +659,17 @@ def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> 
             float(cand_val), sum(float(v) for v in other_vals), rel_tol=1e-6, abs_tol=1e-9
         ):
             return False
-    if candidate.values is not None:
-        if any(v.values is None for v in others):
+    for vec_field in ("covariate_sums", "outcome_covariate_sums"):
+        if not _vector_equals_sum(
+            getattr(candidate, vec_field), [getattr(v, vec_field) for v in others]
+        ):
+            return False
+    if not _matrix_equals_sum(candidate.covariate_gram, [v.covariate_gram for v in others]):
+        return False
+    if candidate.values is not None or any(v.values is not None for v in others):
+        if not isinstance(candidate.values, list) or any(
+            not isinstance(v.values, list) for v in others
+        ):
             return False
         if not all(_is_finite_number(x) for x in candidate.values) or any(
             not all(_is_finite_number(x) for x in v.values) for v in others if v.values is not None
@@ -666,7 +706,7 @@ def _reject_rollup_strata(
     primary_variants: list[VariantInput],
 ) -> None:
     """Reject a total/subtotal stratum whose counts equal the sum of the other strata in every arm."""
-    if len(strata) < 3:
+    if len(strata) < 2:
         return
     for idx, stratum in enumerate(strata):
         if not _looks_like_rollup_name(stratum.name):

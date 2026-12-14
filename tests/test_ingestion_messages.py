@@ -1,5 +1,7 @@
 """CSV and JSON ingestion errors name the real cause and the fix (#261)."""
 
+import json
+
 import pytest
 from click.testing import CliRunner
 
@@ -371,3 +373,67 @@ def test_total_row_error_beats_expected_split_length_mismatch(tmp_path):
     )
     assert code == 1
     assert "Variant 'Total' equals the sum of the other variants" in err
+
+
+def test_non_list_values_on_total_variant_returns_validation_error_not_type_error(tmp_path):
+    payload = {
+        "method": "fixed",
+        "variants": [
+            {"name": "control", "visitors": 100, "conversions": 10, "is_control": True},
+            {"name": "treatment", "visitors": 100, "conversions": 12, "is_control": False},
+            {
+                "name": "Total",
+                "visitors": 200,
+                "conversions": 22,
+                "is_control": False,
+                "values": 1,
+            },
+        ],
+    }
+    p = tmp_path / "bad_values.json"
+    p.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["analyze", str(p), "--no-config"])
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "'values' only applies to primary_metric 'quantile'" in result.output
+
+
+def test_multivariate_cuped_arm_named_all_with_distinct_covariates_is_not_rejected(tmp_path):
+    payload = {
+        "method": "fixed",
+        "expected_split": [0.25, 0.25, 0.5],
+        "covariate_names": ["x1", "x2"],
+        "variants": [
+            {
+                "name": "control",
+                "visitors": 100,
+                "conversions": 10,
+                "is_control": True,
+                "covariate_sums": [50.0, 20.0],
+                "covariate_gram": [[100.0, 10.0], [10.0, 40.0]],
+                "outcome_covariate_sums": [6.0, 2.0],
+            },
+            {
+                "name": "v1",
+                "visitors": 100,
+                "conversions": 12,
+                "is_control": False,
+                "covariate_sums": [50.0, 20.0],
+                "covariate_gram": [[100.0, 10.0], [10.0, 40.0]],
+                "outcome_covariate_sums": [7.0, 3.0],
+            },
+            {
+                "name": "All",
+                "visitors": 200,
+                "conversions": 22,
+                "is_control": False,
+                "covariate_sums": [120.0, 40.0],
+                "covariate_gram": [[240.0, 20.0], [20.0, 80.0]],
+                "outcome_covariate_sums": [15.0, 5.0],
+            },
+        ],
+    }
+    p = tmp_path / "cuped_all.json"
+    p.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["analyze", str(p), "--no-config"])
+    assert result.exit_code == 0, result.output
