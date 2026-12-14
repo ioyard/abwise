@@ -126,7 +126,10 @@ class ConfigValueErrorTests(unittest.TestCase):
         ),
         ConfigCase("alpha = 1.5", "in.csv", "--alpha=1.5", "alpha must be in (0, 1)"),
         ConfigCase(
-            "quantile = 0.95", "in.csv", "--quantile=0.95", "only applies to metric 'quantile'"
+            "quantile = 0.95",
+            "in.csv",
+            "--quantile=0.95",
+            "only applies with --primary-metric quantile",
         ),
         ConfigCase("bootstrap_samples = 50", "rows.csv", "--bootstrap-samples=50", ">= 100"),
         ConfigCase(
