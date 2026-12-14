@@ -234,6 +234,23 @@ def test_pre_trend_on_extreme_period_labels_matches_their_rescaled_panel(scaled)
     assert math.isfinite(expected["slope_difference"])
 
 
+@pytest.mark.parametrize("zero", ["0e-100000000000000000000", "-0.0E+100000000000000000000"])
+def test_pre_trend_on_a_zero_label_with_a_huge_exponent_matches_zero(zero):
+    """#533: Decimal refuses such exponents, but the label is exactly 0."""
+    panel = _geo(np.random.default_rng(2), trend=1.0)
+    labels = [str(v) for v in range(10)]
+    expected = analyze_panel(_relabel(panel, labels))["pre_trend"]
+    assert analyze_panel(_relabel(panel, [zero, *labels[1:]]))["pre_trend"] == expected
+
+
+def test_pre_trend_rejects_a_nonzero_label_beyond_decimal_range():
+    panel = _geo(np.random.default_rng(2))
+    tiny = "1e-100000000000000000000"
+    labels = [tiny, *(str(v) for v in range(1, 10))]
+    with pytest.raises(ValueError, match=f"Period '{tiny}' has an exponent"):
+        analyze_panel(_relabel(panel, labels))
+
+
 def test_noise_free_panel_reports_zero_variance_but_still_judges_the_trend():
     flat = analyze_panel(_geo(np.random.default_rng(0), noise=0.0))
     assert flat["effect"]["estimate"] == pytest.approx(3.0)
