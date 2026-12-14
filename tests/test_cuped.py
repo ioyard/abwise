@@ -873,3 +873,41 @@ class TestCupedRowLevelAndCli:
         ]
         with pytest.raises(UsageOptionError, match="at least 3 columns"):
             build_payload_from_rows(rows, defaults={"covariate_column": "pre_x"})
+
+
+def _issue_649_rows(path: Path, *, covariate: bool) -> Path:
+    import random
+
+    rng = random.Random(3)
+    lines = ["variant,revenue,pre_revenue" if covariate else "variant,revenue"]
+    for arm, lift, shift in [("control", 0, 0), ("treatment", 0.5, 0.4)]:
+        for _ in range(400):
+            pre = rng.gauss(10, 3) + shift
+            row = f"{arm},{pre * 0.8 + rng.gauss(0, 1) + lift:.4f}"
+            lines.append(f"{row},{pre:.4f}" if covariate else row)
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+@pytest.mark.parametrize("cuped", [True, False])
+def test_report_labels_cuped_adjusted_arm_means(tmp_path: Path, cuped: bool) -> None:
+    """Issue #649: adjusted means are labelled, and the relative lift names its base."""
+    csv_path = _issue_649_rows(tmp_path / "rows.csv", covariate=cuped)
+    report_path = tmp_path / "report.md"
+    args = ["analyze", str(csv_path), "--method", "fixed", "--primary-metric", "arpu"]
+    args += ["--report", str(report_path), "--output", str(tmp_path / "out.json")]
+    if cuped:
+        args += ["--covariate-column", "pre_revenue"]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    report = report_path.read_text()
+    if cuped:
+        assert "`treatment` ARPU (CUPED-adjusted): 8.70 vs 8.02 for `control`" in report
+        assert "+8.6% relative to the unadjusted control mean;" in report
+        assert "  - Control ARPU (CUPED-adjusted): 8.018183" in report
+        assert "  - Treatment ARPU (CUPED-adjusted): 8.698732" in report
+        assert "  - Relative lift: 8.629% (of the unadjusted control mean)" in report
+    else:
+        assert "CUPED-adjusted" not in report
+        assert "unadjusted control mean" not in report
+        assert "  - Control ARPU: 7.886" in report
