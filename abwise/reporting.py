@@ -448,7 +448,6 @@ def _interval_level(result: AnalysisResult) -> str:
 
 
 def _cuped_enabled(result: AnalysisResult) -> bool:
-    """True when CUPED adjusted the primary metric's arm means (``relative_lift`` stays unadjusted)."""
     cuped = result.analysis_settings.input_interpretation.get("cuped")
     return isinstance(cuped, dict) and bool(cuped.get("enabled"))
 

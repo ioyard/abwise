@@ -891,7 +891,6 @@ def _issue_649_rows(path: Path, *, covariate: bool) -> Path:
 
 @pytest.mark.parametrize("cuped", [True, False])
 def test_report_labels_cuped_adjusted_arm_means(tmp_path: Path, cuped: bool) -> None:
-    """Issue #649: adjusted means are labelled, and the relative lift names its base."""
     csv_path = _issue_649_rows(tmp_path / "rows.csv", covariate=cuped)
     report_path = tmp_path / "report.md"
     args = ["analyze", str(csv_path), "--method", "fixed", "--primary-metric", "arpu"]
