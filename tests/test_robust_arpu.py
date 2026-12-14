@@ -365,8 +365,6 @@ class BootstrapIntervalLevelTests(unittest.TestCase):
                     self.assertIn("--bootstrap-samples cannot be combined with CUPED", out.output)
 
     def test_issue_511_json_cannot_supply_a_bootstrap_ci(self):
-        # Only --bootstrap-samples on row-level data computes this interval. A copy in JSON
-        # input (say, from an earlier export) must not be reported as a result.
         payload = {
             "variants": [
                 {"name": "c", "visitors": 100, "conversions": 5, "is_control": True},
