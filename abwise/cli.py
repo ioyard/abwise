@@ -159,6 +159,10 @@ def _write_outputs(
         click.echo(content, nl=False)
 
 
+_NAME_MAX_BYTES = 255
+_MAX_UTF8_CHAR_BYTES = 4
+_STAGED_NAME_KEPT_CHARS = (_NAME_MAX_BYTES - len("..00000000.tmp")) // _MAX_UTF8_CHAR_BYTES
+
 # Windows denies a replace while another process holds the target open, as an antivirus scan
 # or the search indexer briefly does with a file just written. Retry for about a second.
 _REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4)
@@ -218,7 +222,9 @@ def _stage(path: str, target: Path, content: str, *, in_place_ok: bool) -> Path 
             raise click.ClickException(
                 f"Could not write {path}: the file is read-only. Nothing was written."
             )
-        tmp = target.with_name(f".{target.name[:60]}.{os.urandom(4).hex()}.tmp")
+        tmp = target.with_name(
+            f".{target.name[:_STAGED_NAME_KEPT_CHARS]}.{os.urandom(4).hex()}.tmp"
+        )
         try:
             with open(tmp, "x", encoding="utf-8") as fh:
                 fh.write(content)
