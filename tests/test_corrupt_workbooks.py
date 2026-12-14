@@ -229,8 +229,8 @@ def write_sheet(path: Path, rows: Sequence[Sequence[object]], merge: str | None 
         pytest.param(
             [["visitors", "conversions", "variant"], [1000, 50, "control"], [1000, 60, "b"]],
             None,
-            "The first column, 'visitors', holds only numbers but is read as the variant names. "
-            "Columns without --columns are read by position",
+            "Columns without --columns are read by position, so column 1 ('visitors') was read "
+            "as the variant name",
             id="reordered-columns",
         ),
         pytest.param(
