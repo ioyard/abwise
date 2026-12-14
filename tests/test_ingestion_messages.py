@@ -73,6 +73,12 @@ def test_comma_inside_a_quoted_multiline_header_does_not_hide_semicolons(tmp_pat
     assert "separated by semicolons, not commas" in err
 
 
+def test_unclosed_quote_in_a_semicolon_header_still_names_semicolons(tmp_path):
+    code, err = run(tmp_path, '"variant;visitors;conversions\nA;12;3\nB;16;4\n')
+    assert code == 1
+    assert "separated by semicolons, not commas" in err
+
+
 def test_comment_lines_are_named(tmp_path):
     code, err = run(tmp_path, "# exported 2026-01-01\n# source: warehouse\n" + AGG)
     assert code == 1

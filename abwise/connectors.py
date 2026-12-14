@@ -257,8 +257,9 @@ def _reject_non_csv(text: str) -> None:
                 "--input-format json to analyze or duration."
             )
     if len(_first_record(text, ",")) == 1:
+        first_line = text.partition("\n")[0]
         for delimiter, name in _DELIMITERS.items():
-            if len(_first_record(text, delimiter)) > 1:
+            if delimiter in first_line or len(_first_record(text, delimiter)) > 1:
                 raise ValueError(
                     f"The header line is separated by {name}, not commas, and abwise reads "
                     "comma-separated files only. Re-save the file as 'CSV UTF-8 (Comma "
@@ -269,8 +270,8 @@ def _reject_non_csv(text: str) -> None:
 def _first_record(text: str, delimiter: str) -> list[str]:
     try:
         return next(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter), [])
-    except csv.Error:
-        return []
+    except csv.Error as exc:
+        raise ValueError(f"Malformed CSV input: {exc}") from exc
 
 
 def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any, ...]]]:
