@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from packaging.version import Version
+
 from abwise.cli import _version_meets_minimum, run_doctor
 
 
@@ -17,6 +19,53 @@ class DoctorTests(unittest.TestCase):
         self.assertFalse(_version_meets_minimum("1.22.0a1", ">=1.22"))
         self.assertFalse(_version_meets_minimum("3.1.0rc1", ">=3.1.0"))
         self.assertFalse(_version_meets_minimum("not-a-version", ">=1.0"))
+
+    def test_version_meets_minimum_matches_pep440(self):
+        cases = [
+            "1.25.2preview1",
+            "1.25.2c1",
+            "1.25.2-alpha1",
+            "1.25.2_beta.2",
+            "1.25.2pre",
+            "1.25.2.RC1",
+            "1.25.2a",
+            "1.25.2.dev0",
+            "1.25.2-dev",
+            "1.25.2.post1.dev0",
+            "1.25.2rc1.post1",
+            "1.25.2-1",
+            "1.25.2rev1",
+            "1.25.2r1",
+            "1.25.2+local",
+            "1.25.2a1+local",
+            "v1.25.2",
+            "V1.25.2",
+            " 1.25.2 ",
+            "1!1.0",
+            "1.25.2.0",
+            "1.25.3a1",
+            "1.25.1.post9",
+            "1.25",
+            "1.25.2.0.0rc1",
+            "1.25.2.",
+            "1.25.2x1",
+            "1.25.2..1",
+            "",
+        ]
+        for installed in cases:
+            try:
+                expected = Version(installed) >= Version("1.25.2")
+            except ValueError:
+                expected = False
+            with self.subTest(installed=installed):
+                self.assertEqual(_version_meets_minimum(installed, ">=1.25.2"), expected)
+
+    def test_doctor_fails_on_prerelease_aliases_of_the_minimum(self):
+        fake_versions = {"click": "8.2c1", "numpy": "1.25.2preview1", "openpyxl": "3.1.0-alpha1"}
+        with patch("importlib.metadata.version", side_effect=fake_versions.__getitem__):
+            result = run_doctor()
+        self.assertFalse(result["ok"])
+        self.assertFalse(any(c["passed"] for c in result["checks"][1:]))
 
     def test_doctor_fails_when_dependency_is_below_minimum(self):
         fake_versions = {"click": "8.1.7", "numpy": "1.21.5", "openpyxl": "3.1.5"}

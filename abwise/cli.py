@@ -317,23 +317,33 @@ _MIN_DEPENDENCIES: tuple[tuple[str, str], ...] = (
 )
 
 
+# PEP 440, Appendix B.
+_PEP440_VERSION = re.compile(
+    r"""
+    v?
+    (?:(?P<epoch>[0-9]+)!)?
+    (?P<release>[0-9]+(?:\.[0-9]+)*)
+    (?P<pre>[-_\.]?(?:a|b|c|rc|alpha|beta|pre|preview)[-_\.]?[0-9]*)?
+    (?P<post>(?:-[0-9]+)|(?:[-_\.]?(?:post|rev|r)[-_\.]?[0-9]*))?
+    (?P<dev>[-_\.]?dev[-_\.]?[0-9]*)?
+    (?:\+[a-z0-9]+(?:[-_\.][a-z0-9]+)*)?
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+
+
 def _version_meets_minimum(installed: str, minimum: str) -> bool:
-    """Return True if PEP 440 version ``installed`` satisfies ``>= minimum``."""
-    min_clean = minimum.removeprefix(">=").strip()
-    inst_match = re.match(r"^\s*(\d+(?:\.\d+)*)(.*)$", installed)
-    min_match = re.match(r"^\s*(\d+(?:\.\d+)*)", min_clean)
-    if not inst_match or not min_match:
+    match = _PEP440_VERSION.fullmatch(installed.strip())
+    if match is None:
         return False
-    inst_parts = [int(p) for p in inst_match.group(1).split(".")]
-    min_parts = [int(p) for p in min_match.group(1).split(".")]
-    width = max(len(inst_parts), len(min_parts))
-    inst_tuple = tuple(inst_parts + [0] * (width - len(inst_parts)))
-    min_tuple = tuple(min_parts + [0] * (width - len(min_parts)))
-    if inst_tuple != min_tuple:
-        return inst_tuple > min_tuple
-    suffix = inst_match.group(2).strip().lower()
-    # A pre-release (e.g. 1.22.0a1 / 1.22.0rc1 / 1.22.0.dev0) sorts below the final release.
-    return not bool(re.match(r"^(?:\.?(?:a|b|rc|dev)\d*)", suffix))
+    key = (int(match["epoch"] or 0), *(int(p) for p in match["release"].split(".")))
+    floor = (0, *(int(p) for p in minimum.removeprefix(">=").strip().split(".")))
+    width = max(len(key), len(floor))
+    key, floor = key + (0,) * (width - len(key)), floor + (0,) * (width - len(floor))
+    if key != floor:
+        return key > floor
+    # At the minimum's release, a pre-release or a bare dev release sorts below it.
+    return match["pre"] is None and (match["dev"] is None or match["post"] is not None)
 
 
 def run_doctor() -> dict:
