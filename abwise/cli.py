@@ -1355,7 +1355,7 @@ def srm(
     if input_path is not None:
         try:
             request = build_srm_request_from_dict(load_srm_json(input_path))
-        except (OSError, ValueError) as exc:  # ValueError includes json.JSONDecodeError
+        except (OSError, ValueError) as exc:
             source = "stdin" if input_path == "-" else input_path
             raise click.ClickException(f"Could not read {source}: {_read_reason(exc)}") from exc
         except MemoryError as exc:

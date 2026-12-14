@@ -464,7 +464,6 @@ def _first_line_if_not_json_at_all(raw: str) -> str | None:
 
 
 def _read_reason(exc: Exception) -> object:
-    """Why reading an input failed: the OS message for an OSError, else the error itself."""
     return exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
 
 

@@ -199,7 +199,6 @@ def test_duration_input_file_content_errors_exit_one(payload: str, tmp_path: Pat
 def test_input_that_fails_to_read_is_a_clean_error(
     args: list[str], name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The file exists, so it passes the path checks, but reading it fails (e.g. EIO on a bad disk).
     paths = {"csv": tmp_path / "in.csv", "json": tmp_path / "in.json"}
     for path in paths.values():
         path.write_text("")
