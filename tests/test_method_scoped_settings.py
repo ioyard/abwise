@@ -197,6 +197,41 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertIsNone(settings["samples"])
         self.assertEqual(settings["random_seed"], 3)
 
+    def test_random_seed_flag_accepted_when_config_draws_with_it(self):
+        with_covariate = "variant,revenue,pre\n" + "".join(
+            f"{arm},{value + lift},{value}\n"
+            for arm, lift in (("control", 0), ("v1", 1))
+            for value in (0, 0, 5, 10, 12, 3, 0, 8) * 5
+        )
+        configs = {
+            "bootstrap": ("bootstrap_samples = 100\n", ROW_ARPU_CSV),
+            "cuped_folds": ('cuped_folds = 2\ncovariate_column = "pre"\n', with_covariate),
+        }
+        for name, (config, rows) in configs.items():
+            (self.dir / "rows.csv").write_text(rows, encoding="utf-8")
+            for method_line, method_args in (
+                ("", ["--method", "fixed"]),
+                ('method = "fixed"\n', []),
+            ):
+                with self.subTest(config=name, method_from_config=bool(method_line)):
+                    (self.dir / "pyproject.toml").write_text(
+                        f"[tool.abwise]\n{method_line}{config}", encoding="utf-8"
+                    )
+                    res = self.invoke(
+                        [
+                            "rows.csv",
+                            "--primary-metric",
+                            "arpu",
+                            *method_args,
+                            "--random-seed",
+                            123,
+                        ],
+                        self.dir,
+                    )
+                    self.assertEqual(res.exit_code, 0, res.output)
+                    settings = json.loads(res.stdout)["analysis_settings"]
+                    self.assertEqual(settings["random_seed"], 123)
+
 
 if __name__ == "__main__":
     unittest.main()
