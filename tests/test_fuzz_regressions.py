@@ -186,7 +186,6 @@ def test_python_api_accepts_numpy_counts_and_flags():
 
     numpy_input = build(np.int64, np.bool_)
     validate_input(numpy_input)
-    # #519: hashing used to raise "Object of type int64 is not JSON serializable".
     as_json = json.dumps(analyze(numpy_input).to_dict(), sort_keys=True)
     assert as_json == json.dumps(analyze(build(int, bool)).to_dict(), sort_keys=True)
     assert validate_analysis_input(numpy_input) == validate_analysis_input(build(int, bool))

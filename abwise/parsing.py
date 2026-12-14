@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import numbers
-from dataclasses import MISSING, asdict, fields, replace
+from dataclasses import MISSING, asdict, fields, is_dataclass, replace
 from typing import Any, TypeGuard, cast
 
 import numpy as np
@@ -129,6 +129,26 @@ def _check_ratio_comparisons(variants: list[VariantInput], label: str) -> None:
     for treatment in variants:
         if treatment is not control:
             check_ratio_precision(control, treatment, label)
+
+
+_FIELDS_VALIDATED_AS_PYTHON_NUMBERS = ("values",)
+
+
+def python_scalars(value: Any) -> Any:
+    if isinstance(value, np.generic):
+        return value.item()
+    if is_dataclass(value) and not isinstance(value, type):
+        changes = {
+            f.name: python_scalars(getattr(value, f.name))
+            for f in fields(value)
+            if f.name not in _FIELDS_VALIDATED_AS_PYTHON_NUMBERS
+        }
+        return replace(value, **changes)
+    if isinstance(value, (list, tuple)):
+        return type(value)(python_scalars(item) for item in value)
+    if isinstance(value, dict):
+        return {key: python_scalars(item) for key, item in value.items()}
+    return value
 
 
 def _is_bool(value: object) -> bool:
