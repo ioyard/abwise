@@ -2656,6 +2656,7 @@ _SUGGESTED_ROLES: dict[str, str] = {
     "revenuesumsquares": "revenue_sum_squares",
     "iscontrol": "is_control",
 }
+_OPTIONAL_LAYOUT_ROLES = {"is_control"}
 _ROW_LEVEL_LAYOUTS = ({"variant", "outcome"}, {"unit", "variant", "outcome"})
 _AGGREGATED_LAYOUTS = (
     {"variant", "visitors", "conversions"},
@@ -2674,7 +2675,7 @@ def _suggested_mapping(headers: Sequence[str]) -> dict[str, str] | None:
         role = _suggested_role(header)
         if role is not None:
             mapping.setdefault(role, header)
-    if set(mapping) - {"is_control"} not in (*_ROW_LEVEL_LAYOUTS, *_AGGREGATED_LAYOUTS):
+    if set(mapping) - _OPTIONAL_LAYOUT_ROLES not in (*_ROW_LEVEL_LAYOUTS, *_AGGREGATED_LAYOUTS):
         return None
     return mapping
 
