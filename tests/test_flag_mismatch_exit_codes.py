@@ -353,15 +353,14 @@ def test_json_recommendation_with_group_sequential_names_the_field(tmp_path: Pat
     assert "pyproject.toml" not in result.stderr
 
 
-# --- relative_rope with strata from the input or [tool.abwise]: exit 1 --------------------------
+# --- relative_rope with strata from the input or [tool.abwise] --------------------------------
 
 
-def test_json_strata_with_relative_rope_flag_stays_an_input_error() -> None:
-    arms = [dict(v) for v in VARIANTS]
-    strata = [{"name": s, "variants": arms} for s in ("ios", "web")]
-    payload = json.dumps({"experiment_name": "t", "method": "fixed", "strata": strata})
-    result = analyze("-", "--relative-rope", "0.02", stdin=payload)
-    fails(result, 1, "relative_rope", "stratified")
+def test_relative_rope_flag_with_json_strata_and_json_method_exits_2() -> None:
+    # Issue #582: the flag conflicts with the input's shape, wherever the method came from.
+    payload = json.loads(STRATA_JSON) | {"method": "fixed"}
+    result = analyze("-", "--relative-rope", "0.02", stdin=json.dumps(payload))
+    fails(result, 2, "--relative-rope", "JSON 'strata'", "--method bayesian")
 
 
 def test_config_stratum_column_with_relative_rope_flag_stays_an_input_error(
@@ -371,3 +370,11 @@ def test_config_stratum_column_with_relative_rope_flag_stays_an_input_error(
     (cwd / "in.csv").write_text(STRAT_CSV, encoding="utf-8")
     result = analyze("in.csv", "--method", "fixed", "--relative-rope", "0.02", cwd=cwd)
     fails(result, 1, "relative_rope", "stratified")
+
+
+def test_config_stratum_column_with_non_inferiority_flag_exits_2(tmp_path: Path) -> None:
+    cwd = project(tmp_path, '[tool.abwise]\nstratum_column = "plat"\n')
+    (cwd / "in.csv").write_text(STRAT_CSV, encoding="utf-8")
+    result = analyze("in.csv", "--method", "fixed", "--non-inferiority-margin", "0.02", cwd=cwd)
+    fails(result, 2, "--non-inferiority-margin", "strata from [tool.abwise]")
+    assert "--stratum-column" not in result.stderr

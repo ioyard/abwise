@@ -1177,7 +1177,7 @@ def _validate_analyze_method_flags(
     relative_rope: str | None = None,
     non_inferiority_margin: float | None = None,
     primary_metric: str | None = None,
-    stratum_flag: str | None = None,
+    strata_source: str | None = None,
     method_source: str,
     aa: bool,
 ) -> None:
@@ -1233,11 +1233,11 @@ def _validate_analyze_method_flags(
             )
     if (
         relative_rope is not None
-        and stratum_flag is not None
+        and strata_source is not None
         and effective_method not in {"bayesian", "group-sequential"}
     ):
         raise click.UsageError(
-            f"--relative-rope with {stratum_flag} needs --method bayesian: stratified --method "
+            f"--relative-rope with {strata_source} needs --method bayesian: stratified "
             f"{effective_method} analysis computes no relative confidence intervals yet; use "
             "--rope (absolute lift)."
         )

@@ -1301,12 +1301,13 @@ def _validate_rope(inp: AnalysisInput) -> None:
 
 
 def non_inferiority_conflict(
-    *, method: str, correction: str, strata: bool, rope: bool, cli: bool
+    *, method: str, correction: str, strata: str | None, rope: bool, cli: bool
 ) -> str | None:
     """Why a non-inferiority margin cannot run with these settings, or None when it can.
 
     The CLI reports the reason as a usage error naming its flags (``cli=True``); the engine
-    as a ``ValueError`` naming the JSON fields. Only ``fixed`` has the test (issue #372).
+    as a ``ValueError`` naming the JSON fields. ``strata`` names what made the analysis
+    stratified, or is None when it is not. Only ``fixed`` has the test (issue #372).
     """
     name = "--non-inferiority-margin" if cli else "non_inferiority_margin"
     if method != "fixed":
@@ -1319,9 +1320,8 @@ def non_inferiority_conflict(
             f"{name} only applies to {fixed}, not {other}: the non-inferiority test is built "
             "on the fixed-horizon interval only."
         )
-    if strata:
-        what = "--stratum-column" if cli else "strata"
-        return f"{name} cannot be combined with {what} (stratified analysis)."
+    if strata is not None:
+        return f"{name} cannot be combined with {strata} (stratified analysis)."
     if correction in {"holm", "bh"}:
         what = f"--correction {correction}" if cli else f"correction '{correction}'"
         return (
@@ -1346,7 +1346,7 @@ def _validate_non_inferiority(inp: AnalysisInput) -> None:
     conflict = non_inferiority_conflict(
         method=inp.method,
         correction=effective_correction(inp),
-        strata=bool(inp.strata),
+        strata="strata" if inp.strata else None,
         rope=inp.rope is not None or inp.relative_rope is not None,
         cli=False,
     )
