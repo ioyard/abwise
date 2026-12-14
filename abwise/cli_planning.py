@@ -23,6 +23,7 @@ from .cli_config import (
     _load_project_config,
     _option,
     _parse_expected_split_option,
+    _read_reason,
     _resolve_input,
     _validate_sheet_option,
     config_error_message,
@@ -496,11 +497,16 @@ def duration(
         file_keys: set[str] = set()
         file_has_both_sd_cv = False
         if input_path:
-            file_req = _load_duration_request(
-                input_path=input_path,
-                input_format=input_format,
-                sheet=sheet,
-            )
+            try:
+                file_req = _load_duration_request(
+                    input_path=input_path,
+                    input_format=input_format,
+                    sheet=sheet,
+                )
+            except OSError as exc:
+                source = "stdin" if input_path == "-" else input_path
+                reason = _read_reason(exc)
+                raise click.ClickException(f"Could not read {source}: {reason}") from exc
             # When --method or --metric overrides the input's value, settings scoped to the
             # overridden method/metric were written for a different mode, so ignore them.
             method_overridden = method is not None and file_req.get("method", method) != method
