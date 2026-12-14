@@ -59,8 +59,8 @@ def parse_number(value: Any) -> float | None:
 def exact_number(text: str) -> Decimal | None:
     """The exact value of text ``parse_number`` accepts, or None when Decimal cannot hold it.
 
-    Decimal refuses an exponent beyond about 10**18 that float takes. Such a number is exactly 0
-    when its digits are all zero; otherwise it has no exact value here.
+    Decimal refuses an exponent past its own limits (about 10**18 in size), which float takes.
+    Such a number is exactly 0 when its digits are all zero; otherwise it has no exact value here.
     """
     try:
         return Decimal(text)
