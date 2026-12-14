@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, NamedTuple
 
 from .models import (
     GUARDRAIL_HOLD_NOTE,
@@ -174,7 +174,13 @@ def _blocks(g: GuardrailResult) -> bool:
     return not g.passed and g.outcome != "inconclusive"
 
 
-def _gs_crossing(result: AnalysisResult, comp: ComparisonResult) -> tuple[int, float, float] | None:
+class _Crossing(NamedTuple):
+    look: int
+    z: float
+    critical_value: float
+
+
+def _first_crossing(result: AnalysisResult, comp: ComparisonResult) -> _Crossing | None:
     gs = result.analysis_settings.group_sequential
     if gs is None or not comp.significant:
         return None
@@ -182,16 +188,16 @@ def _gs_crossing(result: AnalysisResult, comp: ComparisonResult) -> tuple[int, f
     if first is None:
         return None
     if first == gs["look_number"]:
-        return first, comp.test_statistic or 0.0, gs["critical_values"][comp.treatment]
+        return _Crossing(first, comp.test_statistic or 0.0, gs["critical_values"][comp.treatment])
     look = gs["previous_looks"][first - 1]["comparisons"][comp.treatment]
-    return first, look["z"], look["critical_value"]
+    return _Crossing(first, look["z"], look["critical_value"])
 
 
-def _significant_sign(result: AnalysisResult, comp: ComparisonResult) -> int:
+def _decided_direction(result: AnalysisResult, comp: ComparisonResult) -> int:
     if not comp.significant:
         return 0
-    crossing = _gs_crossing(result, comp)
-    value = comp.absolute_lift if crossing is None else crossing[1]
+    crossing = _first_crossing(result, comp)
+    value = comp.absolute_lift if crossing is None else crossing.z
     return (value > 0) - (value < 0)
 
 
@@ -220,7 +226,7 @@ def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult |
         )
         return focal, False
 
-    sig_pos = [c for c in pool if _significant_sign(result, c) > 0]
+    sig_pos = [c for c in pool if _decided_direction(result, c) > 0]
     if sig_pos:
         return max(sig_pos, key=lambda c: c.absolute_lift), False
 
@@ -398,8 +404,8 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
         return "- **Status**: Analysis complete (no decision policy enabled)."
 
     if result.method in ("sequential", "fixed", "group-sequential"):
-        sig_pos = [c for c in result.comparisons if _significant_sign(result, c) > 0]
-        sig_neg = [c for c in result.comparisons if _significant_sign(result, c) < 0]
+        sig_pos = [c for c in result.comparisons if _decided_direction(result, c) > 0]
+        sig_neg = [c for c in result.comparisons if _decided_direction(result, c) < 0]
         if sig_pos:
             names = ", ".join(f"`{c.treatment}`" for c in sig_pos)
             return (
@@ -597,7 +603,7 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
     other_losers = [
         c.treatment
         for c in result.comparisons
-        if c.treatment != focal.treatment and _significant_sign(result, c) < 0
+        if c.treatment != focal.treatment and _decided_direction(result, c) < 0
     ]
     loser_note = ""
     if other_losers:
@@ -659,13 +665,13 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             if critical is not None
             else f"no alpha to spend at look {gs['look_number']}"
         )
-        crossing = _gs_crossing(result, focal)
-        if crossing is not None and crossing[0] < gs["look_number"]:
-            first, z, critical_then = crossing
-            side, direction = ("upper", "positive lift") if z > 0 else ("lower", "drop")
+        crossing = _first_crossing(result, focal)
+        if crossing is not None and crossing.look < gs["look_number"]:
+            side, direction = ("upper", "positive lift") if crossing.z > 0 else ("lower", "drop")
             return (
                 f"- **Evidence**: Group-sequential test crossed the {side} boundary at look "
-                f"{first} for `{focal.treatment}` (z = {z:+.2f} vs boundary {critical_then:.2f}), "
+                f"{crossing.look} for `{focal.treatment}` (z = {crossing.z:+.2f} vs boundary "
+                f"{crossing.critical_value:.2f}), "
                 f"indicating a statistically significant {direction}; the test can stop. Later "
                 f"looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
             )
