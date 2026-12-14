@@ -64,7 +64,7 @@ ORDER BY
     name;
 ```
 
-Without an `is_control` column, `abwise` treats the first row as control. The `ORDER BY` places `'control'` first; if your control arm has another name, either adjust the `ORDER BY` or append a last column `CASE WHEN name = 'baseline' THEN 1 ELSE 0 END AS is_control`. Use `1`/`0` rather than a SQL boolean: `psql` prints booleans as `t`/`f`, which `abwise` does not accept, while `1`/`0` is accepted in a column whose header contains "control".
+Without an `is_control` column, `abwise` treats the first row as control. The `ORDER BY` places `'control'` first; if your control arm has another name, either adjust the `ORDER BY` or append a last column `CASE WHEN name = 'baseline' THEN 1 ELSE 0 END AS is_control`. A SQL boolean works too: `abwise` reads `psql`'s and Redshift's `t`/`f` like `true`/`false`. Keep the column free of `NULL`, which is an error.
 
 The outcome window here is open-ended: every order after a unit's first exposure counts. For a fixed analysis window, add `AND o.ordered_at < <experiment_end>` (or a per-unit window such as 7 days after exposure; interval syntax differs between warehouses) to the `LEFT JOIN ... ON` condition, never to `WHERE`. An order whose `revenue` is `NULL` still counts as a conversion and adds `0` revenue; filter such orders in the `ON` condition if they are not real purchases.
 
