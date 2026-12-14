@@ -361,7 +361,30 @@ def test_rejects_json_and_aggregated_input(tmp_path):
     res = CliRunner().invoke(
         cli, ["analyze", "--no-config", agg, "--method", "fixed", "--aa", "--aa-resamples", "100"]
     )
-    assert res.exit_code == 1 and "not aggregated per-variant totals" in res.output
+    assert res.exit_code == 2 and "not aggregated per-variant totals" in res.output
+
+
+@pytest.mark.parametrize(
+    "strata",
+    [
+        ["--stratum-column", "platform"],
+        ["--columns", "variant=variant,outcome=revenue,stratum=platform"],
+    ],
+)
+def test_rejects_strata_with_exit_2(tmp_path, strata):
+    """#575: strata from --columns are the same usage error as --stratum-column."""
+    rows = [
+        f"{'control' if i % 2 else 'treatment'},{i % 7},{'ios' if i % 3 else 'web'}"
+        for i in range(400)
+    ]
+    path = _write_rows(tmp_path / "strata.csv", "variant,revenue,platform", rows)
+    res = CliRunner().invoke(
+        cli,
+        ["analyze", "--no-config", path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
+        + strata,
+    )
+    assert res.exit_code == 2, res.output
+    assert "--aa-resamples cannot be combined with" in res.output
 
 
 def test_rejects_repeated_units(tmp_path):
