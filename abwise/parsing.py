@@ -600,7 +600,6 @@ _ROLLUP_PREFIXES = (
     "sub total ",
     "all ",
     "all_",
-    "all-",
 )
 
 
@@ -626,16 +625,20 @@ def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> 
         if not _is_finite_number(cand_val) or any(not _is_finite_number(v) for v in other_vals):
             return False
         if not math.isclose(
-            float(cand_val), sum(float(v) for v in other_vals), rel_tol=1e-9, abs_tol=1e-9
+            float(cand_val), sum(float(v) for v in other_vals), rel_tol=1e-6, abs_tol=1e-9
         ):
             return False
     if candidate.values is not None:
         if any(v.values is None for v in others):
             return False
+        if not all(_is_finite_number(x) for x in candidate.values) or any(
+            not all(_is_finite_number(x) for x in v.values) for v in others if v.values is not None
+        ):
+            return False
         if not math.isclose(
-            sum(candidate.values),
-            sum(sum(v.values) for v in others if v.values is not None),
-            rel_tol=1e-9,
+            sum(float(x) for x in candidate.values),
+            sum(sum(float(x) for x in v.values) for v in others if v.values is not None),
+            rel_tol=1e-6,
             abs_tol=1e-9,
         ):
             return False
@@ -1615,6 +1618,7 @@ def validate_input(inp: AnalysisInput) -> None:
                 "(for example total clicks per visit instead of visits with at least one click)."
             )
 
+    _reject_rollup_variants(inp.variants)
     resolve_expected_proportions(inp.variants, inp.expected_split)
 
     if not _is_finite_number(inp.alpha):
@@ -1745,7 +1749,6 @@ def validate_input(inp: AnalysisInput) -> None:
             )
     _validate_quantile_level(inp.primary_metric, inp.quantile, inp.method, inp.variants)
 
-    _reject_rollup_variants(inp.variants)
     _validate_strata(inp)
 
     if inp.covariate_names is not None and not _has_cuped(inp.variants):

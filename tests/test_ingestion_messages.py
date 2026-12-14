@@ -340,3 +340,34 @@ def test_variant_named_total_that_does_not_sum_to_others_is_allowed(tmp_path):
     )
     code, err = run(tmp_path, csv_text, "--method", "fixed", name="named_total.csv")
     assert code == 0, err
+
+
+def test_hyphenated_all_in_arm_is_not_falsely_rejected(tmp_path):
+    csv_text = "variant,visitors,conversions\ncontrol,1000,100\nbasic,1000,110\nAll-in,2000,210\n"
+    code, err = run(
+        tmp_path,
+        csv_text,
+        "--method",
+        "fixed",
+        "--expected-split",
+        "0.25,0.25,0.5",
+        name="all_in.csv",
+    )
+    assert code == 0, err
+
+
+def test_total_row_error_beats_expected_split_length_mismatch(tmp_path):
+    csv_text = (
+        "variant,visitors,conversions\ncontrol,24000,960\ntreatment,24150,1062\nTotal,48150,2022\n"
+    )
+    code, err = run(
+        tmp_path,
+        csv_text,
+        "--method",
+        "fixed",
+        "--expected-split",
+        "0.5,0.5",
+        name="total_split.csv",
+    )
+    assert code == 1
+    assert "Variant 'Total' equals the sum of the other variants" in err
