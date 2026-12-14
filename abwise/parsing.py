@@ -1603,6 +1603,25 @@ def validate_input(inp: AnalysisInput) -> None:
             raise ValueError("Stratified analysis does not support primary_metric 'quantile'.")
         if _has_cuped(inp.variants):
             raise ValueError("CUPED covariate fields do not apply to primary_metric 'quantile'.")
+        quantile_decision_fields = [
+            field
+            for field, active in (
+                ("non_inferiority_margin", inp.non_inferiority_margin is not None),
+                ("rope", inp.rope is not None),
+                ("relative_rope", inp.relative_rope is not None),
+                ("decision_policy.enabled", inp.decision_policy.enabled),
+            )
+            if active
+        ]
+        if quantile_decision_fields:
+            joined = ", ".join(quantile_decision_fields)
+            verb = "does not" if len(quantile_decision_fields) == 1 else "do not"
+            raise ValueError(
+                f"{joined} {verb} apply to primary_metric 'quantile': quantile metrics have no "
+                "direction, so directional decision rules would invert lower-is-better metrics. "
+                "Omit them to get the quantile estimate and interval, or use a statistical "
+                "quantile guardrail with direction 'decrease'."
+            )
     for variant in inp.variants:
         if inp.primary_metric != "quantile" and variant.values is not None:
             raise ValueError(
