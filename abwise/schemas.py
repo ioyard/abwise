@@ -514,7 +514,7 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
             ),
         },
         "visitors": {
-            "type": ["integer", "null"] if submetric else "integer",
+            "type": ["integer", "null"],
             "minimum": 1,
             "description": (
                 "Denominator units exposed to this variant. "
@@ -522,7 +522,8 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
                     "Optional for statistical guardrails and secondary metrics; defaults to the "
                     "matching primary variant's visitors."
                     if submetric
-                    else "Required positive integer."
+                    else "Required positive integer, except for a quantile arm, where omitting "
+                    "it or null means the number of values."
                 )
             ),
         },
@@ -674,7 +675,10 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
     }
     if not submetric:
         # A quantile arm may give its values instead of visitors.
-        schema["anyOf"] = [{"required": ["visitors"]}, {"required": ["values"]}]
+        schema["anyOf"] = [
+            {"required": ["visitors"], "properties": {"visitors": {"type": "integer"}}},
+            {"required": ["values"]},
+        ]
     return schema
 
 
