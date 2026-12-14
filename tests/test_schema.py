@@ -415,6 +415,27 @@ class SchemaValidationAgainstRealPayloadsTests(unittest.TestCase):
             self.assertEqual(res.exit_code, 0, f"{req}: {res.output}")
             self._assert_valid(json.loads(res.stdout), "duration-output")
 
+    def test_duration_input_accepts_null_for_every_field_the_cli_reads_as_omitted(self):
+        base = {
+            "method": "fixed",
+            "baseline_rate": 0.1,
+            "relative_mde": 0.1,
+            "daily_traffic": 10000,
+        }
+        for field in get_schema("duration-input")["properties"]:
+            with self.subTest(field=field):
+                with_null = {**base, field: None}
+                omitted = {k: v for k, v in base.items() if k != field}
+                self._assert_valid(with_null, "duration-input")
+                null_run = self.runner.invoke(
+                    cli, ["duration", "--input", "-", "--no-config"], input=json.dumps(with_null)
+                )
+                omitted_run = self.runner.invoke(
+                    cli, ["duration", "--input", "-", "--no-config"], input=json.dumps(omitted)
+                )
+                self.assertEqual(null_run.exit_code, omitted_run.exit_code)
+                self.assertEqual(null_run.stdout, omitted_run.stdout)
+
     def test_srm_output_validates_and_shares_the_analyze_srm_contract(self):
         schema = self.schemas["srm-output"]
         for visitors in ("50000,48500", "1,0,5", "control=900,treatment=100"):
