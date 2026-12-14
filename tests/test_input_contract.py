@@ -414,6 +414,13 @@ def test_schema_valid_input_never_crashes(seed_name):
     assert not failures, "\n".join(failures)
 
 
+def test_quantile_arm_with_null_visitors_and_null_values_is_rejected():
+    payload = _quantile()
+    payload["variants"][0].update(visitors=None, values=None)
+    assert validate_json_schema(payload, SCHEMA) != []
+    assert _analyze(payload).exit_code == 1
+
+
 _NULLABLE_PATHS: tuple[tuple[str, tuple[Any, ...]], ...] = (
     ("fixed", ("experiment_name",)),
     ("fixed", ("method",)),
