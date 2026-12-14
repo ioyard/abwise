@@ -123,7 +123,8 @@ def test_missing_input_file_is_a_usage_error(args: list[str], tmp_path: Path) ->
     missing = tmp_path / "nonexist.csv"
     result = invoke([str(missing) if a == "{missing}" else a for a in args])
     assert result.exit_code == 2, result.output
-    assert f"File '{missing}' does not exist." in result.output
+    # Click shortens and escapes long Windows paths, so match the file name.
+    assert "nonexist.csv' does not exist." in result.output
     assert "Traceback" not in result.output
 
 
