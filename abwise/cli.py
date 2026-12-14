@@ -997,6 +997,16 @@ def analyze(
         "expected_split": parsed_expected_split,
     }
 
+    config_payload, config_source = _load_project_config(use_config=not no_config)
+    effective_bootstrap_samples = (
+        bootstrap_samples
+        if bootstrap_samples is not None
+        else config_payload.get("bootstrap_samples")
+    )
+    effective_cuped_folds = (
+        cuped_folds if cuped_folds is not None else config_payload.get("cuped_folds")
+    )
+
     def check_method_flags(effective_method: str, method_source: str) -> None:
         _validate_analyze_method_flags(
             effective_method=effective_method,
@@ -1008,8 +1018,8 @@ def analyze(
             max_relative_expected_loss=max_relative_expected_loss,
             samples=samples,
             random_seed=random_seed,
-            bootstrap_samples=bootstrap_samples,
-            cuped_folds=cuped_folds,
+            bootstrap_samples=effective_bootstrap_samples,
+            cuped_folds=effective_cuped_folds,
             correction=correction,
             state_path=state_path,
             prior_beta=prior_beta,
@@ -1042,7 +1052,6 @@ def analyze(
             )
             if conflict is not None:
                 raise click.UsageError(conflict)
-    config_payload, config_source = _load_project_config(use_config=not no_config)
     blame = functools.partial(
         config_error_message, config=config_payload, flags=defaults, config_source=config_source
     )
