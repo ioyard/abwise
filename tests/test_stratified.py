@@ -1454,5 +1454,56 @@ def test_two_strata_one_segment_plus_all_rollup_is_rejected(tmp_path: Path) -> N
     assert "Stratum 'All' equals the sum of the other strata in every arm" in result.output
 
 
+def test_stratified_arm_named_all_matching_only_pooled_counts_is_not_rejected(
+    tmp_path: Path,
+) -> None:
+    csv_text = (
+        "segment,variant,visitors,conversions\n"
+        "mobile,control,1000,100\n"
+        "mobile,basic,1000,110\n"
+        "mobile,All,2000,220\n"
+        "desktop,control,1000,100\n"
+        "desktop,basic,1000,110\n"
+        "desktop,All,2000,200\n"
+    )
+    path = tmp_path / "valid_stratified_all.csv"
+    path.write_text(csv_text, encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "analyze",
+            str(path),
+            "--method",
+            "fixed",
+            "--stratum-column",
+            "segment",
+            "--expected-split",
+            "0.25,0.25,0.5",
+            "--no-config",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+
+
+def test_stratified_total_variant_matching_every_stratum_is_rejected(tmp_path: Path) -> None:
+    csv_text = (
+        "segment,variant,visitors,conversions\n"
+        "mobile,control,1000,100\n"
+        "mobile,treatment,1000,110\n"
+        "mobile,Total,2000,210\n"
+        "desktop,control,1000,120\n"
+        "desktop,treatment,1000,130\n"
+        "desktop,Total,2000,250\n"
+    )
+    path = tmp_path / "stratified_total_arm.csv"
+    path.write_text(csv_text, encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        ["analyze", str(path), "--method", "fixed", "--stratum-column", "segment", "--no-config"],
+    )
+    assert result.exit_code == 1, result.output
+    assert "Variant 'Total' equals the sum of the other variants" in result.output
+
+
 if __name__ == "__main__":
     unittest.main()

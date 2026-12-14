@@ -685,19 +685,35 @@ def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> 
     return True
 
 
-def _reject_rollup_variants(variants: list[VariantInput]) -> None:
-    """Reject a grand-total/subtotal row parsed as a variant when >= 3 variants exist."""
+def _reject_rollup_variants(
+    variants: list[VariantInput], strata: list[StratumInput] | None = None
+) -> None:
+    """Reject a grand-total/subtotal row parsed as a variant when >= 3 variants exist.
+
+    When ``strata`` are supplied, the rollup-named variant must equal the sum of the
+    other variants in every stratum (not just in pooled counts).
+    """
     if len(variants) < 3:
         return
+    stratum_maps = [{v.name: v for v in s.variants} for s in strata] if strata else None
     for idx, candidate in enumerate(variants):
         if not _looks_like_rollup_name(candidate.name):
             continue
         others = [v for j, v in enumerate(variants) if j != idx]
-        if _variant_equals_sum(candidate, others):
-            raise ValueError(
-                f"Variant {candidate.name!r} equals the sum of the other variants; "
-                "delete total and subtotal rows before analyzing."
-            )
+        if not _variant_equals_sum(candidate, others):
+            continue
+        if stratum_maps is not None:
+            names = [candidate.name, *(v.name for v in others)]
+            if not all(
+                all(n in smap for n in names)
+                and _variant_equals_sum(smap[candidate.name], [smap[v.name] for v in others])
+                for smap in stratum_maps
+            ):
+                continue
+        raise ValueError(
+            f"Variant {candidate.name!r} equals the sum of the other variants; "
+            "delete total and subtotal rows before analyzing."
+        )
 
 
 def _reject_rollup_strata(
@@ -1658,7 +1674,7 @@ def validate_input(inp: AnalysisInput) -> None:
                 "(for example total clicks per visit instead of visits with at least one click)."
             )
 
-    _reject_rollup_variants(inp.variants)
+    _reject_rollup_variants(inp.variants, inp.strata)
     resolve_expected_proportions(inp.variants, inp.expected_split)
 
     if not _is_finite_number(inp.alpha):
