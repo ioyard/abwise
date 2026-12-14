@@ -1046,6 +1046,11 @@ def analyze(
     blame = functools.partial(
         config_error_message, config=config_payload, flags=defaults, config_source=config_source
     )
+    if aa_resamples is not None and config_payload.get("bootstrap_samples") is not None:
+        raise click.UsageError(
+            "--aa-resamples cannot be combined with bootstrap_samples in [tool.abwise] in "
+            f"{config_source}: remove it there or pass --no-config."
+        )
     try:
         input_payload, table_source = _load_analysis_payload(
             input_path=input_path,
