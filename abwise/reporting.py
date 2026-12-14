@@ -488,6 +488,11 @@ def _interval_level(result: AnalysisResult) -> str:
     return _fmt_level(1.0 - result.analysis_settings.multiple_comparisons["alpha_per_comparison"])
 
 
+def _arm_means_cuped_adjusted(result: AnalysisResult) -> bool:
+    cuped = result.analysis_settings.input_interpretation.get("cuped")
+    return isinstance(cuped, dict) and bool(cuped.get("enabled"))
+
+
 def _exec_lift_bullet(
     result: AnalysisResult, focal: ComparisonResult | None, is_winner: bool
 ) -> str:
@@ -496,6 +501,9 @@ def _exec_lift_bullet(
 
     metric = focal.metric
     metric_name = _metric_plain_name(metric, focal.quantile)
+    cuped = _arm_means_cuped_adjusted(result)
+    if cuped:
+        metric_name += " (CUPED-adjusted)"
     trt_disp = _fmt_exec_rate(focal.treatment_rate, metric)
     ctrl_disp = _fmt_exec_rate(focal.control_rate, metric)
     abs_disp = _fmt_exec_delta(focal.absolute_lift, metric)
@@ -503,7 +511,8 @@ def _exec_lift_bullet(
     if focal.relative_lift is None:
         lift_part = f"{abs_disp}; relative lift undefined because control is 0"
     else:
-        lift_part = f"{abs_disp}, {_fmt_exec_rel(focal.relative_lift)} relative"
+        rel_base = " to the unadjusted control mean" if cuped else ""
+        lift_part = f"{abs_disp}, {_fmt_exec_rel(focal.relative_lift)} relative{rel_base}"
 
     if focal.ci_low is not None and focal.ci_high is not None:
         lo = _fmt_exec_delta(focal.ci_low, metric)
@@ -886,7 +895,9 @@ def _executive_summary_lines(result: AnalysisResult) -> list[str]:
     ]
 
 
-def _comparison_lines(comp: ComparisonResult, method: str, level: str) -> list[str]:
+def _comparison_lines(
+    comp: ComparisonResult, method: str, level: str, *, cuped: bool = False
+) -> list[str]:
     if comp.metric == "conversion_rate":
         metric_label = "CR"
         control_display = _fmt_pct(comp.control_rate)
@@ -903,6 +914,11 @@ def _comparison_lines(comp: ComparisonResult, method: str, level: str) -> list[s
         abs_lift_display = _fmt_float(comp.absolute_lift, 6)
         ci_low_display = _fmt_float(comp.ci_low)
         ci_high_display = _fmt_float(comp.ci_high)
+    relative_display = _fmt_pct(comp.relative_lift)
+    if cuped:
+        metric_label += " (CUPED-adjusted)"
+        if comp.relative_lift is not None:
+            relative_display += " (of the unadjusted control mean)"
 
     lines = [
         f"- Treatment: `{comp.treatment}` vs Control: `{comp.control}`",
@@ -910,7 +926,7 @@ def _comparison_lines(comp: ComparisonResult, method: str, level: str) -> list[s
         f"  - Control {metric_label}: {control_display}",
         f"  - Treatment {metric_label}: {treatment_display}",
         f"  - Absolute lift: {abs_lift_display}",
-        f"  - Relative lift: {_fmt_pct(comp.relative_lift)}",
+        f"  - Relative lift: {relative_display}",
     ]
     if comp.ratio_components is not None:
         for name, side in (
@@ -1514,8 +1530,9 @@ def build_markdown_report(result: AnalysisResult) -> str:
 
     bootstrap_ci = interp.get("bootstrap_ci")
     interval_level = _interval_level(result)
+    adjusted = _arm_means_cuped_adjusted(result)
     for comp in result.comparisons:
-        lines.extend(_comparison_lines(comp, result.method, interval_level))
+        lines.extend(_comparison_lines(comp, result.method, interval_level, cuped=adjusted))
         lines.extend(_sequential_comparison_lines(result, comp))
         if isinstance(bootstrap_ci, dict) and isinstance(bootstrap_ci.get(comp.treatment), dict):
             bci = bootstrap_ci[comp.treatment]
