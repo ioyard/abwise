@@ -291,13 +291,23 @@ def test_merged_header_over_an_empty_column_still_reads(tmp_path: Path) -> None:
             [["variant", "revenue"], ["control", 1.0], ["control", "=1+1"], ["b", 2.0], ["b", 3.0]],
             id="row-level",
         ),
+        pytest.param(
+            [["variant", "revenue"], ["control", 1.0], ["b", 2.0], ['="b"', "=1+1"]],
+            id="formula-only-row",
+        ),
     ],
 )
 def test_formula_without_a_saved_result_is_named(tmp_path: Path, rows: list[list[object]]) -> None:
     # openpyxl saves formulas with no cached result, as scripts that write workbooks do; read
-    # as values, such a cell is empty, which a row-level outcome would take as a blank.
+    # as values, such a cell is empty, which a row-level outcome would take as a blank, and a
+    # row of only such cells looks empty and would be dropped.
     path = write_sheet(tmp_path / "in.xlsx", rows)
-    ref, formula = ("C2", "=B2*0.05") if len(rows[0]) == 3 else ("B3", "=1+1")
+    ref, formula = next(
+        (f"{'ABC'[c]}{r + 1}", value)
+        for r, row in enumerate(rows)
+        for c, value in enumerate(row)
+        if str(value).startswith("=")
+    )
 
     result = invoke(["analyze", str(path), "--method", "fixed"])
 
