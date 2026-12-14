@@ -302,8 +302,6 @@ def test_srm_strips_json_names_to_match_expected_split_issue_235():
     assert result.exit_code == 0, result.output
 
 
-# --- issue #517: a mistyped 'conversions' on a non-conversion arm used to raise a TypeError ---
-
 _ARPU_ARMS: list[dict[str, Any]] = [
     {"name": "control", "revenue_sum": 1000, "revenue_sum_squares": 20000},
     {"name": "treatment", "revenue_sum": 1100, "revenue_sum_squares": 23000},
