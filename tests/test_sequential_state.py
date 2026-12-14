@@ -1001,3 +1001,101 @@ class TestCupedIsPinned:
         assert read_state(tmp_path)["cuped"] is cuped_first
         assert_clean_failure(look(LOOK_2, not cuped_first), 1, "cuped", "--force")
         ok(look(LOOK_2, cuped_first))
+
+
+class TestSrmFailedLooks:
+    """Issue #619: an SRM-failed look must be recorded and excluded from later verdicts."""
+
+    # Look 1 fails SRM (10k vs 12k) with a spurious lift (10% vs 11.67%, e-value > 100).
+    # Looks 2 and 3 pass SRM with balanced cumulative totals and near-zero lift.
+    SRM_BAD_LOOK_1 = {"control": (10000, 1000), "B": (12000, 1400)}
+    SRM_OK_LOOK_2 = {"control": (25000, 2500), "B": (25000, 2525)}
+    SRM_OK_LOOK_3 = {"control": (40000, 4000), "B": (40000, 4030)}
+
+    def test_srm_failed_look_does_not_leak_into_later_looks(self, tmp_path):
+        out1 = ok(run_look(tmp_path, self.SRM_BAD_LOOK_1, "--recommend"))
+        assert out1["srm"]["passed"] is False
+        assert "srm_detected" in out1["risk_flags"]
+        assert out1["recommendation"]["action"] == "investigate_data_quality"
+        assert out1["comparisons"][0]["e_value"] > 20.0
+        assert out1["analysis_settings"]["sequential_state"]["srm_failed_looks"] == [1]
+
+        state1 = read_state(tmp_path)
+        assert state1["looks"][0]["srm_passed"] is False
+        assert state1["looks"][0]["srm_p_value"] == pytest.approx(out1["srm"]["p_value"])
+
+        out2 = ok(run_look(tmp_path, self.SRM_OK_LOOK_2, "--recommend"))
+        assert out2["srm"]["passed"] is True
+        assert "srm_detected" not in out2["risk_flags"]
+        comp2 = out2["comparisons"][0]
+        seq2 = out2["analysis_settings"]["sequential_state"]
+        assert comp2["significant"] is False
+        assert seq2["running_max_e_values"]["B"] == pytest.approx(comp2["e_value"])
+        assert seq2["running_max_look_numbers"]["B"] == 2
+        assert seq2["decision_e_values"]["B"] == pytest.approx(comp2["e_value"])
+        assert seq2["running_intervals"]["B"] == {
+            "ci_low": comp2["ci_low"],
+            "ci_high": comp2["ci_high"],
+        }
+        assert seq2["srm_failed_looks"] == [1]
+        assert out2["recommendation"]["action"] == "continue_collecting_data"
+
+        report = tmp_path / "look3.md"
+        out3 = ok(run_look(tmp_path, self.SRM_OK_LOOK_3, "--recommend", "--report", str(report)))
+        comp3 = out3["comparisons"][0]
+        seq3 = out3["analysis_settings"]["sequential_state"]
+        assert comp3["significant"] is False
+        assert out3["recommendation"]["action"] == "continue_collecting_data"
+        assert seq3["srm_failed_looks"] == [1]
+        assert seq3["running_max_look_numbers"]["B"] in (2, 3)
+        assert seq3["running_intervals"]["B"] == {
+            "ci_low": max(comp2["ci_low"], comp3["ci_low"]),
+            "ci_high": min(comp2["ci_high"], comp3["ci_high"]),
+        }
+        assert validate_json_schema(out3, get_schema("analyze-output")) == []
+        assert validate_json_schema(read_state(tmp_path), get_schema("sequential-state")) == []
+        text = report.read_text(encoding="utf-8")
+        assert "SRM failed at look(s): 1" in text
+
+    def test_genuine_crossing_after_srm_failed_look_still_ships(self, tmp_path):
+        ok(run_look(tmp_path, self.SRM_BAD_LOOK_1, "--recommend"))
+        ok(run_look(tmp_path, self.SRM_OK_LOOK_2, "--recommend"))
+        # Look 3 has balanced traffic (SRM passes) and a clear genuine positive lift.
+        out3 = ok(run_look(tmp_path, {"control": (40000, 4000), "B": (40000, 4450)}, "--recommend"))
+        seq3 = out3["analysis_settings"]["sequential_state"]
+        assert out3["srm"]["passed"] is True
+        assert out3["comparisons"][0]["significant"] is True
+        assert out3["recommendation"]["action"] == "ship_B"
+        assert seq3["running_max_look_numbers"]["B"] == 3
+        assert seq3["srm_failed_looks"] == [1]
+
+    def test_older_state_file_without_srm_fields_loads_cleanly(self, tmp_path):
+        ok(run_look(tmp_path, {"control": (10000, 1000), "B": (10000, 1200)}))
+        state = read_state(tmp_path)
+        state["looks"][0].pop("srm_passed", None)
+        state["looks"][0].pop("srm_p_value", None)
+        (tmp_path / "exp.state.json").write_text(json.dumps(state), encoding="utf-8")
+
+        out2 = ok(run_look(tmp_path, {"control": (20000, 2000), "B": (20000, 2050)}))
+        seq2 = out2["analysis_settings"]["sequential_state"]
+        assert seq2["srm_failed_looks"] == []
+        assert seq2["running_max_look_numbers"]["B"] == 1
+        assert validate_json_schema(out2, get_schema("analyze-output")) == []
+        assert validate_json_schema(read_state(tmp_path), get_schema("sequential-state")) == []
+
+    @pytest.mark.parametrize(
+        ("field", "bad_value", "needle"),
+        [
+            ("srm_passed", "false", "srm_passed"),
+            ("srm_p_value", 1.5, "srm_p_value"),
+            ("srm_p_value", -0.1, "srm_p_value"),
+        ],
+    )
+    def test_invalid_srm_fields_in_state_file_are_rejected(
+        self, tmp_path, field, bad_value, needle
+    ):
+        ok(run_look(tmp_path, LOOK_1))
+        state = read_state(tmp_path)
+        state["looks"][0][field] = bad_value
+        (tmp_path / "exp.state.json").write_text(json.dumps(state), encoding="utf-8")
+        assert_clean_failure(run_look(tmp_path, LOOK_2), 1, "exp.state.json", needle)

@@ -76,6 +76,7 @@ _LOOK_FIELDS = (
     "comparisons",
     "recommendation_action",
 )
+_LOOK_OPTIONAL = ("srm_passed", "srm_p_value")
 
 _ARM_FIELDS = {"visitors", "conversions", "revenue_sum", "numerator_sum", "denominator_sum"}
 _COUNT_ARM_FIELDS = {"visitors", "conversions"}  # whole numbers of units
@@ -427,15 +428,18 @@ class LookHistory:
         """``(look_number, record)`` of the earlier looks of ``treatment`` this look builds on.
 
         Those that ran the same test as this look: not forced (their data broke the test's
-        assumptions, so their evidence must not keep a later verdict significant) and with the
-        tau this look uses. Once tau is pinned that is every unforced look; looks from before a
-        default tau could be pinned (see ``TauPins``) ran another test and are left out.
+        assumptions, so their evidence must not keep a later verdict significant), not failed
+        on SRM (broken assignment at an earlier look must not decide a later verdict), and
+        with the tau this look uses. Once tau is pinned that is every unforced, SRM-passing
+        look; looks from before a default tau could be pinned (see ``TauPins``) ran another
+        test and are left out.
         """
         tau = self._taus.used.get(treatment)
         return [
             (look["look_number"], look["comparisons"][treatment])
             for look in self.looks
             if not look["forced"]
+            and not _srm_failed(look)
             and treatment in look["comparisons"]
             and look["comparisons"][treatment]["sequential_tau"] == tau
         ]
@@ -509,12 +513,20 @@ class LookHistory:
                 return _sign(comp["absolute_lift"])
         return None
 
+    def srm_failed_looks(self, *, srm_passed: bool = True) -> list[int]:
+        """1-indexed look numbers whose SRM check failed, including this look if it did."""
+        failed = [look["look_number"] for look in self.looks if _srm_failed(look)]
+        if not srm_passed:
+            failed.append(self.look_number)
+        return failed
+
     def settings(
         self,
         comparisons: list[ComparisonResult],
         *,
         correction: str,
         decision_e_values: dict[str, float] | None,
+        srm_passed: bool = True,
     ) -> dict[str, Any]:
         """The ``analysis_settings.sequential_state`` object for this look.
 
@@ -538,6 +550,7 @@ class LookHistory:
             "running_max_look_numbers": {c.treatment: self._running_max(c)[1] for c in comparisons},
             "decision_e_values": {c.treatment: decided[c.treatment] for c in comparisons},
             "running_intervals": self.running_intervals(comparisons),
+            "srm_failed_looks": self.srm_failed_looks(srm_passed=srm_passed),
             "forced": self.forced,
             "mismatches": list(self.mismatches),
         }
@@ -606,6 +619,8 @@ class LookHistory:
                 "timestamp": stamp,
                 "forced": self.forced,
                 "mismatches": list(self.mismatches),
+                "srm_passed": result.srm.passed,
+                "srm_p_value": result.srm.p_value,
                 "arms": {v.name: {f: _count(v, f) for f in fields} for v in inp.variants},
                 "comparisons": {
                     c.treatment: {
@@ -880,13 +895,31 @@ def _validate(data: Any, path: str) -> None:
                 )
 
 
+def _srm_failed(look: dict[str, Any]) -> bool:
+    """Whether a recorded look failed SRM (older state files without the field did not)."""
+    return look.get("srm_passed") is False
+
+
+def _srm_fields_problem(look: dict[str, Any]) -> str | None:
+    if "srm_passed" in look and not isinstance(look["srm_passed"], bool):
+        return ".srm_passed must be true or false."
+    if "srm_p_value" in look and (
+        not _is_number(look["srm_p_value"]) or not 0 <= look["srm_p_value"] <= 1
+    ):
+        return ".srm_p_value must be a number in [0, 1]."
+    return None
+
+
 def _look_problem(look: Any, number: int) -> str | None:
     """What is wrong with one recorded look, or None."""
     if not isinstance(look, dict):
         return " must be an object."
-    fields = set(look)
-    if fields != set(_LOOK_FIELDS):
-        return f" must have exactly the fields {', '.join(_LOOK_FIELDS)}."
+    missing = [k for k in _LOOK_FIELDS if k not in look]
+    if missing:
+        return f" is missing field(s) {', '.join(missing)}."
+    extra = sorted(set(look) - set(_LOOK_FIELDS) - set(_LOOK_OPTIONAL))
+    if extra:
+        return f" has unknown field(s) {', '.join(extra)}."
     if not _is_int(look["look_number"]) or look["look_number"] != number:
         return f".look_number must be {number}."
     if not isinstance(look["timestamp"], str):
@@ -895,6 +928,9 @@ def _look_problem(look: Any, number: int) -> str | None:
         return ".forced must be true or false."
     if not _is_str_list(look["mismatches"]):
         return ".mismatches must be a list of strings."
+    srm_problem = _srm_fields_problem(look)
+    if srm_problem:
+        return srm_problem
     action = look["recommendation_action"]
     if action is not None and not isinstance(action, str):
         return ".recommendation_action must be a string or null."

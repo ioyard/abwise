@@ -35,6 +35,7 @@ from .state import (
     _CONFIG_FIELDS,
     _COUNT_ARM_FIELDS,
     _CUPED_SETTINGS_FIELDS,
+    _LOOK_OPTIONAL,
     _OPTIONAL,
     COUNT_FIELDS,
     STATE_SCHEMA_VERSION,
@@ -45,6 +46,8 @@ from .state import (
     _is_int,
     _is_number,
     _is_str_list,
+    _srm_failed,
+    _srm_fields_problem,
     _uses_cuped,
     _winsorization,
     _winsorization_problem,
@@ -761,10 +764,14 @@ class GroupSequentialHistory(LookHistory):
             comp.significant = raw <= self.alpha_level
 
     def _earlier(self, treatment: str, field: str) -> list[Any]:
-        return [look["comparisons"][treatment][field] for look in self.looks]
+        return [
+            look["comparisons"][treatment][field] for look in self.looks if not _srm_failed(look)
+        ]
 
     def _first_crossing(self, treatment: str) -> int | None:
         for look in self.looks:
+            if _srm_failed(look):
+                continue
             if look["comparisons"][treatment]["repeated_p_value"] <= self.alpha_level:
                 return look["look_number"]
         return self.look_number if self._own_p[treatment] <= self.alpha_level else None
@@ -796,7 +803,9 @@ class GroupSequentialHistory(LookHistory):
             out[comp.treatment] = {"ci_low": low, "ci_high": high}
         return out
 
-    def look_settings(self, comparisons: list[ComparisonResult]) -> dict[str, Any]:
+    def look_settings(
+        self, comparisons: list[ComparisonResult], *, srm_passed: bool = True
+    ) -> dict[str, Any]:
         """The ``analysis_settings.group_sequential`` object for this look."""
         names = [c.treatment for c in comparisons]
         return {
@@ -813,6 +822,7 @@ class GroupSequentialHistory(LookHistory):
             "repeated_p_values": {name: self._own_p[name] for name in names},
             "first_crossing_look": {name: self._first_crossing(name) for name in names},
             "running_intervals": self.running_intervals(comparisons),
+            "srm_failed_looks": self.srm_failed_looks(srm_passed=srm_passed),
         }
 
     def record(
@@ -857,6 +867,8 @@ class GroupSequentialHistory(LookHistory):
             {
                 "look_number": self.look_number,
                 "timestamp": stamp,
+                "srm_passed": result.srm.passed,
+                "srm_p_value": result.srm.p_value,
                 "arms": {v.name: {f: _count(v, f) for f in fields} for v in inp.variants},
                 "n_total": self.n_total,
                 "final_look": self.final,
@@ -982,8 +994,12 @@ def _look_problem(look: Any, number: int, arms_expected: list[str]) -> str | Non
     """What is wrong with one recorded look, or None."""
     if not isinstance(look, dict):
         return " must be an object."
-    if set(look) != set(_LOOK_FIELDS):
-        return f" must have exactly the fields {', '.join(_LOOK_FIELDS)}."
+    missing = [k for k in _LOOK_FIELDS if k not in look]
+    if missing:
+        return f" is missing field(s) {', '.join(missing)}."
+    extra = sorted(set(look) - set(_LOOK_FIELDS) - set(_LOOK_OPTIONAL))
+    if extra:
+        return f" has unknown field(s) {', '.join(extra)}."
     if not _is_int(look["look_number"]) or look["look_number"] != number:
         return f".look_number must be {number}."
     if not isinstance(look["timestamp"], str):
@@ -992,6 +1008,9 @@ def _look_problem(look: Any, number: int, arms_expected: list[str]) -> str | Non
         return ".n_total must be a whole number >= 1."
     if not isinstance(look["final_look"], bool):
         return ".final_look must be true or false."
+    srm_problem = _srm_fields_problem(look)
+    if srm_problem:
+        return srm_problem
     arms: Any = look["arms"]
     if not isinstance(arms, dict) or set(arms) != set(arms_expected):
         return f".arms must have an entry for exactly {', '.join(arms_expected)}."

@@ -1228,6 +1228,13 @@ def _group_sequential_lines(gs: dict | None) -> list[str]:
             f"{look['look_number']} ({look['n_total']:,} visitors)" for look in previous
         )
         lines.append(f"- Earlier looks: {history}")
+    srm_failed = gs.get("srm_failed_looks") or []
+    if srm_failed:
+        failed_list = ", ".join(str(n) for n in srm_failed)
+        lines.append(
+            f"- SRM failed at look(s): {failed_list} "
+            "(excluded from later looks' cumulative evidence)"
+        )
     return lines
 
 
@@ -1262,6 +1269,13 @@ def _sequential_state_lines(seq: dict | None) -> list[str]:
             "the test is tuned to the wrong scale of lift. To fix it, start a new state file, "
             "ideally with an explicit `--sequential-tau` set to the smallest lift worth "
             "detecting (a different `--sequential-tau` with this state file is a mismatch)."
+        )
+    srm_failed = seq.get("srm_failed_looks") or []
+    if srm_failed:
+        failed_list = ", ".join(str(n) for n in srm_failed)
+        lines.append(
+            f"- SRM failed at look(s): {failed_list} "
+            "(excluded from later looks' cumulative evidence)"
         )
     if seq["forced"]:
         lines.append(f"- Forced past state mismatches: {'; '.join(seq['mismatches'])}")
