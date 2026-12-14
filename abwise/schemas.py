@@ -1444,7 +1444,9 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "not": {"type": "object", "required": ["bootstrap_ci"]},
                 "description": (
                     "Optional metadata describing how tabular inputs were parsed. "
-                    "bootstrap_ci is computed by --bootstrap-samples and cannot be supplied."
+                    "bootstrap_ci is computed by --bootstrap-samples and cannot be supplied. "
+                    "The fields analyze reads (such as blank_outcomes, blank_outcome_check, "
+                    "winsorization and cuped) must have the shape a table run writes."
                 ),
             },
         },

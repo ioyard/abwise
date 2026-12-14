@@ -491,7 +491,6 @@ _MALFORMED_INTERPRETATION = [
     ({"arpu_tail_diagnostics": {"heavy_tailed": True, "max_cv": "x"}}, "max_cv"),
     ({"cuped": {"enabled": True, "theta": {"a": 1}}}, "input_interpretation.cuped.theta"),
     ({"cuped": {"enabled": True, "covariates": [{"theta": "x"}]}}, "cuped.covariates[0].theta"),
-    ({"bootstrap_ci": {"t": {"ci_low": [1]}}}, "input_interpretation.bootstrap_ci.t.ci_low"),
     ({"column_roles": 1}, "input_interpretation.column_roles"),
     ({"cuped_missing": {"covariates": {"x": 1}}}, "input_interpretation.cuped_missing"),
 ]
