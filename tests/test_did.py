@@ -236,7 +236,6 @@ def test_pre_trend_on_extreme_period_labels_matches_their_rescaled_panel(scaled)
 
 @pytest.mark.parametrize("zero", ["0e-100000000000000000000", "-0.0E+100000000000000000000"])
 def test_pre_trend_on_a_zero_label_with_a_huge_exponent_matches_zero(zero):
-    """#533: Decimal refuses such exponents, but the label is exactly 0."""
     panel = _geo(np.random.default_rng(2), trend=1.0)
     labels = [str(v) for v in range(10)]
     expected = analyze_panel(_relabel(panel, labels))["pre_trend"]
