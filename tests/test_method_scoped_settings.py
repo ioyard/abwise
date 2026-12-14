@@ -116,6 +116,25 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
                         (samples, seed, tau),
                     )
 
+    def test_pyproject_bootstrap_keeps_pyproject_seed(self):
+        # #545: a configured bootstrap must draw with the configured seed, not the default 7.
+        (self.dir / "pyproject.toml").write_text(
+            "[tool.abwise]\nbootstrap_samples = 100\nrandom_seed = 123\n", encoding="utf-8"
+        )
+        (self.dir / "rows.csv").write_text(ROW_ARPU_CSV, encoding="utf-8")
+        base = ["rows.csv", "--method", "fixed"]
+        configured = self.invoke(base, self.dir)
+        flagged = self.invoke([*base, "--bootstrap-samples", "100"], self.dir)
+        for res in (configured, flagged):
+            self.assertEqual(res.exit_code, 0, res.output)
+        configured_settings = json.loads(configured.stdout)["analysis_settings"]
+        flagged_settings = json.loads(flagged.stdout)["analysis_settings"]
+        self.assertEqual(configured_settings["random_seed"], 123)
+        self.assertEqual(
+            configured_settings["input_interpretation"]["bootstrap_ci"],
+            flagged_settings["input_interpretation"]["bootstrap_ci"],
+        )
+
     def test_method_flag_overriding_file_method_drops_file_bayesian_settings(self):
         # Like `duration`: the file's settings were written for its own method.
         src = self.dir / "bayes.json"

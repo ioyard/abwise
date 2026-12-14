@@ -713,7 +713,10 @@ def _load_analysis_payload(
         resolve_column_mapping,
     )
 
-    bootstrap = defaults.get("bootstrap_samples") is not None
+    bootstrap = (
+        defaults.get("bootstrap_samples") is not None
+        or config_payload.get("bootstrap_samples") is not None
+    )
     cuped_cross_fit = (
         defaults.get("cuped_folds") is not None or config_payload.get("cuped_folds") is not None
     )
