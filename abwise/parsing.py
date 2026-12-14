@@ -1616,10 +1616,15 @@ def validate_input(inp: AnalysisInput) -> None:
         if quantile_decision_fields:
             joined = ", ".join(quantile_decision_fields)
             verb = "does not" if len(quantile_decision_fields) == 1 else "do not"
+            omit = (
+                f"Omit {quantile_decision_fields[0]}"
+                if len(quantile_decision_fields) == 1
+                else "Omit them"
+            )
             raise ValueError(
                 f"{joined} {verb} apply to primary_metric 'quantile': quantile metrics have no "
                 "direction, so directional decision rules would invert lower-is-better metrics. "
-                "Omit them to get the quantile estimate and interval, or use a statistical "
+                f"{omit} to get the quantile estimate and interval, or use a statistical "
                 "quantile guardrail with direction 'decrease'."
             )
     for variant in inp.variants:

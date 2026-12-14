@@ -729,9 +729,14 @@ def test_cli_flag_on_quantile_json_exits_2(
     ("toml_snippet", "expected_key"),
     [
         ("non_inferiority_margin = 0.05\n", "non_inferiority_margin"),
+        ("quantile = 0.95\nnon_inferiority_margin = 0.05\n", "non_inferiority_margin"),
         ('primary_metric = "quantile"\nrope = [-10.0, 10.0]\n', "rope"),
         ("relative_rope = [-0.05, 0.05]\n", "relative_rope"),
         ("[tool.abwise.decision_policy]\nenabled = true\n", "decision_policy.enabled"),
+        (
+            "[tool.abwise.decision_policy]\nbayes_prob_beats_control = 0.95\n",
+            "decision_policy.enabled",
+        ),
     ],
 )
 def test_config_directional_rules_rejected_for_quantile_primary(
@@ -746,6 +751,8 @@ def test_config_directional_rules_rejected_for_quantile_primary(
     assert result.exit_code == 2, result.output
     assert expected_key in result.output
     assert "pyproject.toml" in result.output
+    assert "override it with --" not in result.output
+    assert "This quantile and " not in result.output
 
 
 def test_no_recommend_overrides_config_decision_policy_for_quantile_primary(

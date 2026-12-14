@@ -1129,26 +1129,25 @@ def analyze(
         ]
         if cli_q_flags:
             raise click.UsageError(_quantile_decision_error(cli_q_flags))
-        for key, flag in (
-            ("non_inferiority_margin", "--non-inferiority-margin"),
-            ("rope", "--rope"),
-            ("relative_rope", "--relative-rope"),
-        ):
+        for key in ("non_inferiority_margin", "rope", "relative_rope"):
             if (
                 key in config_payload
                 and defaults.get(key) is None
                 and input_payload.get(key) == config_payload[key]
             ):
-                conflict = _quantile_decision_error([flag])
-                raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
+                raise click.UsageError(
+                    f"{_quantile_decision_error([key])} "
+                    f"This {key} is set in [tool.abwise] in {config_source}: "
+                    "remove it there or pass --no-config."
+                )
         config_policy = config_payload.get("decision_policy")
         merged_policy = input_payload.get("decision_policy")
         if (
             recommend is None
             and isinstance(config_policy, dict)
-            and config_policy.get("enabled") is True
+            and config_policy.get("enabled", True) is True
             and isinstance(merged_policy, dict)
-            and merged_policy.get("enabled") is True
+            and merged_policy.get("enabled", True) is True
         ):
             raise click.UsageError(
                 f"{_quantile_decision_error(['decision_policy.enabled'])} "
