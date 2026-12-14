@@ -326,14 +326,22 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 )
             return f"- **Decision**: Ship `{winner}`."
         if action == "stop_and_rollback":
+            blocked = {g.variant for g in result.guardrails if g.variant is not None and _blocks(g)}
+            losers = [
+                c.treatment
+                for c in result.comparisons
+                if c.treatment not in blocked and _decided_direction(result, c) < 0
+            ]
             subject = (
-                f"`{result.comparisons[0].treatment}`"
-                if len(result.comparisons) == 1
-                else "All treatments"
+                "All treatments"
+                if len(losers) == len(result.comparisons) > 1
+                else ", ".join(f"`{name}`" for name in losers)
             )
+            excluded = [f"`{c.treatment}`" for c in result.comparisons if c.treatment in blocked]
+            excluded_note = f"; {', '.join(excluded)} failed a guardrail" if excluded else ""
             return (
                 f"- **Decision**: Stop and roll back — {subject} performed significantly "
-                f"worse than `{result.control_variant}`."
+                f"worse than `{result.control_variant}`{excluded_note}."
             )
         if GUARDRAIL_HOLD_NOTE in rec.rationale:
             held = "Keep running" if action == "continue_collecting_data" else "Do not ship yet"

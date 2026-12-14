@@ -1469,8 +1469,13 @@ def _recommend(
                         -(x.expected_loss or 0.0),
                     ),
                 )
+                subject = (
+                    "Every treatment is"
+                    if len(qualifying_losers) == len(comparisons)
+                    else f"{', '.join(c.treatment for c in qualifying_losers)} are"
+                )
                 rationale = (
-                    f"Every treatment is unlikely to beat control "
+                    f"{subject} unlikely to beat control "
                     f"(worst: {worst.treatment}, "
                     f"P(win)={worst.probability_beats_control:.3f}, "
                     f"expected_loss={worst.expected_loss:.6f}).{excluded_note}"
@@ -1706,13 +1711,18 @@ def _recommend(
 
     if losers and len(losers) == len(eligible):
         worst = min(losers, key=lambda x: x.absolute_lift)
+        subject = (
+            "every treatment"
+            if len(losers) == len(comparisons)
+            else ", ".join(c.treatment for c in losers)
+        )
         evidence = (
-            f"Fixed-horizon significant negative lift detected for every treatment "
+            f"Fixed-horizon significant negative lift detected for {subject} "
             f"(worst: {worst.treatment}, adjusted p={worst.p_value:.6g} "
             f"<= alpha={inp.alpha:g}). "
             "Valid only when evaluated once at the planned experiment end."
             if fixed
-            else f"Significant negative lift detected for every treatment "
+            else f"Significant negative lift detected for {subject} "
             f"(worst: {worst.treatment}, {e_evidence(worst)})."
         )
         return Recommendation(
