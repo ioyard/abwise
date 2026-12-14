@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import tomllib
 from collections.abc import Callable, Sequence
@@ -314,6 +315,58 @@ _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
     "covariate_column": ("str",),
     "stratum_column": ("str",),
 }
+
+
+_ANALYZE_FLAG_KEYS = (
+    "alpha",
+    "quantile",
+    "correction",
+    "sequential_tau",
+    "samples",
+    "random_seed",
+    "rope",
+    "relative_rope",
+    "non_inferiority_margin",
+    "expected_split",
+    "cuped_folds",
+    "cuped_missing",
+    "winsorize",
+    "winsorize_covariates",
+    "bootstrap_samples",
+    "covariate_column",
+    "stratum_column",
+)
+
+
+def config_error_message(
+    message: str,
+    *,
+    config: dict[str, Any],
+    flags: dict[str, Any],
+    config_source: str | None,
+    merged_input: dict[str, Any] | None = None,
+    keys: Sequence[str] = _ANALYZE_FLAG_KEYS,
+) -> str | None:
+    blamed = []
+    for key in keys:
+        if key not in config or flags.get(key) is not None:
+            continue
+        if merged_input is not None and merged_input.get(key) != config[key]:
+            continue
+        flag = re.escape("--" + key.replace("_", "-"))
+        named = re.sub(rf"(?<![\w-]){flag}(?![\w-])", key, message)
+        if re.search(rf"(?<![\w-]){key}(?![\w-])", named):
+            message = named
+            blamed.append(key)
+    if not blamed:
+        return None
+    keys_named = " and ".join(blamed)
+    flags_hint = " or ".join("--" + key.replace("_", "-") for key in blamed)
+    verb, pronoun = ("is", "it") if len(blamed) == 1 else ("are", "them")
+    return (
+        f"{message} This {keys_named} {verb} set in [tool.abwise] in {config_source}: fix "
+        f"{pronoun} there, override {pronoun} with {flags_hint}, or pass --no-config."
+    )
 
 
 def _toml_type(value: Any) -> str:
