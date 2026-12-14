@@ -20,6 +20,7 @@ from .jsonio import decode_utf8
 from .models import (
     CrossFitCupedPayload,
     RowArpuMomentsPayload,
+    RowBootstrapCI,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
     RowWinsorization,
@@ -257,16 +258,22 @@ def _reject_non_csv(text: str) -> None:
                 "Input is JSON, not CSV. Give a JSON file a .json extension, or pass "
                 "--input-format json to analyze or duration."
             )
-    end = text.find("\n")
-    header = text if end < 0 else text[:end]
-    if "," not in header:
+    if len(_first_record(text, ",")) == 1:
+        first_line = text.partition("\n")[0]
         for delimiter, name in _DELIMITERS.items():
-            if delimiter in header:
+            if delimiter in first_line or len(_first_record(text, delimiter)) > 1:
                 raise ValueError(
                     f"The header line is separated by {name}, not commas, and abwise reads "
                     "comma-separated files only. Re-save the file as 'CSV UTF-8 (Comma "
                     "delimited)', or replace the separators with commas."
                 )
+
+
+def _first_record(text: str, delimiter: str) -> list[str]:
+    try:
+        return next(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter), [])
+    except csv.Error as exc:
+        raise ValueError(f"Malformed CSV input: {exc}") from exc
 
 
 def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any, ...]]]:
@@ -752,6 +759,34 @@ def _resolve_stratum_column(
     )
 
 
+def _reject_text_shifted_past_stratum(
+    table: Table,
+    stratum_col: str | None,
+    slots: Sequence[tuple[str, str]],
+    allow_binary: bool = False,
+) -> None:
+    if stratum_col is None or table.roles is not None:
+        return
+    cols = list(table.columns)
+    after = cols[cols.index(stratum_col) + 1 :]
+    for role, col in slots:
+        column = table.columns[col]
+        if col not in after or not isinstance(column, Factor):
+            continue
+        cells = [v for v in column.distinct if not is_blank(v)]
+        if not cells or any(parse_number(v) is not None for v in cells):
+            continue
+        if allow_binary and column.is_binary():
+            continue
+        raise UsageOptionError(
+            f"Stratum column '{stratum_col}' (column {cols.index(stratum_col) + 1}) is taken out "
+            f"before the other columns are read by position, so '{col}' lands in the {role} "
+            f"slot and holds no numbers. If '{col}' is the stratum, pass --stratum-column "
+            f"{shlex.quote(col)}; otherwise map the columns by header with --columns "
+            "role=header,... (see --help)."
+        )
+
+
 def _column_codes(table: Table, col_name: str) -> tuple[list[str], np.ndarray]:
     """Distinct non-empty stripped labels of ``col_name`` in first-seen order, plus row codes."""
     if col_name == next(iter(table.columns)):
@@ -1094,6 +1129,9 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
     variant_col = other_cols[0]
     num_col = other_cols[1]
     den_col = other_cols[2]
+    _reject_text_shifted_past_stratum(
+        table, stratum_col, [("numerator", num_col), ("denominator", den_col)]
+    )
     control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
     data_cols = [c for c in other_cols if c != control_col]
     if len(data_cols) != 3:
@@ -1501,6 +1539,12 @@ def _build_payload_from_row_level(
         raise ValueError("Row-level input requires at least 2 columns: variant name and outcome.")
     variant_col = other_cols[0]
     outcome_col = other_cols[1]
+    _reject_text_shifted_past_stratum(
+        table,
+        stratum_col,
+        [("outcome", outcome_col)],
+        allow_binary=defaults.get("primary_metric") in (None, "conversion_rate"),
+    )
     cov_cols = (
         []
         if covariate_column is None
@@ -1776,7 +1820,7 @@ def _build_payload_from_row_level(
                         "n_bootstrap": int(bootstrap_samples),
                         "confidence_level": interval_level(alpha_boot),
                     }
-                extra_interpretation["bootstrap_ci"] = boot_ci
+                extra_interpretation["bootstrap_ci"] = RowBootstrapCI(boot_ci)
 
     column_roles = {"variant": variant_col, "outcome": outcome_col}
     if len(cov_cols) == 1:

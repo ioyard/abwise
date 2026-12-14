@@ -159,9 +159,7 @@ class PayloadAndCliCorrectnessTests(unittest.TestCase):
                 }
                 result = analyze(parse_payload(payload))
                 self.assertFalse(result.analysis_settings.decision_policy["enabled"])
-                self.assertEqual(
-                    result.analysis_settings.decision_policy["source"], "decision_policy"
-                )
+                self.assertEqual(result.analysis_settings.decision_policy["source"], "none")
                 self.assertIsNone(result.recommendation)
 
 

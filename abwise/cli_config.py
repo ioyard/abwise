@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 
 import click
 
-from .jsonio import decode_utf8, loads_json
+from .jsonio import WorkbookInputError, decode_utf8, loads_json
 from .models import BAYESIAN_POLICY_KEYS
 
 # A tabular input's rows, and how to build the analysis payload from them (or from the same
@@ -456,19 +456,48 @@ def _read_text_file(path: str) -> str:
     return decode_utf8(Path(path).read_bytes())
 
 
+def _first_line_if_not_json_at_all(raw: str) -> str | None:
+    head = raw.lstrip()
+    if head.startswith(("{", "[")):
+        return None
+    return head.partition("\n")[0]
+
+
 def loads_json_input(raw: str) -> Any:
     """``loads_json`` for an input table, naming CSV that was read as JSON as such."""
     try:
         return loads_json(raw)
     except json.JSONDecodeError as exc:
-        head = raw.lstrip()
-        first_line = head[: head.find("\n")] if "\n" in head else head
-        if exc.pos == len(raw) - len(head) and "," in first_line:
+        first_line = _first_line_if_not_json_at_all(raw)
+        if first_line is not None and "," in first_line:
             raise ValueError(
                 f"Input is not JSON: it starts with {first_line[:60]!r}, which looks like CSV. "
                 "Pass --input-format csv, or give the file a .csv extension."
             ) from exc
         raise
+
+
+def _srm_reads_json(got: str) -> str:
+    return (
+        f'srm reads JSON ({{"visitors": [...], "expected_split": ...}}); got {got}. Pass '
+        "--visitors name=count,... (e.g. control=30000,treatment=30000), or run 'abwise analyze "
+        "FILE --method <method> --validate-only', which runs the same SRM check on CSV/XLSX."
+    )
+
+
+def load_srm_json(input_path: str) -> Any:
+    try:
+        raw = _read_stdin() if input_path == "-" else _read_text_file(input_path)
+    except WorkbookInputError as exc:
+        raise ValueError(_srm_reads_json("an Excel workbook")) from exc
+    try:
+        return loads_json(raw)
+    except json.JSONDecodeError as exc:
+        first_line = _first_line_if_not_json_at_all(raw)
+        if first_line is None:
+            raise
+        got = "CSV" if "," in first_line else "text that is not JSON"
+        raise ValueError(_srm_reads_json(got)) from exc
 
 
 def _validate_sheet_option(
@@ -766,7 +795,10 @@ def _load_analysis_payload(
         resolve_column_mapping,
     )
 
-    bootstrap = defaults.get("bootstrap_samples") is not None
+    bootstrap = (
+        defaults.get("bootstrap_samples") is not None
+        or config_payload.get("bootstrap_samples") is not None
+    )
     cuped_cross_fit = (
         defaults.get("cuped_folds") is not None or config_payload.get("cuped_folds") is not None
     )

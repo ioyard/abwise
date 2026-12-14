@@ -29,6 +29,7 @@ from .models import (
     GuardrailInput,
     NigPrior,
     RowArpuMomentsPayload,
+    RowBootstrapCI,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
     RowWinsorization,
@@ -183,7 +184,7 @@ def _with_variant_name(row: Any) -> Any:
     return row
 
 
-def _check_variant_fields(variant: VariantInput, label: str, *, conversions: bool) -> None:
+def _check_variant_fields(variant: VariantInput, label: str) -> None:
     """The field types the schema promises, checked before any arithmetic on them."""
     if not isinstance(variant.name, str) or not variant.name.strip():
         raise ValueError(f"{label}variant name must be a non-empty string, got {variant.name!r}.")
@@ -193,7 +194,7 @@ def _check_variant_fields(variant: VariantInput, label: str, *, conversions: boo
             f"{label}visitors must be a positive integer for {variant.name}, "
             f"got {variant.visitors!r}."
         )
-    if conversions and not _is_count(variant.conversions):
+    if not _is_count(variant.conversions):
         raise ValueError(
             f"{label}conversions must be a non-negative integer for {variant.name}, "
             f"got {variant.conversions!r}."
@@ -871,6 +872,13 @@ def _parse_payload(payload: dict) -> AnalysisInput:
     raw_interpretation = payload.get("input_interpretation") or {}
     carriers: dict[str, Any] = {}
     if isinstance(raw_interpretation, dict):
+        if "bootstrap_ci" in raw_interpretation and not isinstance(
+            raw_interpretation["bootstrap_ci"], RowBootstrapCI
+        ):
+            raise ValueError(
+                "'input_interpretation.bootstrap_ci' is computed by --bootstrap-samples from "
+                "row-level ARPU data and cannot be supplied in JSON; remove it."
+            )
         for key, (carrier_type, _) in _INTERNAL_CARRIERS.items():
             if key in raw_interpretation:
                 if not isinstance(raw_interpretation[key], carrier_type):
@@ -902,6 +910,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         payload, method, input_interpretation, cross_fit_cuped=cross_fit_cuped
     )
 
+    decision_policy = DecisionPolicy()
     if decision_policy_payload is not None:
         if not isinstance(decision_policy_payload, dict):
             raise ValueError("'decision_policy' must be a JSON object.")
@@ -935,17 +944,13 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         if not isinstance(enabled, bool):
             # bool("false") is True: a quoted flag used to switch recommendations on.
             raise ValueError(f"decision_policy.enabled must be true or false, got {enabled!r}.")
-        if method == "bayesian" and enabled:
-            thresholds = _parse_thresholds(decision_policy_payload)
-        else:
-            thresholds = None
-        decision_policy = DecisionPolicy(
-            enabled=enabled,
-            thresholds=thresholds,
-            source="decision_policy",
-        )
-    else:
-        decision_policy = DecisionPolicy(enabled=False, thresholds=None, source="none")
+        if enabled:
+            thresholds = (
+                _parse_thresholds(decision_policy_payload) if method == "bayesian" else None
+            )
+            decision_policy = DecisionPolicy(
+                enabled=True, thresholds=thresholds, source="decision_policy"
+            )
 
     samples = _as_int_if_integral(payload.get("samples"))
     random_seed = _as_int_if_integral(payload.get("random_seed"))
@@ -1052,7 +1057,7 @@ def _validate_variant_metrics(variants: list[VariantInput], metric: str, label: 
             raise ValueError(
                 f"{label}: 'values' only applies to metric 'quantile' ({variant.name})."
             )
-        _check_variant_fields(variant, f"{label}: ", conversions=metric == "conversion_rate")
+        _check_variant_fields(variant, f"{label}: ")
         if variant.visitors <= 0:
             raise ValueError(f"{label}: visitors must be positive for {variant.name}.")
         _check_counts(variant, f"{label}: ")
@@ -1458,7 +1463,7 @@ def validate_input(inp: AnalysisInput) -> None:
         raise ValueError("At least 2 variants are required.")
 
     for variant in inp.variants:
-        _check_variant_fields(variant, "", conversions=True)
+        _check_variant_fields(variant, "")
     names = [v.name for v in inp.variants]
     check_distinct_arms(names)
 

@@ -196,6 +196,10 @@ class RowWinsorization:
     covariates: bool
 
 
+class RowBootstrapCI(dict):
+    pass
+
+
 @dataclass
 class AnalysisInput:
     experiment_name: str
