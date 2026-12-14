@@ -13,6 +13,7 @@ Read this for revenue or ratio metrics, CUPED/CUPAC covariates, cluster-randomiz
 
 - **A passed guardrail is not a safe one:** a statistical guardrail fails only on a proven regression, so an underpowered one passes. Set `"test": "non_inferiority"` on the guardrail when the user needs proof of no harm, and read each guardrail's `outcome` (`regressed`, `non_inferior`, `inconclusive`) and the `guardrail_inconclusive` risk flag (in `fixed` mode an inconclusive arm is excluded from shipping so a clean qualifying runner-up can ship; in `sequential`/`bayesian` the leader is held and any clean runner-up is named in `rationale`).
 - **Percentile guardrails (p95 latency):** a threshold guardrail (`control`/`treatment` floats) has no uncertainty. With per-user values, use a statistical guardrail with `metric: "quantile"`, `quantile: 0.95` and each arm's `values` under `--method fixed` (the only method quantile metrics support); pass one value per user, not one per page load.
+- **Median time to first action:** keep the users who never act. Follow every user over a common window, and code every user who has not acted by its end as the same time, above the window's length. Pick a `quantile` well below each arm's share of users who acted. Rerunning with a different coded value must give the same quantiles, lift and interval. Dropping non-actors or leaving them blank compares only the users who acted, which biases the lift in either direction when the treatment changes how many act. Report the share who acted as a conversion metric too.
 
 ## Decision thresholds
 
