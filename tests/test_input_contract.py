@@ -480,8 +480,6 @@ def test_null_means_omitted_through_the_python_api(seed_name, path):
     assert asdict(parsed_null) == asdict(parsed_without)
 
 
-# The schema leaves input_interpretation's contents open, but the report and --state read
-# these fields as numbers, counts and maps; a JSON caller can claim any of them (issue #510).
 _MALFORMED_INTERPRETATION = [
     ({"blank_outcomes": 1}, "input_interpretation.blank_outcomes"),
     ({"blank_outcomes": {"control": -1}}, "input_interpretation.blank_outcomes.control"),

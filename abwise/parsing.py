@@ -772,7 +772,6 @@ def _public_interpretation(interpretation: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in interpretation.items() if k not in _INTERNAL_CARRIERS}
 
 
-# A shape checks one value and names its JSON path when it is wrong.
 _Shape = Callable[[Any, str], None]
 
 
@@ -840,9 +839,6 @@ def _number_or_numbers(value: Any, path: str) -> None:
     (_list_of(_number()) if isinstance(value, list) else _number())(value, path)
 
 
-# The fields of ``input_interpretation`` that the engine, the report or ``--state`` read with
-# an assumed type. Connectors write them from row-level data; a JSON caller can claim them,
-# so they are checked here rather than trusted downstream. Other keys pass through as-is.
 _INTERPRETATION_SHAPES: dict[str, _Shape] = {
     "blank_outcomes": _map_of(_count),
     "blank_outcome_check": _object(
