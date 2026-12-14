@@ -25,6 +25,7 @@ from .cli_config import (
     _parse_expected_split_option,
     _resolve_input,
     _validate_sheet_option,
+    config_error_message,
 )
 from .models import SCHEMA_VERSION
 
@@ -154,6 +155,13 @@ _CONVERSION_ONLY = ("baseline_rate",)
 _ARPU_ONLY = ("baseline_mean", "baseline_sd", "baseline_cv")
 # absolute_mde is in the metric's units, so a file's value does not carry to another metric.
 _METRIC_SCOPED = (*_CONVERSION_ONLY, *_ARPU_ONLY, "absolute_mde")
+
+
+def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
+    """The metric an --input file was written for; None when only its ARPU columns say."""
+    if "metric" in file_req:
+        return file_req["metric"]
+    return None if any(k in file_req for k in _ARPU_ONLY) else default
 
 
 @click.command(cls=SectionedCommand, epilog=DURATION_EPILOG)
@@ -496,7 +504,8 @@ def duration(
             # When --method or --metric overrides the input's value, settings scoped to the
             # overridden method/metric were written for a different mode, so ignore them.
             method_overridden = method is not None and file_req.get("method", method) != method
-            metric_overridden = metric is not None and file_req.get("metric", metric) != metric
+            file_metric = _file_metric(file_req, default=req["metric"])
+            metric_overridden = metric is not None and file_metric not in (None, metric)
             file_keys = set(file_req)
             if method_overridden:
                 file_keys -= set(_METHOD_SCOPED)
@@ -715,7 +724,15 @@ def duration(
     except UsageOptionError as exc:
         raise click.UsageError(str(exc)) from exc
     except (ValueError, json.JSONDecodeError) as exc:
-        raise click.ClickException(str(exc)) from exc
+        blamed = config_error_message(
+            str(exc),
+            config=config,
+            flags=flags,
+            config_source=config_source,
+            merged_input=req,
+            keys=("cuped_r_squared",),
+        )
+        raise click.ClickException(blamed or str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 
@@ -957,7 +974,14 @@ def power(
             cluster_design=cluster_design,
         )
     except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
+        blamed = config_error_message(
+            str(exc),
+            config=config,
+            flags={"cuped_r_squared": cuped_r_squared},
+            config_source=config_source,
+            keys=("cuped_r_squared",),
+        )
+        raise click.ClickException(blamed or str(exc)) from exc
 
     rendered = json.dumps(
         {"schema_version": SCHEMA_VERSION, **asdict(result), "config_source": config_source},

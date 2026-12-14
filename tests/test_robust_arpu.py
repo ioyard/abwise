@@ -4,10 +4,12 @@ import csv
 import json
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 import numpy as np
 from click.testing import CliRunner
+from scipy import stats
 from test_schema import validate_json_schema
 
 from abwise.cli import cli
@@ -129,6 +131,17 @@ class RobustArpuStatsTests(unittest.TestCase):
         self.assertTrue(agg_heavy["heavy_tailed"])
         self.assertGreater(agg_heavy["max_cv"], 3.0)
 
+    def test_tail_moments_match_scipy_at_any_scale(self):
+        values = np.random.default_rng(548).lognormal(mean=1.0, sigma=1.5, size=400)
+        for scale in (1e-200, 1.0, 1e110, 1e290):
+            with self.subTest(scale=scale), warnings.catch_warnings():
+                warnings.simplefilter("error")
+                diag = row_level_tail_diagnostics({"control": values * scale})
+            self.assertAlmostEqual(diag["pooled_skewness"], float(stats.skew(values)), places=9)
+            self.assertAlmostEqual(
+                diag["pooled_excess_kurtosis"], float(stats.kurtosis(values)), places=7
+            )
+
 
 class RobustArpuIntegrationAndCliTests(unittest.TestCase):
     def test_heavy_tailed_revenue_risk_flag_in_engine_and_report(self):
@@ -249,6 +262,20 @@ class RobustArpuIntegrationAndCliTests(unittest.TestCase):
             cap = json.loads(kept.stdout)["analysis_settings"]["input_interpretation"]
             self.assertGreater(cap["winsorization"]["cap_value"], 0.0)
 
+    def test_issue_548_huge_row_level_revenue_names_the_field_without_overflow(self):
+        runner = CliRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.csv"
+            rows = ["variant,revenue"]
+            rows += [f"{arm},{v}" for arm in ("control", "treatment") for v in ("1e110", 0, 0, 0)]
+            path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                out = runner.invoke(cli, ["analyze", str(path), "--no-config", "--method", "fixed"])
+            self.assertEqual(out.exit_code, 1, out.output)
+            self.assertIsInstance(out.exception, SystemExit, repr(out.exception))
+            self.assertIn("Error: revenue_sum_squares for control is 1e+220", out.stderr)
+
 
 # The 16-row CSV from issues #166 and #167.
 _ISSUE_CSV = (
@@ -363,6 +390,27 @@ class BootstrapIntervalLevelTests(unittest.TestCase):
                     out = runner.invoke(cli, [*base, *extra])
                     self.assertEqual(out.exit_code, 2, out.output)
                     self.assertIn("--bootstrap-samples cannot be combined with CUPED", out.output)
+
+    def test_issue_511_json_cannot_supply_a_bootstrap_ci(self):
+        payload = {
+            "variants": [
+                {"name": "c", "visitors": 100, "conversions": 5, "is_control": True},
+                {"name": "t", "visitors": 100, "conversions": 10},
+            ],
+            "input_interpretation": {
+                "bootstrap_ci": {"t": {"ci_low": 4, "ci_high": 6, "n_bootstrap": 3000}}
+            },
+        }
+        for fmt in ([], ["--text"]):
+            with self.subTest(fmt=fmt):
+                out = CliRunner().invoke(
+                    cli,
+                    ["analyze", "-", "--no-config", "--method", "fixed", *fmt],
+                    input=json.dumps(payload),
+                )
+                self.assertEqual(out.exit_code, 1, out.output)
+                self.assertIn("input_interpretation.bootstrap_ci", out.output)
+                self.assertNotIn("Bootstrap CI", out.output)
 
 
 if __name__ == "__main__":

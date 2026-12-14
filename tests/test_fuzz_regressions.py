@@ -170,18 +170,25 @@ def test_analyze_rejects_string_probability_threshold():
 
 def test_python_api_accepts_numpy_counts_and_flags():
     np = pytest.importorskip("numpy")
+    from abwise.engine import analyze, validate_analysis_input
     from abwise.models import AnalysisInput, VariantInput
     from abwise.parsing import validate_input
 
-    inp = AnalysisInput(
-        experiment_name="np",
-        method="fixed",
-        variants=[
-            VariantInput("control", np.int64(1000), np.int64(50), is_control=np.True_),
-            VariantInput("t", np.int32(1000), np.int64(60), is_control=np.False_),
-        ],
-    )
-    validate_input(inp)
+    def build(count, flag):
+        return AnalysisInput(
+            experiment_name="np",
+            method="fixed",
+            variants=[
+                VariantInput("control", count(1000), count(50), is_control=flag(True)),
+                VariantInput("t", count(1000), count(60), is_control=flag(False)),
+            ],
+        )
+
+    numpy_input = build(np.int64, np.bool_)
+    validate_input(numpy_input)
+    as_json = json.dumps(analyze(numpy_input).to_dict(), sort_keys=True)
+    assert as_json == json.dumps(analyze(build(int, bool)).to_dict(), sort_keys=True)
+    assert validate_analysis_input(numpy_input) == validate_analysis_input(build(int, bool))
 
 
 # --- #233: a repeated JSON key used to resolve silently to its last value ---
@@ -300,3 +307,59 @@ def test_srm_strips_json_names_to_match_expected_split_issue_235():
     request = {"visitors": {" control": 500, "t": 600}, "expected_split": {"control ": 1, "t": 1}}
     result = _run(["srm", "--input", "-"], stdin=json.dumps(request))
     assert result.exit_code == 0, result.output
+
+
+_ARPU_ARMS: list[dict[str, Any]] = [
+    {"name": "control", "revenue_sum": 1000, "revenue_sum_squares": 20000},
+    {"name": "treatment", "revenue_sum": 1100, "revenue_sum_squares": 23000},
+]
+_PRIMARY: list[dict[str, Any]] = [
+    {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+    {"name": "treatment", "visitors": 1000, "conversions": 60},
+]
+
+
+def _bad_conversions_payload(where: str, bad: object) -> dict[str, Any]:
+    arms = copy.deepcopy(_ARPU_ARMS)
+    arms[0]["conversions"] = bad
+    if where == "secondary":
+        return {
+            "variants": _PRIMARY,
+            "secondary_metrics": [{"name": "revenue", "metric": "arpu", "variants": arms}],
+        }
+    if where == "guardrail":
+        return {
+            "variants": _PRIMARY,
+            "guardrails": [
+                {"name": "revenue", "metric": "arpu", "direction": "decrease", "variants": arms}
+            ],
+        }
+    for arm, primary in zip(arms, _PRIMARY, strict=True):
+        arm["visitors"] = primary["visitors"] // 2
+    other = copy.deepcopy(_ARPU_ARMS)
+    for arm, primary in zip(other, _PRIMARY, strict=True):
+        arm["visitors"] = primary["visitors"] // 2
+    totals = [
+        {
+            **p,
+            "revenue_sum": 2 * a["revenue_sum"],
+            "revenue_sum_squares": 2 * a["revenue_sum_squares"],
+        }
+        for p, a in zip(_PRIMARY, _ARPU_ARMS, strict=True)
+    ]
+    return {
+        "primary_metric": "arpu",
+        "variants": totals,
+        "strata": [{"name": "a", "variants": arms}, {"name": "b", "variants": other}],
+    }
+
+
+@pytest.mark.parametrize("where", ["secondary", "guardrail", "stratum"])
+@pytest.mark.parametrize("bad", [None, "5", [1], {"n": 1}])
+@pytest.mark.parametrize("validate_only", [False, True])
+def test_analyze_rejects_mistyped_conversions_on_non_conversion_arm_issue_517(
+    where, bad, validate_only
+):
+    extra = ["--method", "fixed", *(["--validate-only"] if validate_only else [])]
+    result = _analyze(_bad_conversions_payload(where, bad), *extra)
+    _assert_clean_failure(result, "conversions must be a non-negative integer for control")

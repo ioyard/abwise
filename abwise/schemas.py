@@ -29,6 +29,8 @@ SCHEMA_NAMES: tuple[str, ...] = (
 
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
     """Return a JSON Schema accepting either ``schema`` or ``null``."""
+    if {"type": "null"} in schema.get("anyOf", []):
+        return schema
     if (
         "type" in schema
         and isinstance(schema["type"], str)
@@ -36,6 +38,7 @@ def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
         <= {
             "type",
             "description",
+            "default",
             "minimum",
             "maximum",
             "exclusiveMinimum",
@@ -46,6 +49,8 @@ def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
     ):
         out = dict(schema)
         out["type"] = [schema["type"], "null"]
+        if "enum" in schema:
+            out["enum"] = [*schema["enum"], None]
         return out
     return {"anyOf": [schema, {"type": "null"}]}
 
@@ -514,7 +519,7 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
             ),
         },
         "visitors": {
-            "type": ["integer", "null"] if submetric else "integer",
+            "type": ["integer", "null"],
             "minimum": 1,
             "description": (
                 "Denominator units exposed to this variant. "
@@ -522,7 +527,8 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
                     "Optional for statistical guardrails and secondary metrics; defaults to the "
                     "matching primary variant's visitors."
                     if submetric
-                    else "Required positive integer."
+                    else "Required positive integer, except for a quantile arm, where omitting "
+                    "it or null means the number of values."
                 )
             ),
         },
@@ -674,7 +680,10 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
     }
     if not submetric:
         # A quantile arm may give its values instead of visitors.
-        schema["anyOf"] = [{"required": ["visitors"]}, {"required": ["values"]}]
+        schema["anyOf"] = [
+            {"required": ["visitors"], "properties": {"visitors": {"type": "integer"}}},
+            {"required": ["values"], "properties": {"values": {"type": "array"}}},
+        ]
     return schema
 
 
@@ -1432,7 +1441,11 @@ def build_analyze_input_schema() -> dict[str, Any]:
             },
             "input_interpretation": {
                 "type": ["object", "null"],
-                "description": "Optional metadata describing how tabular inputs were parsed.",
+                "not": {"type": "object", "required": ["bootstrap_ci"]},
+                "description": (
+                    "Optional metadata describing how tabular inputs were parsed. "
+                    "bootstrap_ci is computed by --bootstrap-samples and cannot be supplied."
+                ),
             },
         },
         "anyOf": [
@@ -2672,7 +2685,7 @@ def _clustering_output_schema() -> dict[str, Any]:
 
 def build_duration_input_schema() -> dict[str, Any]:
     """Return the JSON Schema for ``abwise duration`` JSON/CSV input payloads."""
-    return {
+    schema: dict[str, Any] = {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/duration-input.json",
         "title": "abwise duration input",
@@ -2890,6 +2903,8 @@ def build_duration_input_schema() -> dict[str, Any]:
         },
         "additionalProperties": False,
     }
+    schema["properties"] = {name: _nullable(prop) for name, prop in schema["properties"].items()}
+    return schema
 
 
 _PLANNING_CONFIG_SOURCE = {

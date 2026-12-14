@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, NamedTuple
 
 from .models import (
     GUARDRAIL_HOLD_NOTE,
@@ -174,6 +174,33 @@ def _blocks(g: GuardrailResult) -> bool:
     return not g.passed and g.outcome != "inconclusive"
 
 
+class _Crossing(NamedTuple):
+    look: int
+    z: float
+    critical_value: float
+
+
+def _first_crossing(result: AnalysisResult, comp: ComparisonResult) -> _Crossing | None:
+    gs = result.analysis_settings.group_sequential
+    if gs is None or not comp.significant:
+        return None
+    first = gs["first_crossing_look"][comp.treatment]
+    if first is None:
+        return None
+    if first == gs["look_number"]:
+        return _Crossing(first, comp.test_statistic or 0.0, gs["critical_values"][comp.treatment])
+    look = gs["previous_looks"][first - 1]["comparisons"][comp.treatment]
+    return _Crossing(first, look["z"], look["critical_value"])
+
+
+def _decided_direction(result: AnalysisResult, comp: ComparisonResult) -> int:
+    if not comp.significant:
+        return 0
+    crossing = _first_crossing(result, comp)
+    value = comp.absolute_lift if crossing is None else crossing.z
+    return (value > 0) - (value < 0)
+
+
 def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult | None, bool]:
     if not result.comparisons:
         return None, False
@@ -199,7 +226,7 @@ def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult |
         )
         return focal, False
 
-    sig_pos = [c for c in pool if c.significant and c.absolute_lift > 0]
+    sig_pos = [c for c in pool if _decided_direction(result, c) > 0]
     if sig_pos:
         return max(sig_pos, key=lambda c: c.absolute_lift), False
 
@@ -299,14 +326,22 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 )
             return f"- **Decision**: Ship `{winner}`."
         if action == "stop_and_rollback":
+            blocked = {g.variant for g in result.guardrails if g.variant is not None and _blocks(g)}
+            losers = [
+                c.treatment
+                for c in result.comparisons
+                if c.treatment not in blocked and _decided_direction(result, c) < 0
+            ]
             subject = (
-                f"`{result.comparisons[0].treatment}`"
-                if len(result.comparisons) == 1
-                else "All treatments"
+                "All treatments"
+                if len(losers) == len(result.comparisons) > 1
+                else ", ".join(f"`{name}`" for name in losers)
             )
+            excluded = [f"`{c.treatment}`" for c in result.comparisons if c.treatment in blocked]
+            excluded_note = f"; {', '.join(excluded)} failed a guardrail" if excluded else ""
             return (
                 f"- **Decision**: Stop and roll back — {subject} performed significantly "
-                f"worse than `{result.control_variant}`."
+                f"worse than `{result.control_variant}`{excluded_note}."
             )
         if GUARDRAIL_HOLD_NOTE in rec.rationale:
             held = "Keep running" if action == "continue_collecting_data" else "Do not ship yet"
@@ -347,6 +382,26 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"- **Decision**: Do not ship — {subject} underperformed "
                     f"`{result.control_variant}`."
                 )
+            held = [
+                c
+                for c in eligible
+                if c.significant and c.absolute_lift > 0 and c.rope_status is not None
+            ]
+            if result.method == "fixed" and held:
+                names = ", ".join(f"`{c.treatment}`" for c in held)
+                verb = "is" if len(held) == 1 else "are"
+                reason = (
+                    "the relative ROPE is undefined (the control value is 0 or its relative "
+                    "interval is unbounded)"
+                    if all(c.rope_status == "undefined" for c in held)
+                    else "its lift did not clear the upper bound of the ROPE"
+                    if len(held) == 1
+                    else "their lifts did not clear the upper bound of the ROPE"
+                )
+                return (
+                    f"- **Decision**: Do not ship — {names} {verb} significantly better than "
+                    f"`{result.control_variant}`, but {reason}."
+                )
             if result.method == "fixed":
                 return (
                     "- **Decision**: Do not ship (inconclusive) — no treatment reached "
@@ -377,8 +432,8 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
         return "- **Status**: Analysis complete (no decision policy enabled)."
 
     if result.method in ("sequential", "fixed", "group-sequential"):
-        sig_pos = [c for c in result.comparisons if c.significant and c.absolute_lift > 0]
-        sig_neg = [c for c in result.comparisons if c.significant and c.absolute_lift < 0]
+        sig_pos = [c for c in result.comparisons if _decided_direction(result, c) > 0]
+        sig_neg = [c for c in result.comparisons if _decided_direction(result, c) < 0]
         if sig_pos:
             names = ", ".join(f"`{c.treatment}`" for c in sig_pos)
             return (
@@ -416,8 +471,22 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             f"- **Status**: `{focal.treatment}` leads `{result.control_variant}` "
             f"({prob:.1%} chance of beating control; no decision policy enabled)."
         )
+    all_tied = all(
+        c.probability_beats_control == 0 and c.expected_loss == 0 for c in result.comparisons
+    )
+    if all_tied:
+        subject = (
+            f"`{focal.treatment}` ties" if len(result.comparisons) == 1 else "All treatments tie"
+        )
+        return (
+            f"- **Status**: {subject} `{result.control_variant}` (identical posteriors: "
+            "0.0% chance of beating control and no expected loss; no decision policy enabled)."
+        )
     all_trailing = all(
-        c.probability_beats_control is not None and c.probability_beats_control <= 0.05
+        c.probability_beats_control is not None
+        and c.probability_beats_control <= 0.05
+        and c.expected_loss is not None
+        and c.expected_loss > 0
         for c in result.comparisons
     )
     if all_trailing:
@@ -447,6 +516,11 @@ def _interval_level(result: AnalysisResult) -> str:
     return _fmt_level(1.0 - result.analysis_settings.multiple_comparisons["alpha_per_comparison"])
 
 
+def _arm_means_cuped_adjusted(result: AnalysisResult) -> bool:
+    cuped = result.analysis_settings.input_interpretation.get("cuped")
+    return isinstance(cuped, dict) and bool(cuped.get("enabled"))
+
+
 def _exec_lift_bullet(
     result: AnalysisResult, focal: ComparisonResult | None, is_winner: bool
 ) -> str:
@@ -455,6 +529,9 @@ def _exec_lift_bullet(
 
     metric = focal.metric
     metric_name = _metric_plain_name(metric, focal.quantile)
+    cuped = _arm_means_cuped_adjusted(result)
+    if cuped:
+        metric_name += " (CUPED-adjusted)"
     trt_disp = _fmt_exec_rate(focal.treatment_rate, metric)
     ctrl_disp = _fmt_exec_rate(focal.control_rate, metric)
     abs_disp = _fmt_exec_delta(focal.absolute_lift, metric)
@@ -462,7 +539,8 @@ def _exec_lift_bullet(
     if focal.relative_lift is None:
         lift_part = f"{abs_disp}; relative lift undefined because control is 0"
     else:
-        lift_part = f"{abs_disp}, {_fmt_exec_rel(focal.relative_lift)} relative"
+        rel_base = " to the unadjusted control mean" if cuped else ""
+        lift_part = f"{abs_disp}, {_fmt_exec_rel(focal.relative_lift)} relative{rel_base}"
 
     if focal.ci_low is not None and focal.ci_high is not None:
         lo = _fmt_exec_delta(focal.ci_low, metric)
@@ -576,7 +654,7 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
     other_losers = [
         c.treatment
         for c in result.comparisons
-        if c.treatment != focal.treatment and c.significant and c.absolute_lift < 0
+        if c.treatment != focal.treatment and _decided_direction(result, c) < 0
     ]
     loser_note = ""
     if other_losers:
@@ -638,6 +716,17 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             if critical is not None
             else f"no alpha to spend at look {gs['look_number']}"
         )
+        crossing = _first_crossing(result, focal)
+        if crossing is not None and crossing.look < gs["look_number"]:
+            upper = crossing.z > 0
+            side, direction = ("upper", "positive lift") if upper else ("lower", "drop")
+            bound = crossing.critical_value if upper else -crossing.critical_value
+            return (
+                f"- **Evidence**: Group-sequential test crossed the {side} boundary at look "
+                f"{crossing.look} for `{focal.treatment}` (z = {crossing.z:+.2f} vs boundary "
+                f"{bound:.2f}), indicating a statistically significant {direction}; the test can "
+                f"stop. Later looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
+            )
         if focal.significant:
             direction = "positive lift" if focal.absolute_lift > 0 else "drop"
             return (
@@ -834,7 +923,9 @@ def _executive_summary_lines(result: AnalysisResult) -> list[str]:
     ]
 
 
-def _comparison_lines(comp: ComparisonResult, method: str, level: str) -> list[str]:
+def _comparison_lines(
+    comp: ComparisonResult, method: str, level: str, *, cuped: bool = False
+) -> list[str]:
     if comp.metric == "conversion_rate":
         metric_label = "CR"
         control_display = _fmt_pct(comp.control_rate)
@@ -851,6 +942,11 @@ def _comparison_lines(comp: ComparisonResult, method: str, level: str) -> list[s
         abs_lift_display = _fmt_float(comp.absolute_lift, 6)
         ci_low_display = _fmt_float(comp.ci_low)
         ci_high_display = _fmt_float(comp.ci_high)
+    relative_display = _fmt_pct(comp.relative_lift)
+    if cuped:
+        metric_label += " (CUPED-adjusted)"
+        if comp.relative_lift is not None:
+            relative_display += " (of the unadjusted control mean)"
 
     lines = [
         f"- Treatment: `{comp.treatment}` vs Control: `{comp.control}`",
@@ -858,7 +954,7 @@ def _comparison_lines(comp: ComparisonResult, method: str, level: str) -> list[s
         f"  - Control {metric_label}: {control_display}",
         f"  - Treatment {metric_label}: {treatment_display}",
         f"  - Absolute lift: {abs_lift_display}",
-        f"  - Relative lift: {_fmt_pct(comp.relative_lift)}",
+        f"  - Relative lift: {relative_display}",
     ]
     if comp.ratio_components is not None:
         for name, side in (
@@ -1462,8 +1558,9 @@ def build_markdown_report(result: AnalysisResult) -> str:
 
     bootstrap_ci = interp.get("bootstrap_ci")
     interval_level = _interval_level(result)
+    adjusted = _arm_means_cuped_adjusted(result)
     for comp in result.comparisons:
-        lines.extend(_comparison_lines(comp, result.method, interval_level))
+        lines.extend(_comparison_lines(comp, result.method, interval_level, cuped=adjusted))
         lines.extend(_sequential_comparison_lines(result, comp))
         if isinstance(bootstrap_ci, dict) and isinstance(bootstrap_ci.get(comp.treatment), dict):
             bci = bootstrap_ci[comp.treatment]

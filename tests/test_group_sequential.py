@@ -278,6 +278,12 @@ def write_arms(path: Path, arms: dict[str, tuple[int, int]], **fields: object) -
     return path
 
 
+def test_a_renamed_look_names_the_recorded_experiment(tmp_path: Path) -> None:
+    ok(run_look(tmp_path, DAYS[0], "--max-n-total", "72000"))
+    result = run_look(tmp_path, DAYS[1], "--experiment-name", "pricing")
+    fails(result, 1, "experiment_name", "pass --experiment-name checkout")
+
+
 def test_three_planned_looks_cross_at_the_second(tmp_path: Path) -> None:
     looks = [ok(run_look(tmp_path, day, "--max-n-total", "72000")) for day in DAYS]
     settings = [look["analysis_settings"]["group_sequential"] for look in looks]
@@ -313,6 +319,23 @@ def test_three_planned_looks_cross_at_the_second(tmp_path: Path) -> None:
     assert [look["n_total"] for look in state["looks"]] == [24000, 48000, 72000]
 
     fails(run_look(tmp_path, DAYS[2]), 1, "reached its planned maximum")
+
+
+def test_the_report_names_the_crossing_not_the_latest_lift(tmp_path: Path) -> None:
+    first = write_arms(tmp_path / "a.json", {"control": (1000, 100), "t": (1000, 200)})
+    last = write_arms(tmp_path / "b.json", {"control": (2000, 301), "t": (2000, 300)})
+    max_n = ("--max-n-total", "4000")
+    ok(run_look(tmp_path, first, *max_n))
+    result = run_look(tmp_path, last, *max_n, "--text")
+    assert result.exit_code == 0, result.output
+    assert "significant negative lift" not in result.output
+    assert "drop" not in result.output
+    assert "Statistically significant positive lift for `t`" in result.output
+    assert (
+        "crossed the upper boundary at look 1 for `t` (z = +6.26 vs boundary 2.96), indicating "
+        "a statistically significant positive lift" in result.output
+    )
+    assert "|z| = 0.04 vs boundary 1.97 at look 2" in result.output
 
 
 def test_a_test_that_overruns_spends_the_rest_at_its_last_look(tmp_path: Path) -> None:
@@ -501,6 +524,18 @@ def test_a_tampered_state_file_is_rejected(tmp_path: Path) -> None:
     state["looks"][0]["comparisons"]["new_checkout"]["information_fraction"] = 0.5
     path.write_text(json.dumps(state), encoding="utf-8")
     fails(run_look(tmp_path, DAYS[1]), 1, "must follow from the arms' visitors")
+
+
+@pytest.mark.parametrize("metric", [[], {}])
+def test_a_non_string_primary_metric_in_the_state_file_is_rejected(
+    tmp_path: Path, metric: object
+) -> None:
+    ok(run_look(tmp_path, DAYS[0], "--max-n-total", "72000"))
+    path = tmp_path / "gs.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["primary_metric"] = metric
+    path.write_text(json.dumps(state), encoding="utf-8")
+    fails(run_look(tmp_path, DAYS[1]), 1, "primary_metric must be one of")
 
 
 def test_a_look_past_the_look_cap_points_to_sequential(

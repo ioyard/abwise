@@ -283,3 +283,45 @@ def test_analyze_rejects_a_json_prior_or_rope_past_the_largest_double(metric, ex
     result = _run(["analyze", "-", "--no-config"], stdin=json.dumps(payload))
     _assert_clean_failure(result, "finite number")
     assert result.exit_code == 1
+
+
+CONV_BAYES = [
+    "duration",
+    "--method",
+    "bayesian",
+    "--baseline-rate",
+    "0.04",
+    "--daily-traffic",
+    "1000",
+]
+ARPU_BAYES = ["duration", "--method", "bayesian", "--metric", "arpu", "--daily-traffic", "1000"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [*CONV_BAYES, "--relative-mde", "-0.2"],
+        [*CONV_BAYES, "--absolute-mde", "-0.01"],
+        [*ARPU_BAYES, "--baseline-mean", "10", "--baseline-sd", "5", "--relative-mde", "-0.5"],
+        [*ARPU_BAYES, "--baseline-mean", "10", "--baseline-sd", "5", "--absolute-mde", "-1"],
+        [*ARPU_BAYES, "--baseline-mean", "-10", "--baseline-sd", "5", "--relative-mde", "0.1"],
+    ],
+)
+def test_bayesian_duration_rejects_an_mde_that_makes_the_treatment_worse(args):
+    result = _run([*args, "--max-days", "36500"])
+    _assert_clean_failure(result, "lowers the treatment")
+    assert result.exit_code == 1
+
+
+def test_bayesian_duration_rejects_an_mde_that_leaves_the_mean_unchanged():
+    result = _run([*ARPU_BAYES, "--baseline-mean", "1e20", "--baseline-sd", "1",
+                   "--absolute-mde", "1"])  # fmt: skip
+    _assert_clean_failure(result, "too small to change the control")
+    assert result.exit_code == 1
+
+
+def test_bayesian_duration_plans_a_lift_on_a_negative_baseline_mean():
+    result = _run([*ARPU_BAYES, "--baseline-mean", "-10", "--baseline-sd", "5",
+                   "--relative-mde", "-0.1", "--max-days", "90"])  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["estimated_days"] is not None

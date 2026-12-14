@@ -255,7 +255,13 @@ class TestLaterLooks:
                 cli,
                 ["analyze", str(csv), "--method", "sequential", "--no-config", "--state", state],
             )
-        assert_clean_failure(result, 1, "experiment_name", "--experiment-name")
+        assert_clean_failure(result, 1, "experiment_name", "pass --experiment-name day1")
+        assert "--force" not in result.output
+
+    def test_a_name_mismatch_with_another_mismatch_still_offers_force(self, tmp_path):
+        ok(run_look(tmp_path, LOOK_1))
+        result = run_look(tmp_path, LOOK_2, experiment_name="pricing", alpha=0.1)
+        assert_clean_failure(result, 1, "pass --experiment-name checkout", "alpha", "Pass --force")
 
 
 class TestForce:
@@ -494,6 +500,8 @@ class TestUsageAndCorruptState:
         ("tamper", "needle"),
         [
             (lambda s: s.update(primary_metric="clicks"), "primary_metric"),
+            (lambda s: s.update(primary_metric=[]), "primary_metric"),
+            (lambda s: s.update(primary_metric={}), "primary_metric"),
             (lambda s: s.update(alpha=1.5), "alpha"),
             (lambda s: s["looks"][0]["arms"]["B"].update(conversions=-1), "arms.B"),
             (lambda s: s["looks"][0]["comparisons"]["B"].update(p_value=1.5), "comparisons.B"),

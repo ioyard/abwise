@@ -169,6 +169,44 @@ class SrmCommandTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assert_usage_error(self.run_srm("--input", "-", input=raw), fragment, code=1)
 
+    def test_csv_or_workbook_input_names_the_json_shape_and_alternatives_issue_466(self):
+        repo = Path(__file__).resolve().parent.parent
+        csv_path = repo / "examples" / "checkout_test.csv"
+        workbook = repo / "examples" / "arpu_bayesian.xlsx"
+        runs = {
+            "csv file": (self.run_srm(csv_path), "CSV"),
+            "csv on stdin": (self.run_srm("-", input=csv_path.read_text()), "CSV"),
+            "workbook file": (self.run_srm(workbook), "an Excel workbook"),
+            "workbook on stdin": (
+                self.run_srm("-", input=workbook.read_bytes()),
+                "an Excel workbook",
+            ),
+            "quoted-header csv": (
+                self.run_srm("-", input='"variant","visitors"\n"control",30000\n'),
+                "CSV",
+            ),
+            "bare counts": (self.run_srm("-", input="30000,30000\n"), "CSV"),
+            "other text": (self.run_srm("-", input="hello"), "text that is not JSON"),
+        }
+        for label, (res, got) in runs.items():
+            with self.subTest(label):
+                self.assert_usage_error(
+                    res,
+                    f"got {got}",
+                    'srm reads JSON ({"visitors": [...], "expected_split": ...})',
+                    "--visitors",
+                    "--validate-only",
+                    code=1,
+                )
+                self.assertNotIn("Expecting value", res.output)
+                self.assertNotIn("Extra data", res.output)
+                self.assertNotIn("--input-format", res.output)
+
+    def test_malformed_json_keeps_the_decoder_position(self):
+        res = self.run_srm("-", input='{"visitors": [1, 2,]}')
+        self.assert_usage_error(res, "line 1 column", code=1)
+        self.assertNotIn("srm reads JSON", res.output)
+
 
 if __name__ == "__main__":
     unittest.main()

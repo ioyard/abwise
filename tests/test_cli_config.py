@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 from click.testing import CliRunner
 from test_schema import validate_json_schema
@@ -105,6 +106,84 @@ class ProjectConfigTests(unittest.TestCase):
             "analysis_settings"
         ]
         self.assertIsNone(settings["config_source"])
+
+
+ROWS_CSV = "variant,revenue\ncontrol,1\ncontrol,0\ncontrol,5\nt,2\nt,0\nt,7\n"
+
+
+class ConfigCase(NamedTuple):
+    config_line: str
+    src: str
+    same_value_flag: str | None
+    error_says: str
+
+
+class ConfigValueErrorTests(unittest.TestCase):
+    CASES = (
+        ConfigCase("winsorize = 0.99", "in.csv", "--winsorize=0.99", "requires row-level ARPU"),
+        ConfigCase(
+            "winsorize = 0.3", "rows.csv", "--winsorize=0.3", "strictly between 0.5 and 1.0"
+        ),
+        ConfigCase("alpha = 1.5", "in.csv", "--alpha=1.5", "alpha must be in (0, 1)"),
+        ConfigCase(
+            "quantile = 0.95",
+            "in.csv",
+            "--quantile=0.95",
+            "only applies with --primary-metric quantile",
+        ),
+        ConfigCase("bootstrap_samples = 50", "rows.csv", "--bootstrap-samples=50", ">= 100"),
+        ConfigCase(
+            "bootstrap_samples = 200", "in.csv", "--bootstrap-samples=200", "row-level ARPU"
+        ),
+        ConfigCase(
+            'covariate_column = "x"', "in.csv", "--covariate-column=x", "row-level CSV/XLSX"
+        ),
+        ConfigCase(
+            'cuped_missing = "indicator"', "in.csv", "--cuped-missing=indicator", "row-level"
+        ),
+        ConfigCase("cuped_folds = 1", "rows.csv", "--cuped-folds=1", ">= 2"),
+        ConfigCase("winsorize = 0.99", "in.json", "--winsorize=0.99", "aggregated JSON inputs"),
+        ConfigCase("rope = { foo = [0, 1] }", "in.csv", None, "unknown metric key(s): foo"),
+    )
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name).resolve()
+        (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
+        (self.dir / "rows.csv").write_text(ROWS_CSV, encoding="utf-8")
+        (self.dir / "in.json").write_text(json.dumps(JSON_BASIC), encoding="utf-8")
+
+    def run_analyze(self, *args):
+        with chdir(self.dir):
+            return CliRunner().invoke(cli, ["analyze", *args, "--method", "fixed"])
+
+    def test_error_names_the_key_and_pyproject_not_a_flag_or_the_input(self):
+        path = self.dir / "pyproject.toml"
+        for line, src, flag, says in self.CASES:
+            key = line.split(" = ")[0]
+            with self.subTest(config=line, src=src):
+                path.write_text(f"[tool.abwise]\n{line}\n", encoding="utf-8")
+                result = self.run_analyze(src)
+                self.assertIn(says, result.stderr)
+                self.assertIn(f"This {key} is set in [tool.abwise] in {path}", result.stderr)
+                self.assertNotIn("Could not read", result.stderr)
+                if flag is not None:
+                    flag_name = flag.split("=")[0]
+                    before_hint = result.stderr.split("This ")[0]
+                    self.assertNotIn(flag_name, before_hint)
+                    path.unlink()
+                    from_flag = self.run_analyze(src, flag)
+                    self.assertEqual(result.exit_code, from_flag.exit_code, from_flag.output)
+                    self.assertNotIn("[tool.abwise]", from_flag.stderr)
+
+    def test_input_value_is_not_blamed_on_the_config(self):
+        (self.dir / "pyproject.toml").write_text("[tool.abwise]\nalpha = 0.1\n", encoding="utf-8")
+        (self.dir / "in.json").write_text(json.dumps({**JSON_BASIC, "alpha": 1.5}))
+        result = self.run_analyze("in.json")
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("alpha must be in (0, 1)", result.stderr)
+        self.assertNotIn("[tool.abwise]", result.stderr)
 
 
 class DecisionPolicyLayerTests(unittest.TestCase):
@@ -236,6 +315,18 @@ class PlanningConfigSourceTests(unittest.TestCase):
                 out = self.plan(command)
                 self.assertEqual(out["config_source"], str(path))
                 self.assertEqual(out["assumptions"]["cuped_r_squared"], 0.3)
+
+    def test_out_of_range_cuped_r_squared_names_pyproject(self):
+        path = self.dir / "pyproject.toml"
+        path.write_text("[tool.abwise]\ncuped_r_squared = 2.0\n", encoding="utf-8")
+        for command in PLANNING_COMMANDS:
+            with self.subTest(command=command), chdir(self.dir):
+                result = CliRunner().invoke(cli, PLANNING_COMMANDS[command])
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn("cuped_r_squared must be in [0, 1)", result.stderr)
+                self.assertIn(
+                    f"This cuped_r_squared is set in [tool.abwise] in {path}", result.stderr
+                )
 
     def test_config_source_is_null_with_no_config(self):
         (self.dir / "pyproject.toml").write_text(

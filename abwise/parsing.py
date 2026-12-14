@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import numbers
-from dataclasses import MISSING, asdict, fields, replace
+from dataclasses import MISSING, asdict, fields, is_dataclass, replace
 from typing import Any, TypeGuard, cast
 
 import numpy as np
@@ -29,6 +29,7 @@ from .models import (
     GuardrailInput,
     NigPrior,
     RowArpuMomentsPayload,
+    RowBootstrapCI,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
     RowWinsorization,
@@ -131,6 +132,26 @@ def _check_ratio_comparisons(variants: list[VariantInput], label: str) -> None:
             check_ratio_precision(control, treatment, label)
 
 
+_FIELDS_VALIDATED_AS_PYTHON_NUMBERS = ("values",)
+
+
+def python_scalars(value: Any) -> Any:
+    if isinstance(value, np.generic):
+        return value.item()
+    if is_dataclass(value) and not isinstance(value, type):
+        changes = {
+            f.name: python_scalars(getattr(value, f.name))
+            for f in fields(value)
+            if f.name not in _FIELDS_VALIDATED_AS_PYTHON_NUMBERS
+        }
+        return replace(value, **changes)
+    if isinstance(value, (list, tuple)):
+        return type(value)(python_scalars(item) for item in value)
+    if isinstance(value, dict):
+        return {key: python_scalars(item) for key, item in value.items()}
+    return value
+
+
 def _is_bool(value: object) -> bool:
     """A Python or numpy boolean (``numpy.bool_`` is not a ``bool`` subclass)."""
     return isinstance(value, bool) or (
@@ -183,7 +204,7 @@ def _with_variant_name(row: Any) -> Any:
     return row
 
 
-def _check_variant_fields(variant: VariantInput, label: str, *, conversions: bool) -> None:
+def _check_variant_fields(variant: VariantInput, label: str) -> None:
     """The field types the schema promises, checked before any arithmetic on them."""
     if not isinstance(variant.name, str) or not variant.name.strip():
         raise ValueError(f"{label}variant name must be a non-empty string, got {variant.name!r}.")
@@ -193,7 +214,7 @@ def _check_variant_fields(variant: VariantInput, label: str, *, conversions: boo
             f"{label}visitors must be a positive integer for {variant.name}, "
             f"got {variant.visitors!r}."
         )
-    if conversions and not _is_count(variant.conversions):
+    if not _is_count(variant.conversions):
         raise ValueError(
             f"{label}conversions must be a non-negative integer for {variant.name}, "
             f"got {variant.conversions!r}."
@@ -871,6 +892,13 @@ def _parse_payload(payload: dict) -> AnalysisInput:
     raw_interpretation = payload.get("input_interpretation") or {}
     carriers: dict[str, Any] = {}
     if isinstance(raw_interpretation, dict):
+        if "bootstrap_ci" in raw_interpretation and not isinstance(
+            raw_interpretation["bootstrap_ci"], RowBootstrapCI
+        ):
+            raise ValueError(
+                "'input_interpretation.bootstrap_ci' is computed by --bootstrap-samples from "
+                "row-level ARPU data and cannot be supplied in JSON; remove it."
+            )
         for key, (carrier_type, _) in _INTERNAL_CARRIERS.items():
             if key in raw_interpretation:
                 if not isinstance(raw_interpretation[key], carrier_type):
@@ -902,6 +930,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         payload, method, input_interpretation, cross_fit_cuped=cross_fit_cuped
     )
 
+    decision_policy = DecisionPolicy()
     if decision_policy_payload is not None:
         if not isinstance(decision_policy_payload, dict):
             raise ValueError("'decision_policy' must be a JSON object.")
@@ -935,17 +964,13 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         if not isinstance(enabled, bool):
             # bool("false") is True: a quoted flag used to switch recommendations on.
             raise ValueError(f"decision_policy.enabled must be true or false, got {enabled!r}.")
-        if method == "bayesian" and enabled:
-            thresholds = _parse_thresholds(decision_policy_payload)
-        else:
-            thresholds = None
-        decision_policy = DecisionPolicy(
-            enabled=enabled,
-            thresholds=thresholds,
-            source="decision_policy",
-        )
-    else:
-        decision_policy = DecisionPolicy(enabled=False, thresholds=None, source="none")
+        if enabled:
+            thresholds = (
+                _parse_thresholds(decision_policy_payload) if method == "bayesian" else None
+            )
+            decision_policy = DecisionPolicy(
+                enabled=True, thresholds=thresholds, source="decision_policy"
+            )
 
     samples = _as_int_if_integral(payload.get("samples"))
     random_seed = _as_int_if_integral(payload.get("random_seed"))
@@ -1052,7 +1077,7 @@ def _validate_variant_metrics(variants: list[VariantInput], metric: str, label: 
             raise ValueError(
                 f"{label}: 'values' only applies to metric 'quantile' ({variant.name})."
             )
-        _check_variant_fields(variant, f"{label}: ", conversions=metric == "conversion_rate")
+        _check_variant_fields(variant, f"{label}: ")
         if variant.visitors <= 0:
             raise ValueError(f"{label}: visitors must be positive for {variant.name}.")
         _check_counts(variant, f"{label}: ")
@@ -1458,7 +1483,7 @@ def validate_input(inp: AnalysisInput) -> None:
         raise ValueError("At least 2 variants are required.")
 
     for variant in inp.variants:
-        _check_variant_fields(variant, "", conversions=True)
+        _check_variant_fields(variant, "")
     names = [v.name for v in inp.variants]
     check_distinct_arms(names)
 
@@ -1789,17 +1814,12 @@ def effective_correction(inp: AnalysisInput) -> str:
     return "none" if inp.method == "bayesian" else "bonferroni"
 
 
-class ExpectedSplitError(ValueError):
-    """An ``expected_split`` that does not fit the variants, so callers can say where it came
-    from (such as ``[tool.abwise]`` in ``pyproject.toml``)."""
-
-
-def _validate_weight(value: object, label: str, error: type[ValueError] = ValueError) -> float:
+def _validate_weight(value: object, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise error(f"{label} must be a positive number, got {value!r}.")
+        raise ValueError(f"{label} must be a positive number, got {value!r}.")
     weight = float(value)
     if not math.isfinite(weight) or weight <= 0:
-        raise error(f"{label} must be a finite positive number, got {value!r}.")
+        raise ValueError(f"{label} must be a finite positive number, got {value!r}.")
     return weight
 
 
@@ -1833,41 +1853,36 @@ def resolve_expected_proportions(
     elif expected_split is not None:
         if isinstance(expected_split, list):
             if len(expected_split) != len(variants):
-                raise ExpectedSplitError(
+                raise ValueError(
                     f"expected_split length ({len(expected_split)}) must match "
                     f"number of variants ({len(variants)})."
                 )
             weights = [
-                _validate_weight(w, f"expected_split[{i}]", ExpectedSplitError)
-                for i, w in enumerate(expected_split)
+                _validate_weight(w, f"expected_split[{i}]") for i, w in enumerate(expected_split)
             ]
         elif isinstance(expected_split, dict):
             variant_names = [v.name for v in variants]
             if len(set(variant_names)) != len(variant_names):
-                raise ExpectedSplitError(
+                raise ValueError(
                     "expected_split mapping cannot be used when variant names are not unique."
                 )
             variant_set = set(variant_names)
             expected_keys = set(expected_split.keys())
             unknown = sorted(str(k) for k in expected_keys - variant_set)
             if unknown:
-                raise ExpectedSplitError(
+                raise ValueError(
                     f"expected_split contains unknown variant name(s): {', '.join(unknown)}. "
                     f"Expected: {', '.join(variant_names)}."
                 )
             missing = [name for name in variant_names if name not in expected_split]
             if missing:
-                raise ExpectedSplitError(
-                    f"expected_split is missing variant(s): {', '.join(missing)}."
-                )
+                raise ValueError(f"expected_split is missing variant(s): {', '.join(missing)}.")
             weights = [
-                _validate_weight(
-                    expected_split[v.name], f"expected_split[{v.name!r}]", ExpectedSplitError
-                )
+                _validate_weight(expected_split[v.name], f"expected_split[{v.name!r}]")
                 for v in variants
             ]
         else:
-            raise ExpectedSplitError(
+            raise ValueError(
                 "expected_split must be a list of positive weights or a mapping of "
                 "variant names to positive weights."
             )

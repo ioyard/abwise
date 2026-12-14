@@ -20,6 +20,7 @@ from .jsonio import decode_utf8
 from .models import (
     CrossFitCupedPayload,
     RowArpuMomentsPayload,
+    RowBootstrapCI,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
     RowWinsorization,
@@ -45,6 +46,7 @@ from .table import (
     check_arm_name,
     check_distinct_arms,
     drop_blank_rows,
+    is_binary_col,
     is_blank,
     not_a_number,
     parse_number,
@@ -256,16 +258,22 @@ def _reject_non_csv(text: str) -> None:
                 "Input is JSON, not CSV. Give a JSON file a .json extension, or pass "
                 "--input-format json to analyze or duration."
             )
-    end = text.find("\n")
-    header = text if end < 0 else text[:end]
-    if "," not in header:
+    if len(_first_record(text, ",")) == 1:
+        first_line = text.partition("\n")[0]
         for delimiter, name in _DELIMITERS.items():
-            if delimiter in header:
+            if delimiter in first_line or len(_first_record(text, delimiter)) > 1:
                 raise ValueError(
                     f"The header line is separated by {name}, not commas, and abwise reads "
                     "comma-separated files only. Re-save the file as 'CSV UTF-8 (Comma "
                     "delimited)', or replace the separators with commas."
                 )
+
+
+def _first_record(text: str, delimiter: str) -> list[str]:
+    try:
+        return next(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter), [])
+    except csv.Error as exc:
+        raise ValueError(f"Malformed CSV input: {exc}") from exc
 
 
 def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any, ...]]]:
@@ -307,8 +315,6 @@ def _reject_uncached_formulas(
     path: str, title: str, rows: list[tuple[Any, ...]], body_columns: Sequence[int] | None
 ) -> None:
     def gaps(r: int, values: tuple[Any, ...]) -> list[int]:
-        if all(map(is_blank, values)):
-            return []
         is_header = r == 0
         read = range(len(values)) if is_header or body_columns is None else body_columns
         return [c for c in read if c < len(values) and values[c] is None]
@@ -448,6 +454,10 @@ def _not_a_workbook(path: str) -> str | None:
     )
 
 
+def _is_preamble(header: list[str]) -> bool:
+    return bool(header) and (len(header) == 1 or header[0].strip().lower().startswith("sep="))
+
+
 def _read_csv_lines(
     lines: Iterable[str], roles: dict[str, str] | None = None, *, variants: bool = False
 ) -> Sequence[dict[str, Any]]:
@@ -485,6 +495,11 @@ def _read_csv_lines(
                     fix = (
                         "Lines starting with '#' look like comments, which CSV has no syntax "
                         "for: delete them."
+                    )
+                elif not records and len(record) > width and _is_preamble(header):
+                    fix = (
+                        "Line 1 looks like a title or sep= line above the header: delete it so "
+                        "the header is on line 1."
                     )
                 elif len(record) < width:
                     fix = "Fill in the missing cells, or delete the row."
@@ -751,6 +766,34 @@ def _resolve_stratum_column(
     )
 
 
+def _reject_text_shifted_past_stratum(
+    table: Table,
+    stratum_col: str | None,
+    slots: Sequence[tuple[str, str]],
+    allow_binary: bool = False,
+) -> None:
+    if stratum_col is None or table.roles is not None:
+        return
+    cols = list(table.columns)
+    after = cols[cols.index(stratum_col) + 1 :]
+    for role, col in slots:
+        column = table.columns[col]
+        if col not in after or not isinstance(column, Factor):
+            continue
+        cells = [v for v in column.distinct if not is_blank(v)]
+        if not cells or any(parse_number(v) is not None for v in cells):
+            continue
+        if allow_binary and column.is_binary():
+            continue
+        raise UsageOptionError(
+            f"Stratum column '{stratum_col}' (column {cols.index(stratum_col) + 1}) is taken out "
+            f"before the other columns are read by position, so '{col}' lands in the {role} "
+            f"slot and holds no numbers. If '{col}' is the stratum, pass --stratum-column "
+            f"{shlex.quote(col)}; otherwise map the columns by header with --columns "
+            "role=header,... (see --help)."
+        )
+
+
 def _column_codes(table: Table, col_name: str) -> tuple[list[str], np.ndarray]:
     """Distinct non-empty stripped labels of ``col_name`` in first-seen order, plus row codes."""
     if col_name == next(iter(table.columns)):
@@ -794,21 +837,25 @@ def _reject_unassigned_variant_cells(table: Table, variant_col: str) -> None:
 _CONTROL_FLAG_HEADER = re.compile(r"^(is[ _-]?)?control([ _-]?(group|flag|arm|variant))?$", re.I)
 
 
-def _reject_misplaced_control_column(
+def _reject_bad_control_column(
     table: Table,
     value_positions: int,
     *,
     ordered_cols: list[str] | None = None,
 ) -> None:
-    """Raise if a control flag column sits where a value column is expected.
-
-    Inputs are read by position, so ``name, is_control, visitors, conversions`` would read
-    the flag as visitor counts. Catch the header-hinted case and say where the column goes.
-    Columns mapped by ``--columns`` are where the caller said they are.
-    """
     if table.roles is not None:
         return
     cols = list(table.columns) if ordered_cols is None else ordered_cols
+    for col in cols[1:]:
+        column = table.columns[col]
+        if not _CONTROL_FLAG_HEADER.match(str(col).strip()) or column.is_binary():
+            continue
+        cells = column.distinct if isinstance(column, Factor) else dict.fromkeys(column.cells())
+        bad = [v for v in cells if not is_binary_col([v])]
+        raise ValueError(
+            f"Column '{col}' holds {', '.join(repr(str(v)) for v in bad[:3])}; the control "
+            "flag must hold true/false, yes/no or 1/0 values."
+        )
     for col in cols[1 : 1 + value_positions]:
         # Only flag-like headers (is_control, control, control_group, ...): a metric such as
         # control_conversions may legitimately hold 0/1 values.
@@ -933,7 +980,7 @@ def detect_input_shape(
                 "--covariate-column is only supported for row-level conversion_rate or arpu data, "
                 "not ratio."
             )
-        _reject_misplaced_control_column(table, value_positions=2, ordered_cols=other_cols)
+        _reject_bad_control_column(table, value_positions=2, ordered_cols=other_cols)
         if all_unique:
             return "aggregated"
         control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
@@ -962,7 +1009,7 @@ def detect_input_shape(
             + AGGREGATED_LAYOUT_HELP
         )
 
-    _reject_misplaced_control_column(table, value_positions=1, ordered_cols=other_cols)
+    _reject_bad_control_column(table, value_positions=1, ordered_cols=other_cols)
     if all_unique:
         if covariate_column is not None:
             raise UsageOptionError(
@@ -1089,6 +1136,9 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
     variant_col = other_cols[0]
     num_col = other_cols[1]
     den_col = other_cols[2]
+    _reject_text_shifted_past_stratum(
+        table, stratum_col, [("numerator", num_col), ("denominator", den_col)]
+    )
     control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
     data_cols = [c for c in other_cols if c != control_col]
     if len(data_cols) != 3:
@@ -1496,6 +1546,12 @@ def _build_payload_from_row_level(
         raise ValueError("Row-level input requires at least 2 columns: variant name and outcome.")
     variant_col = other_cols[0]
     outcome_col = other_cols[1]
+    _reject_text_shifted_past_stratum(
+        table,
+        stratum_col,
+        [("outcome", outcome_col)],
+        allow_binary=defaults.get("primary_metric") in (None, "conversion_rate"),
+    )
     cov_cols = (
         []
         if covariate_column is None
@@ -1771,7 +1827,7 @@ def _build_payload_from_row_level(
                         "n_bootstrap": int(bootstrap_samples),
                         "confidence_level": interval_level(alpha_boot),
                     }
-                extra_interpretation["bootstrap_ci"] = boot_ci
+                extra_interpretation["bootstrap_ci"] = RowBootstrapCI(boot_ci)
 
     column_roles = {"variant": variant_col, "outcome": outcome_col}
     if len(cov_cols) == 1:
@@ -1927,7 +1983,7 @@ def _build_payload_from_aggregated(
             "Aggregated input requires at least 3 columns: variant name, visitors, metric.\n"
             + AGGREGATED_LAYOUT_HELP
         )
-    _reject_misplaced_control_column(table, value_positions=2, ordered_cols=other_cols)
+    _reject_bad_control_column(table, value_positions=2, ordered_cols=other_cols)
     variant_col = other_cols[0]
     visitors_col = other_cols[1]
     control_col = _find_control_column(table, skip_cols=3, ordered_cols=other_cols)
@@ -1960,6 +2016,7 @@ def _build_payload_from_aggregated(
             )
     elif len(metric_cols) == 2:
         if table.roles is None:
+            _reject_row_export_read_as_aggregated(other_cols)
             _check_positional_arpu_headers(variant_col, visitors_col, metric_cols)
         revenue_cols = (metric_cols[0], metric_cols[1])
     elif len(metric_cols) == 3:
@@ -1974,6 +2031,8 @@ def _build_payload_from_aggregated(
             metric_cols[4],
         )
     else:
+        if table.roles is None:
+            _reject_row_export_read_as_aggregated(other_cols)
         col_list = ", ".join(str(c) for c in metric_cols)
         raise ValueError(
             f"Could not interpret {len(metric_cols)} metric columns ({col_list}).\n"
@@ -2624,15 +2683,25 @@ def _suggested_role(header: str) -> str | None:
 
 def _suggested_columns(headers: Sequence[str]) -> str | None:
     """A ``--columns`` value mapping ``headers`` by name, if they name one whole layout."""
-    pairs = []
+    first: dict[str, str] = {}
     for header in headers:
         role = _suggested_role(header)
         if role is not None:
-            pairs.append((role, header))
-    roles = [role for role, _ in pairs]
-    if len(set(roles)) != len(roles) or set(roles) not in _SUGGESTED_LAYOUTS:
+            first.setdefault(role, header)
+    if set(first) not in _SUGGESTED_LAYOUTS:
         return None
-    return shlex.quote(",".join(f"{role}={header}" for role, header in pairs))
+    return shlex.quote(",".join(f"{role}={header}" for role, header in first.items()))
+
+
+def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:
+    columns = _suggested_columns(headers)
+    if columns is None or "unit" not in map(_suggested_role, headers):
+        return
+    raise ValueError(
+        f"Columns without --columns are read by position, so column '{headers[0]}' was read "
+        "as variant names and each row as one aggregated variant. Map the columns by header "
+        f"instead:\n  --columns {columns}"
+    )
 
 
 def _mapping_hint(headers: Sequence[str]) -> str:

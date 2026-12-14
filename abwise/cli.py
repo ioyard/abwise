@@ -5,6 +5,7 @@ All file output goes through ``_write_outputs`` here, which replaces files atomi
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -42,17 +43,17 @@ from .cli_config import (
     _parse_prior_nig_option,
     _parse_rope_option,
     _read_stdin,
-    _read_text_file,
     _reject_aa_under_group_sequential,
-    _resolve_analyze_input,
+    _require_input,
     _resolve_input,
     _validate_analyze_method_flags,
     _validate_sheet_option,
+    config_error_message,
+    load_srm_json,
 )
 from .cli_config import HELP_SECTIONS as HELP_SECTIONS
 from .cli_config import SectionedOption as SectionedOption
 from .cli_planning import duration, power
-from .jsonio import loads_json
 from .models import SCHEMA_VERSION, VariantInput
 from .schemas import SCHEMA_NAMES, get_all_schemas, get_schema
 from .state import LookHistory
@@ -317,23 +318,33 @@ _MIN_DEPENDENCIES: tuple[tuple[str, str], ...] = (
 )
 
 
+# PEP 440, Appendix B.
+_PEP440_VERSION = re.compile(
+    r"""
+    v?
+    (?:(?P<epoch>[0-9]+)!)?
+    (?P<release>[0-9]+(?:\.[0-9]+)*)
+    (?P<pre>[-_\.]?(?:a|b|c|rc|alpha|beta|pre|preview)[-_\.]?[0-9]*)?
+    (?P<post>(?:-[0-9]+)|(?:[-_\.]?(?:post|rev|r)[-_\.]?[0-9]*))?
+    (?P<dev>[-_\.]?dev[-_\.]?[0-9]*)?
+    (?:\+[a-z0-9]+(?:[-_\.][a-z0-9]+)*)?
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+
+
 def _version_meets_minimum(installed: str, minimum: str) -> bool:
-    """Return True if PEP 440 version ``installed`` satisfies ``>= minimum``."""
-    min_clean = minimum.removeprefix(">=").strip()
-    inst_match = re.match(r"^\s*(\d+(?:\.\d+)*)(.*)$", installed)
-    min_match = re.match(r"^\s*(\d+(?:\.\d+)*)", min_clean)
-    if not inst_match or not min_match:
+    match = _PEP440_VERSION.fullmatch(installed.strip())
+    if match is None:
         return False
-    inst_parts = [int(p) for p in inst_match.group(1).split(".")]
-    min_parts = [int(p) for p in min_match.group(1).split(".")]
-    width = max(len(inst_parts), len(min_parts))
-    inst_tuple = tuple(inst_parts + [0] * (width - len(inst_parts)))
-    min_tuple = tuple(min_parts + [0] * (width - len(min_parts)))
-    if inst_tuple != min_tuple:
-        return inst_tuple > min_tuple
-    suffix = inst_match.group(2).strip().lower()
-    # A pre-release (e.g. 1.22.0a1 / 1.22.0rc1 / 1.22.0.dev0) sorts below the final release.
-    return not bool(re.match(r"^(?:\.?(?:a|b|rc|dev)\d*)", suffix))
+    key = (int(match["epoch"] or 0), *(int(p) for p in match["release"].split(".")))
+    floor = (0, *(int(p) for p in minimum.removeprefix(">=").strip().split(".")))
+    width = max(len(key), len(floor))
+    key, floor = key + (0,) * (width - len(key)), floor + (0,) * (width - len(floor))
+    if key != floor:
+        return key > floor
+    # At the minimum's release, a pre-release or a bare dev release sorts below it.
+    return match["pre"] is None and (match["dev"] is None or match["post"] is not None)
 
 
 def run_doctor() -> dict:
@@ -801,7 +812,6 @@ def analyze(
     from .connectors import UsageOptionError
     from .engine import analyze as run_analysis
     from .engine import parse_payload
-    from .parsing import ExpectedSplitError
 
     experiment_name = _stripped_label(experiment_name, "--experiment-name")
     look_id = _stripped_label(look_id, "--look-id")
@@ -882,7 +892,7 @@ def analyze(
         )
     if force and state_path is None:
         raise click.UsageError("--force overrides --state checks, so it requires --state PATH.")
-    input_path = _resolve_analyze_input(input_arg, input_opt)
+    input_path = _require_input(input_arg, input_opt, "cat data.csv | abwise analyze -")
     _reject_path_clashes(
         [
             ("INPUT", input_path),
@@ -1042,6 +1052,9 @@ def analyze(
             )
             if conflict is not None:
                 raise click.UsageError(conflict)
+    blame = functools.partial(
+        config_error_message, config=config_payload, flags=defaults, config_source=config_source
+    )
     try:
         input_payload, table_source = _load_analysis_payload(
             input_path=input_path,
@@ -1052,10 +1065,10 @@ def analyze(
             config_source=config_source,
         )
     except UsageOptionError as exc:
-        raise click.UsageError(str(exc)) from exc
+        raise click.UsageError(blame(str(exc)) or str(exc)) from exc
     except (ValueError, KeyError, json.JSONDecodeError) as exc:
         source = "stdin" if input_path == "-" else input_path
-        raise click.ClickException(f"Could not read {source}: {exc}") from exc
+        raise click.ClickException(blame(str(exc)) or f"Could not read {source}: {exc}") from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 
@@ -1076,11 +1089,20 @@ def analyze(
         source = "stdin" if input_path == "-" else input_path
         method_source = f'"method": "{effective_method}" in the input {source}'
     check_method_flags(effective_method, method_source)
-    if quantile is not None and input_payload.get("primary_metric") != "quantile":
-        raise click.UsageError(
+    config_quantile = config_payload.get("quantile")
+    quantile_from_config = (
+        quantile is None
+        and config_quantile is not None
+        and input_payload.get("quantile") == config_quantile
+    )
+    if (quantile is not None or quantile_from_config) and input_payload.get(
+        "primary_metric"
+    ) != "quantile":
+        conflict = (
             "--quantile only applies with --primary-metric quantile, not primary metric "
             f"{input_payload.get('primary_metric') or 'conversion_rate'}."
         )
+        raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
     if primary_metric == "quantile" and input_payload.get("quantile") is None:
         raise click.UsageError(
             "--primary-metric quantile needs --quantile, the level in (0, 1) (0.95 for a p95, "
@@ -1098,7 +1120,7 @@ def analyze(
             cli=non_inferiority_margin is not None,
         )
         if conflict is not None:
-            raise click.UsageError(conflict)
+            raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
 
     def load_history() -> LookHistory:
         assert state_path is not None
@@ -1178,17 +1200,9 @@ def analyze(
         result.analysis_settings.run_at = _utc_now_iso()
         _emit_analysis(result, output_path, report_path, history, state_json, text=text)
     except UsageOptionError as exc:
-        raise click.UsageError(str(exc)) from exc
-    except ExpectedSplitError as exc:
-        split = input_payload.get("expected_split")
-        if parsed_expected_split is None and split == config_payload.get("expected_split"):
-            raise click.ClickException(
-                f"{exc} This expected_split is set in [tool.abwise] in {config_source}: fix it "
-                "there, override it with --expected-split, or pass --no-config."
-            ) from exc
-        raise click.ClickException(str(exc)) from exc
+        raise click.UsageError(blame(str(exc), merged_input=input_payload) or str(exc)) from exc
     except ValueError as exc:
-        raise click.ClickException(str(exc)) from exc
+        raise click.ClickException(blame(str(exc), merged_input=input_payload) or str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 
@@ -1291,8 +1305,7 @@ def srm(
         raise click.ClickException(str(exc)) from exc
     if input_path is not None:
         try:
-            raw = _read_stdin() if input_path == "-" else _read_text_file(input_path)
-            request = build_srm_request_from_dict(loads_json(raw))
+            request = build_srm_request_from_dict(load_srm_json(input_path))
         except ValueError as exc:  # includes json.JSONDecodeError
             source = "stdin" if input_path == "-" else input_path
             raise click.ClickException(f"Could not read {source}: {exc}") from exc
@@ -1410,7 +1423,7 @@ def did(
         raise click.UsageError("--validate-only cannot be combined with --report.")
     _reject_text_conflicts(text, output_path, report_path, validate_only)
     _reject_report_on_json_stdout(output_path, report_path)
-    input_path = _resolve_analyze_input(input_arg, input_opt)
+    input_path = _require_input(input_arg, input_opt, "cat panel.csv | abwise did -")
     _reject_path_clashes(
         [("INPUT", input_path), ("--output", output_path), ("--report", report_path)],
         reads_config=False,

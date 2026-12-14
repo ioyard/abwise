@@ -31,6 +31,7 @@ from .state import (
     StateError,
     _is_int,
     _is_str_list,
+    name_hint,
     require_ledger,
     treatments_mismatch,
 )
@@ -101,9 +102,8 @@ class BayesianLookHistory(LookHistory):
         if inp.experiment_name != before:
             raise StateError(
                 f"This look does not belong to the experiment in {self.path}: experiment_name "
-                f"is {before!r} in the state file, {inp.experiment_name!r} now (CSV and XLSX "
-                "inputs are named after the file; pass --experiment-name). Use one state file "
-                "per experiment."
+                f"is {before!r} in the state file, {inp.experiment_name!r} now "
+                f"({name_hint(before)}). Use one state file per experiment."
             )
         changed = self._arm_changes(inp)
         if changed:

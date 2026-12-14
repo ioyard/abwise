@@ -337,6 +337,123 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("-0.60 pp, -13.0% relative", rollback)
         self.assertIn("crossed the significance boundary against `v1`", rollback)
 
+    def test_bayesian_exact_tie_is_not_trailing(self):
+        def zero_arm(name, is_control=False, revenue_sum=0.0, revenue_sum_squares=0.0):
+            return {
+                "name": name,
+                "visitors": 10,
+                "revenue_sum": revenue_sum,
+                "revenue_sum_squares": revenue_sum_squares,
+                "is_control": is_control,
+            }
+
+        single = _exec_section(
+            _report(primary_metric="arpu", variants=[zero_arm("control", True), zero_arm("t")])
+        )
+        self.assertIn("- **Status**: `t` ties `control`", single)
+        self.assertNotIn("trail", single)
+
+        multi = _exec_section(
+            _report(
+                primary_metric="arpu",
+                variants=[zero_arm("control", True), zero_arm("a"), zero_arm("b")],
+            )
+        )
+        self.assertIn("- **Status**: All treatments tie `control`", multi)
+        self.assertNotIn("trail", multi)
+
+        mixed = _exec_section(
+            _report(
+                primary_metric="arpu",
+                variants=[
+                    zero_arm("control", True),
+                    zero_arm("a"),
+                    zero_arm("b", revenue_sum=-50.0, revenue_sum_squares=300.0),
+                ],
+            )
+        )
+        self.assertIn("- **Status**: Inconclusive", mixed)
+        self.assertNotIn("trail", mixed)
+
+        trailing = _exec_section(
+            _report(variants=_variants(("control", 10000, 460), ("v1", 10000, 400)))
+        )
+        self.assertIn("- **Status**: `v1` trails `control`", trailing)
+
+    def test_rollback_names_the_losing_arm_when_a_guardrail_excluded_a_winner(self):
+        variants = _variants(("c", 1000, 200), ("good", 1000, 400), ("bad", 1000, 30))
+        guardrails = [
+            {
+                "name": "cost",
+                "metric": "conversion_rate",
+                "variants": _variants(("c", 1000, 100), ("good", 1000, 300), ("bad", 1000, 100)),
+                "direction": "decrease",
+                "max_relative_change": 0.1,
+            }
+        ]
+        for method in ("sequential", "fixed"):
+            payload = {
+                "method": method,
+                "decision_policy": {"enabled": True},
+                "variants": variants,
+                "guardrails": guardrails,
+            }
+            result = analyze(parse_payload(payload))
+            assert result.recommendation is not None
+            rationale = result.recommendation.rationale
+            self.assertNotIn("every treatment", rationale, method)
+            self.assertIn("lift detected for bad (", rationale, method)
+            self.assertIn("Excluded due to guardrail failure: good.", rationale, method)
+            summary = _exec_section(build_markdown_report(result))
+            self.assertNotIn("All treatments", summary, method)
+        rollback = _exec_section(
+            _report(
+                method="sequential",
+                decision_policy={"enabled": True},
+                variants=variants,
+                guardrails=guardrails,
+            )
+        )
+        self.assertIn(
+            "- **Decision**: Stop and roll back — `bad` performed significantly worse than `c`;"
+            " `good` failed a guardrail.",
+            rollback,
+        )
+
+    def test_bayesian_losers_rationale_names_arms_when_a_guardrail_excluded_one(self):
+        variants = _variants(
+            ("c", 10000, 600), ("good", 10000, 800), ("bad_a", 10000, 400), ("bad_b", 10000, 350)
+        )
+        guardrails = [
+            {
+                "name": "cost",
+                "metric": "conversion_rate",
+                "variants": _variants(
+                    ("c", 10000, 100),
+                    ("good", 10000, 300),
+                    ("bad_a", 10000, 100),
+                    ("bad_b", 10000, 100),
+                ),
+                "direction": "decrease",
+                "max_relative_change": 0.1,
+            }
+        ]
+        payload = {
+            "method": "bayesian",
+            "samples": 20000,
+            "random_seed": 7,
+            "decision_policy": {"enabled": True},
+            "variants": variants,
+            "guardrails": guardrails,
+        }
+        result = analyze(parse_payload(payload))
+        assert result.recommendation is not None
+        self.assertEqual(result.recommendation.action, "do_not_ship")
+        rationale = result.recommendation.rationale
+        self.assertNotIn("Every treatment", rationale)
+        self.assertIn("bad_a, bad_b are unlikely to beat control", rationale)
+        self.assertIn("Excluded due to guardrail failure: good.", rationale)
+
     def test_fixed_horizon_outcomes(self):
         ship = _exec_section(
             _report(
@@ -369,6 +486,59 @@ class ExecutiveSummaryTests(unittest.TestCase):
         )
         self.assertIn("- **Decision**: Do not ship (inconclusive)", inconclusive)
         self.assertIn("Not statistically significant", inconclusive)
+
+    def test_fixed_significant_lift_held_by_rope_keeps_significance(self):
+        cases = {
+            "equivalent": (
+                {"rope": [-0.05, 0.05]},
+                _variants(("control", 10000, 1000), ("t", 10000, 1200)),
+            ),
+            "inconclusive": (
+                {"rope": [-0.025, 0.025]},
+                _variants(("control", 10000, 1000), ("t", 10000, 1200)),
+            ),
+            "undefined": (
+                {"relative_rope": [-0.05, 0.05]},
+                _variants(("control", 10000, 0), ("t", 10000, 60)),
+            ),
+        }
+        expected = {
+            "equivalent": "its lift did not clear the upper bound of the ROPE",
+            "inconclusive": "its lift did not clear the upper bound of the ROPE",
+            "undefined": (
+                "the relative ROPE is undefined (the control value is 0 or its relative "
+                "interval is unbounded)"
+            ),
+        }
+        for status, (rope, variants) in cases.items():
+            with self.subTest(status):
+                section = _exec_section(
+                    _report(
+                        method="fixed",
+                        decision_policy={"enabled": True},
+                        variants=variants,
+                        **rope,
+                    )
+                )
+                self.assertIn(
+                    "- **Decision**: Do not ship — `t` is significantly better than "
+                    f"`control`, but {expected[status]}.",
+                    section,
+                )
+                self.assertNotIn("no treatment reached statistical significance", section)
+
+    def test_fixed_significant_lift_without_rope_does_not_mention_rope(self):
+        section = _exec_section(
+            _report(
+                method="fixed",
+                decision_policy={"enabled": True},
+                non_inferiority_margin=0.05,
+                variants=_variants(("control", 10000, 0), ("t", 10000, 60)),
+            )
+        )
+        decision = next(line for line in section.splitlines() if "**Decision**" in line)
+        self.assertIn("Do not ship", decision)
+        self.assertNotIn("ROPE", decision)
 
     def test_bayesian_outcomes_and_expected_loss(self):
         ship = _exec_section(

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 import tomllib
 from collections.abc import Callable, Sequence
@@ -16,7 +17,7 @@ from typing import Any, NoReturn
 
 import click
 
-from .jsonio import decode_utf8, loads_json
+from .jsonio import WorkbookInputError, decode_utf8, loads_json
 from .models import BAYESIAN_POLICY_KEYS
 
 # A tabular input's rows, and how to build the analysis payload from them (or from the same
@@ -316,6 +317,58 @@ _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
 }
 
 
+_ANALYZE_FLAG_KEYS = (
+    "alpha",
+    "quantile",
+    "correction",
+    "sequential_tau",
+    "samples",
+    "random_seed",
+    "rope",
+    "relative_rope",
+    "non_inferiority_margin",
+    "expected_split",
+    "cuped_folds",
+    "cuped_missing",
+    "winsorize",
+    "winsorize_covariates",
+    "bootstrap_samples",
+    "covariate_column",
+    "stratum_column",
+)
+
+
+def config_error_message(
+    message: str,
+    *,
+    config: dict[str, Any],
+    flags: dict[str, Any],
+    config_source: str | None,
+    merged_input: dict[str, Any] | None = None,
+    keys: Sequence[str] = _ANALYZE_FLAG_KEYS,
+) -> str | None:
+    blamed = []
+    for key in keys:
+        if key not in config or flags.get(key) is not None:
+            continue
+        if merged_input is not None and merged_input.get(key) != config[key]:
+            continue
+        flag = re.escape("--" + key.replace("_", "-"))
+        named = re.sub(rf"(?<![\w-]){flag}(?![\w-])", key, message)
+        if re.search(rf"(?<![\w-]){key}(?![\w-])", named):
+            message = named
+            blamed.append(key)
+    if not blamed:
+        return None
+    keys_named = " and ".join(blamed)
+    flags_hint = " or ".join("--" + key.replace("_", "-") for key in blamed)
+    verb, pronoun = ("is", "it") if len(blamed) == 1 else ("are", "them")
+    return (
+        f"{message} This {keys_named} {verb} set in [tool.abwise] in {config_source}: fix "
+        f"{pronoun} there, override {pronoun} with {flags_hint}, or pass --no-config."
+    )
+
+
 def _toml_type(value: Any) -> str:
     """The TOML type name of a value ``tomllib`` parsed."""
     if isinstance(value, bool):
@@ -393,7 +446,7 @@ def _load_project_config(use_config: bool = True) -> tuple[dict[str, Any], str |
 
 
 def _read_stdin() -> str:
-    raw = decode_utf8(click.get_binary_stream("stdin").read()).lstrip("\ufeff")
+    raw = decode_utf8(click.get_binary_stream("stdin").read(), piped=True).lstrip("\ufeff")
     if not raw.strip():
         raise ValueError("Stdin input is empty.")
     return raw
@@ -403,19 +456,48 @@ def _read_text_file(path: str) -> str:
     return decode_utf8(Path(path).read_bytes())
 
 
+def _first_line_if_not_json_at_all(raw: str) -> str | None:
+    head = raw.lstrip()
+    if head.startswith(("{", "[")):
+        return None
+    return head.partition("\n")[0]
+
+
 def loads_json_input(raw: str) -> Any:
     """``loads_json`` for an input table, naming CSV that was read as JSON as such."""
     try:
         return loads_json(raw)
     except json.JSONDecodeError as exc:
-        head = raw.lstrip()
-        first_line = head[: head.find("\n")] if "\n" in head else head
-        if exc.pos == len(raw) - len(head) and "," in first_line:
+        first_line = _first_line_if_not_json_at_all(raw)
+        if first_line is not None and "," in first_line:
             raise ValueError(
                 f"Input is not JSON: it starts with {first_line[:60]!r}, which looks like CSV. "
                 "Pass --input-format csv, or give the file a .csv extension."
             ) from exc
         raise
+
+
+def _srm_reads_json(got: str) -> str:
+    return (
+        f'srm reads JSON ({{"visitors": [...], "expected_split": ...}}); got {got}. Pass '
+        "--visitors name=count,... (e.g. control=30000,treatment=30000), or run 'abwise analyze "
+        "FILE --method <method> --validate-only', which runs the same SRM check on CSV/XLSX."
+    )
+
+
+def load_srm_json(input_path: str) -> Any:
+    try:
+        raw = _read_stdin() if input_path == "-" else _read_text_file(input_path)
+    except WorkbookInputError as exc:
+        raise ValueError(_srm_reads_json("an Excel workbook")) from exc
+    try:
+        return loads_json(raw)
+    except json.JSONDecodeError as exc:
+        first_line = _first_line_if_not_json_at_all(raw)
+        if first_line is None:
+            raise
+        got = "CSV" if "," in first_line else "text that is not JSON"
+        raise ValueError(_srm_reads_json(got)) from exc
 
 
 def _validate_sheet_option(
@@ -676,17 +758,15 @@ def _require_method(*sources: Any) -> str:
     return str(method)
 
 
-def _resolve_analyze_input(input_arg: str | None, input_opt: str | None) -> str:
-    """Return the input path for ``abwise analyze``; ``'-'`` means stdin.
-
-    Stdin is read only when asked for with ``-``. Reading it implicitly would hang
+def _require_input(input_arg: str | None, input_opt: str | None, example: str) -> str:
+    """Stdin is read only when asked for with ``-``. Reading it implicitly would hang
     callers such as agents and CI jobs whose stdin is an open pipe that never closes.
     """
     path = _resolve_input(input_arg, input_opt)
     if path is None:
         raise click.UsageError(
             "Missing input. Pass an INPUT path or --input FILE, "
-            "or '-' to read stdin (e.g. cat data.csv | abwise analyze -)."
+            f"or '-' to read stdin (e.g. {example})."
         )
     return path
 
@@ -715,7 +795,10 @@ def _load_analysis_payload(
         resolve_column_mapping,
     )
 
-    bootstrap = defaults.get("bootstrap_samples") is not None
+    bootstrap = (
+        defaults.get("bootstrap_samples") is not None
+        or config_payload.get("bootstrap_samples") is not None
+    )
     cuped_cross_fit = (
         defaults.get("cuped_folds") is not None or config_payload.get("cuped_folds") is not None
     )

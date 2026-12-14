@@ -68,6 +68,7 @@ from .parsing import (
     _validate_look_id,
     compute_input_hash,
     effective_correction,
+    python_scalars,
     validate_input,
 )
 from .parsing import _parse_payload as _parse_payload
@@ -301,7 +302,7 @@ def validate_analysis_input(
     """Run input validation and data-quality checks without statistical inference."""
     try:
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-            out = _validate_analysis_input(inp, history=history)
+            out = _validate_analysis_input(python_scalars(inp), history=history)
     except OverflowError as exc:
         raise ValueError(
             "The input values are too large to validate without numerical overflow. Rescale "
@@ -434,7 +435,7 @@ def analyze(
     """
     try:
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-            result = _analyze(inp, history, aa_mode=aa_mode)
+            result = _analyze(python_scalars(inp), history, aa_mode=aa_mode)
     except OverflowError as exc:
         raise ValueError(
             "The input values are too large to analyze without numerical overflow. Rescale "

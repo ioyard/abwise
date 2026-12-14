@@ -12,20 +12,28 @@ from typing import Any
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 
 
-def decode_utf8(data: bytes) -> str:
+class WorkbookInputError(ValueError):
+    pass
+
+
+def decode_utf8(data: bytes, *, piped: bool = False) -> str:
     """Decode input bytes as UTF-8, dropping one byte-order mark as Excel's "CSV UTF-8" adds.
 
     Raise ``ValueError`` naming the encoding problem and how to re-save the file: UTF-16
     (Excel's "Unicode Text" or Windows PowerShell's default, found by its byte-order mark or a
     NUL byte in the first character) or any other byte that is not UTF-8, such as a
     Windows-1252 accent, by its line. The fix names JSON when the text starts with ``{`` or
-    ``[`` and CSV otherwise. An Excel workbook (a zip archive) is named as such.
+    ``[`` and CSV otherwise. An Excel workbook (a zip archive) is named as such, with a fix
+    for ``piped`` stdin, which no command reads as a workbook.
     """
     if data.startswith(b"PK\x03\x04"):
-        raise ValueError(
-            "Input is an Excel workbook, not CSV or JSON text. Pass the .xlsx file as the input "
-            "without --input-format (workbooks cannot be piped on stdin), or export the "
-            "sheet as CSV."
+        fix = (
+            "Pass the .xlsx file as INPUT (workbooks cannot be piped on stdin)"
+            if piped
+            else "Pass the .xlsx file as the input without --input-format"
+        )
+        raise WorkbookInputError(
+            f"Input is an Excel workbook, not CSV or JSON text. {fix}, or export the sheet as CSV."
         )
     utf16 = data.startswith(_UTF16_BOMS) or b"\0" in data[:2]
     text = data.decode("utf-16", "replace") if utf16 else data.decode("utf-8", "replace")
