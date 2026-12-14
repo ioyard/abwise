@@ -131,7 +131,7 @@ class TestFlagNeedsASecondLook:
         assert settings[0]["input_hash"] == settings[1]["input_hash"]
         assert settings[0]["decision_policy"] == settings[1]["decision_policy"]
 
-    @pytest.mark.parametrize("rope_flag",["--rope", "--relative-rope"])
+    @pytest.mark.parametrize("rope_flag", ["--rope", "--relative-rope"])
     def test_a_changed_rope_on_the_same_data_is_a_new_look(self, rope_flag: str, tmp_path: Path):
         state = str(tmp_path / "exp.bayes.json")
         src = _write(tmp_path, "final.json", _payload())

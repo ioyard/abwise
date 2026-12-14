@@ -159,9 +159,8 @@ class PayloadAndCliCorrectnessTests(unittest.TestCase):
                 }
                 result = analyze(parse_payload(payload))
                 self.assertFalse(result.analysis_settings.decision_policy["enabled"])
-                self.assertEqual(
-                    result.analysis_settings.decision_policy["source"], "decision_policy"
-                )
+                # Switched off is no policy, so it reports like a run without one (#583).
+                self.assertEqual(result.analysis_settings.decision_policy["source"], "none")
                 self.assertIsNone(result.recommendation)
 
 

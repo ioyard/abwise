@@ -935,17 +935,19 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         if not isinstance(enabled, bool):
             # bool("false") is True: a quoted flag used to switch recommendations on.
             raise ValueError(f"decision_policy.enabled must be true or false, got {enabled!r}.")
-        if method == "bayesian" and enabled:
-            thresholds = _parse_thresholds(decision_policy_payload)
+        if enabled:
+            thresholds = (
+                _parse_thresholds(decision_policy_payload) if method == "bayesian" else None
+            )
+            decision_policy = DecisionPolicy(
+                enabled=True, thresholds=thresholds, source="decision_policy"
+            )
         else:
-            thresholds = None
-        decision_policy = DecisionPolicy(
-            enabled=enabled,
-            thresholds=thresholds,
-            source="decision_policy",
-        )
+            # A policy switched off is no policy: same settings and input_hash as a run without
+            # one, so a re-run with --no-recommend is not a new Bayesian look.
+            decision_policy = DecisionPolicy()
     else:
-        decision_policy = DecisionPolicy(enabled=False, thresholds=None, source="none")
+        decision_policy = DecisionPolicy()
 
     samples = _as_int_if_integral(payload.get("samples"))
     random_seed = _as_int_if_integral(payload.get("random_seed"))
