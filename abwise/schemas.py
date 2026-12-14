@@ -677,7 +677,7 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
         # A quantile arm may give its values instead of visitors.
         schema["anyOf"] = [
             {"required": ["visitors"], "properties": {"visitors": {"type": "integer"}}},
-            {"required": ["values"]},
+            {"required": ["values"], "properties": {"values": {"type": "array"}}},
         ]
     return schema
 
