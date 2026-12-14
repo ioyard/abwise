@@ -183,7 +183,7 @@ def _with_variant_name(row: Any) -> Any:
     return row
 
 
-def _check_variant_fields(variant: VariantInput, label: str, *, conversions: bool) -> None:
+def _check_variant_fields(variant: VariantInput, label: str) -> None:
     """The field types the schema promises, checked before any arithmetic on them."""
     if not isinstance(variant.name, str) or not variant.name.strip():
         raise ValueError(f"{label}variant name must be a non-empty string, got {variant.name!r}.")
@@ -193,7 +193,7 @@ def _check_variant_fields(variant: VariantInput, label: str, *, conversions: boo
             f"{label}visitors must be a positive integer for {variant.name}, "
             f"got {variant.visitors!r}."
         )
-    if conversions and not _is_count(variant.conversions):
+    if not _is_count(variant.conversions):
         raise ValueError(
             f"{label}conversions must be a non-negative integer for {variant.name}, "
             f"got {variant.conversions!r}."
@@ -1052,7 +1052,7 @@ def _validate_variant_metrics(variants: list[VariantInput], metric: str, label: 
             raise ValueError(
                 f"{label}: 'values' only applies to metric 'quantile' ({variant.name})."
             )
-        _check_variant_fields(variant, f"{label}: ", conversions=metric == "conversion_rate")
+        _check_variant_fields(variant, f"{label}: ")
         if variant.visitors <= 0:
             raise ValueError(f"{label}: visitors must be positive for {variant.name}.")
         _check_counts(variant, f"{label}: ")
@@ -1458,7 +1458,7 @@ def validate_input(inp: AnalysisInput) -> None:
         raise ValueError("At least 2 variants are required.")
 
     for variant in inp.variants:
-        _check_variant_fields(variant, "", conversions=True)
+        _check_variant_fields(variant, "")
     names = [v.name for v in inp.variants]
     check_distinct_arms(names)
 
