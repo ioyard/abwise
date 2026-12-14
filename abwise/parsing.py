@@ -569,6 +569,115 @@ _STRATUM_ADDITIVE_FLOAT_FIELDS = (
     "outcome_covariate_sum",
 )
 
+_ROLLUP_EXACT_NAMES = frozenset(
+    {
+        "all",
+        "total",
+        "totals",
+        "grand total",
+        "grand_total",
+        "subtotal",
+        "sub-total",
+        "sub total",
+        "sub_total",
+        "overall",
+        "summary",
+        "combined",
+        "sum",
+    }
+)
+_ROLLUP_PREFIXES = (
+    "total ",
+    "total:",
+    "total_",
+    "total-",
+    "grand total",
+    "grand_total",
+    "subtotal ",
+    "subtotal:",
+    "subtotal_",
+    "sub-total ",
+    "sub total ",
+    "all ",
+    "all_",
+    "all-",
+)
+
+
+def _looks_like_rollup_name(name: str) -> bool:
+    """True when ``name`` resembles a spreadsheet total/subtotal label."""
+    normalized = " ".join(name.strip().lower().split())
+    return normalized in _ROLLUP_EXACT_NAMES or normalized.startswith(_ROLLUP_PREFIXES)
+
+
+def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> bool:
+    """True when ``candidate`` equals the arithmetic sum of ``others`` across active fields."""
+    if candidate.visitors != sum(v.visitors for v in others):
+        return False
+    if candidate.conversions != sum(v.conversions for v in others):
+        return False
+    for field_name in _STRATUM_ADDITIVE_FLOAT_FIELDS:
+        cand_val = getattr(candidate, field_name)
+        other_vals = [getattr(v, field_name) for v in others]
+        if cand_val is None and all(v is None for v in other_vals):
+            continue
+        if cand_val is None or any(v is None for v in other_vals):
+            return False
+        if not _is_finite_number(cand_val) or any(not _is_finite_number(v) for v in other_vals):
+            return False
+        if not math.isclose(
+            float(cand_val), sum(float(v) for v in other_vals), rel_tol=1e-9, abs_tol=1e-9
+        ):
+            return False
+    if candidate.values is not None:
+        if any(v.values is None for v in others):
+            return False
+        if not math.isclose(
+            sum(candidate.values),
+            sum(sum(v.values) for v in others if v.values is not None),
+            rel_tol=1e-9,
+            abs_tol=1e-9,
+        ):
+            return False
+    return True
+
+
+def _reject_rollup_variants(variants: list[VariantInput]) -> None:
+    """Reject a grand-total/subtotal row parsed as a variant when >= 3 variants exist."""
+    if len(variants) < 3:
+        return
+    for idx, candidate in enumerate(variants):
+        if not _looks_like_rollup_name(candidate.name):
+            continue
+        others = [v for j, v in enumerate(variants) if j != idx]
+        if _variant_equals_sum(candidate, others):
+            raise ValueError(
+                f"Variant {candidate.name!r} equals the sum of the other variants; "
+                "delete total and subtotal rows before analyzing."
+            )
+
+
+def _reject_rollup_strata(
+    strata: list[StratumInput],
+    per_stratum_maps: list[dict[str, VariantInput]],
+    primary_variants: list[VariantInput],
+) -> None:
+    """Reject a total/subtotal stratum whose counts equal the sum of the other strata in every arm."""
+    if len(strata) < 3:
+        return
+    for idx, stratum in enumerate(strata):
+        if not _looks_like_rollup_name(stratum.name):
+            continue
+        other_maps = [m for j, m in enumerate(per_stratum_maps) if j != idx]
+        if all(
+            _variant_equals_sum(per_stratum_maps[idx][p.name], [m[p.name] for m in other_maps])
+            for p in primary_variants
+        ):
+            raise ValueError(
+                f"Stratum {stratum.name!r} equals the sum of the other strata in every arm; "
+                "delete total and subtotal rows before analyzing."
+            )
+
 
 def _parse_strata(
     raw_strata: Any,
@@ -1436,6 +1545,8 @@ def _validate_strata(inp: AnalysisInput) -> None:
         resolve_expected_proportions(ordered, inp.expected_split)
         per_stratum_maps.append(s_map)
 
+    _reject_rollup_strata(inp.strata, per_stratum_maps, inp.variants)
+
     for p in inp.variants:
         matching = [m[p.name] for m in per_stratum_maps]
         vis_sum = sum(v.visitors for v in matching)
@@ -1634,6 +1745,7 @@ def validate_input(inp: AnalysisInput) -> None:
             )
     _validate_quantile_level(inp.primary_metric, inp.quantile, inp.method, inp.variants)
 
+    _reject_rollup_variants(inp.variants)
     _validate_strata(inp)
 
     if inp.covariate_names is not None and not _has_cuped(inp.variants):

@@ -272,3 +272,71 @@ def test_workbook_read_as_json_is_named(tmp_path):
         assert code == 1
         assert "Input is an Excel workbook, not CSV or JSON text" in err
         assert "codec" not in err
+
+
+def test_total_variant_row_is_rejected(tmp_path):
+    csv_text = (
+        "variant,visitors,conversions\ncontrol,24000,960\ntreatment,24150,1062\nTotal,48150,2022\n"
+    )
+    code, err = run(tmp_path, csv_text, "--method", "fixed", name="total.csv")
+    assert code == 1
+    assert "Variant 'Total' equals the sum of the other variants" in err
+    assert "delete total and subtotal rows" in err
+
+
+def test_total_variant_first_row_with_ab_arms_is_rejected(tmp_path):
+    csv_text = "variant,visitors,conversions\nTotal,48150,2022\nA,24000,960\nB,24150,1062\n"
+    code, err = run(tmp_path, csv_text, "--method", "fixed", name="total_first.csv")
+    assert code == 1
+    assert "Variant 'Total' equals the sum of the other variants" in err
+
+
+def test_total_variant_arpu_rollup_is_rejected(tmp_path):
+    csv_text = (
+        "variant,visitors,revenue_sum,revenue_sum_squares\n"
+        "control,1000,5000.5,30000.25\n"
+        "treatment,1200,6600.25,42000.75\n"
+        "Grand Total,2200,11600.75,72001.0\n"
+    )
+    code, err = run(
+        tmp_path, csv_text, "--method", "fixed", "--primary-metric", "arpu", name="arpu_total.csv"
+    )
+    assert code == 1
+    assert "Variant 'Grand Total' equals the sum of the other variants" in err
+
+
+def test_total_variant_ratio_rollup_is_rejected(tmp_path):
+    csv_text = (
+        "variant,visitors,numerator_sum,numerator_sum_squares,"
+        "denominator_sum,denominator_sum_squares,numerator_denominator_sum\n"
+        "control,100,250.0,900.0,150.0,320.0,410.0\n"
+        "treatment,120,310.0,1150.0,180.0,390.0,520.0\n"
+        "Overall,220,560.0,2050.0,330.0,710.0,930.0\n"
+    )
+    code, err = run(
+        tmp_path, csv_text, "--method", "fixed", "--primary-metric", "ratio", name="ratio_total.csv"
+    )
+    assert code == 1
+    assert "Variant 'Overall' equals the sum of the other variants" in err
+
+
+def test_three_arm_25_25_50_experiment_is_not_falsely_rejected(tmp_path):
+    csv_text = "variant,visitors,conversions\ncontrol,1000,100\nv1,1000,110\nv2,2000,210\n"
+    code, err = run(
+        tmp_path,
+        csv_text,
+        "--method",
+        "fixed",
+        "--expected-split",
+        "0.25,0.25,0.5",
+        name="split.csv",
+    )
+    assert code == 0, err
+
+
+def test_variant_named_total_that_does_not_sum_to_others_is_allowed(tmp_path):
+    csv_text = (
+        "variant,visitors,conversions\ncontrol,1000,100\ntreatment,1000,110\nTotal,1000,120\n"
+    )
+    code, err = run(tmp_path, csv_text, "--method", "fixed", name="named_total.csv")
+    assert code == 0, err
