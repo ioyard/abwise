@@ -62,6 +62,18 @@ def test_other_delimiters_are_named(tmp_path, csv, phrase):
     assert phrase in err
 
 
+def test_delimiter_inside_a_quoted_multiline_header_is_not_the_separator(tmp_path):
+    # The first record ends on physical line 2; only its separators count (#547).
+    code, err = run(tmp_path, '"variant; label\nname",visitors,conversions\nA,100,40\nB,100,50\n')
+    assert code == 0, err
+
+
+def test_comma_inside_a_quoted_multiline_header_does_not_hide_semicolons(tmp_path):
+    code, err = run(tmp_path, '"plan, zone\nname";visitors;orders\nA;12;3\nB;16;4\n')
+    assert code == 1
+    assert "separated by semicolons, not commas" in err
+
+
 def test_comment_lines_are_named(tmp_path):
     code, err = run(tmp_path, "# exported 2026-01-01\n# source: warehouse\n" + AGG)
     assert code == 1
