@@ -447,7 +447,7 @@ def _interval_level(result: AnalysisResult) -> str:
     return _fmt_level(1.0 - result.analysis_settings.multiple_comparisons["alpha_per_comparison"])
 
 
-def _cuped_enabled(result: AnalysisResult) -> bool:
+def _arm_means_cuped_adjusted(result: AnalysisResult) -> bool:
     cuped = result.analysis_settings.input_interpretation.get("cuped")
     return isinstance(cuped, dict) and bool(cuped.get("enabled"))
 
@@ -460,7 +460,7 @@ def _exec_lift_bullet(
 
     metric = focal.metric
     metric_name = _metric_plain_name(metric, focal.quantile)
-    cuped = _cuped_enabled(result)
+    cuped = _arm_means_cuped_adjusted(result)
     if cuped:
         metric_name += " (CUPED-adjusted)"
     trt_disp = _fmt_exec_rate(focal.treatment_rate, metric)
@@ -1478,9 +1478,9 @@ def build_markdown_report(result: AnalysisResult) -> str:
 
     bootstrap_ci = interp.get("bootstrap_ci")
     interval_level = _interval_level(result)
-    cuped_means = _cuped_enabled(result)
+    adjusted = _arm_means_cuped_adjusted(result)
     for comp in result.comparisons:
-        lines.extend(_comparison_lines(comp, result.method, interval_level, cuped=cuped_means))
+        lines.extend(_comparison_lines(comp, result.method, interval_level, cuped=adjusted))
         lines.extend(_sequential_comparison_lines(result, comp))
         if isinstance(bootstrap_ci, dict) and isinstance(bootstrap_ci.get(comp.treatment), dict):
             bci = bootstrap_ci[comp.treatment]
