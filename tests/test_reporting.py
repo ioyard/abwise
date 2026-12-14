@@ -381,8 +381,6 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("- **Status**: `v1` trails `control`", trailing)
 
     def test_rollback_names_the_losing_arm_when_a_guardrail_excluded_a_winner(self):
-        # Issue #506: `good` wins on the primary metric but fails the cost guardrail; only
-        # `bad` regressed, so the decision must not say every treatment did.
         variants = _variants(("c", 1000, 200), ("good", 1000, 400), ("bad", 1000, 30))
         guardrails = [
             {
