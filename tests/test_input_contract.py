@@ -249,6 +249,18 @@ def _sequential_guardrails() -> dict[str, Any]:
     }
 
 
+def _quantile() -> dict[str, Any]:
+    return {
+        "method": "fixed",
+        "primary_metric": "quantile",
+        "quantile": 0.5,
+        "variants": [
+            {"name": "control", "is_control": True, "visitors": 20, "values": list(range(20))},
+            {"name": "t", "values": list(range(1, 21))},
+        ],
+    }
+
+
 SEEDS = {
     "example-input": example_payload,
     "bayesian": lambda: _conversion("bayesian"),
@@ -263,6 +275,7 @@ SEEDS = {
     "bayesian-priors-policy": _bayesian_priors_policy,
     "arpu-nig-prior": _arpu_nig_prior,
     "sequential-guardrails": _sequential_guardrails,
+    "quantile": _quantile,
 }
 
 # Replacement values tried at every field; the schema decides which ones are violations.
@@ -401,6 +414,13 @@ def test_schema_valid_input_never_crashes(seed_name):
     assert not failures, "\n".join(failures)
 
 
+def test_quantile_arm_with_null_visitors_and_null_values_is_rejected():
+    payload = _quantile()
+    payload["variants"][0].update(visitors=None, values=None)
+    assert validate_json_schema(payload, SCHEMA) != []
+    assert _analyze(payload).exit_code == 1
+
+
 _NULLABLE_PATHS: tuple[tuple[str, tuple[Any, ...]], ...] = (
     ("fixed", ("experiment_name",)),
     ("fixed", ("method",)),
@@ -415,6 +435,7 @@ _NULLABLE_PATHS: tuple[tuple[str, tuple[Any, ...]], ...] = (
     ("sequential-guardrails", ("secondary_metrics",)),
     ("sequential-guardrails", ("guardrails", 0, "variants", 1, "visitors")),
     ("sequential-guardrails", ("guardrails", 0, "variants", 1, "is_control")),
+    ("quantile", ("variants", 0, "visitors")),
 )
 
 
