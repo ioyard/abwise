@@ -81,6 +81,28 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertIsNone(settings["random_seed"])
         self.assertEqual(settings["config_source"], str((self.dir / "pyproject.toml").resolve()))
 
+    def test_method_scope_errors_agree_with_the_number_of_flags(self):
+        # One named flag "only applies"; a list of flags "only apply" (#588).
+        (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
+        cases = [
+            (["--samples", "2000"], "--samples only applies to --method bayesian"),
+            (
+                ["--samples", "2000", "--prior-beta", "2,3"],
+                "--samples, --prior-beta only apply to --method bayesian",
+            ),
+            (["--spending", "pocock"], "--spending only applies to --method group-sequential"),
+            (
+                ["--max-n-total", "100", "--spending", "pocock"],
+                "--max-n-total, --spending only apply to --method group-sequential",
+            ),
+        ]
+        for flags, message in cases:
+            with self.subTest(flags=flags):
+                args = ["--input", "in.csv", "--no-config", "--method", "fixed", *flags]
+                res = self.invoke(args, self.dir)
+                self.assertEqual(res.exit_code, 2, res.output)
+                self.assertIn(f"{message}, not --method fixed.", res.stderr)
+
     def test_repo_root_has_no_tool_abwise_config(self):
         # Running from the repo checkout must behave like a run anywhere else (#319).
         args = ["--input", "examples/checkout_test.csv", "--samples", "2000"]
