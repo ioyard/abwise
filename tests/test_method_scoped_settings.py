@@ -82,7 +82,6 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertEqual(settings["config_source"], str((self.dir / "pyproject.toml").resolve()))
 
     def test_method_scope_errors_agree_with_the_number_of_flags(self):
-        # One named flag "only applies"; a list of flags "only apply" (#588).
         (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
         cases = [
             (["--samples", "2000"], "--samples only applies to --method bayesian"),
