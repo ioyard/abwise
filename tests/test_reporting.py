@@ -413,6 +413,59 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("- **Decision**: Do not ship (inconclusive)", inconclusive)
         self.assertIn("Not statistically significant", inconclusive)
 
+    def test_fixed_significant_lift_held_by_rope_keeps_significance(self):
+        cases = {
+            "equivalent": (
+                {"rope": [-0.05, 0.05]},
+                _variants(("control", 10000, 1000), ("t", 10000, 1200)),
+            ),
+            "inconclusive": (
+                {"rope": [-0.025, 0.025]},
+                _variants(("control", 10000, 1000), ("t", 10000, 1200)),
+            ),
+            "undefined": (
+                {"relative_rope": [-0.05, 0.05]},
+                _variants(("control", 10000, 0), ("t", 10000, 60)),
+            ),
+        }
+        expected = {
+            "equivalent": "its lift did not clear the upper bound of the ROPE",
+            "inconclusive": "its lift did not clear the upper bound of the ROPE",
+            "undefined": (
+                "the relative ROPE is undefined (the control value is 0 or its relative "
+                "interval is unbounded)"
+            ),
+        }
+        for status, (rope, variants) in cases.items():
+            with self.subTest(status):
+                section = _exec_section(
+                    _report(
+                        method="fixed",
+                        decision_policy={"enabled": True},
+                        variants=variants,
+                        **rope,
+                    )
+                )
+                self.assertIn(
+                    "- **Decision**: Do not ship — `t` is significantly better than "
+                    f"`control`, but {expected[status]}.",
+                    section,
+                )
+                self.assertNotIn("no treatment reached statistical significance", section)
+
+    def test_fixed_significant_lift_without_rope_does_not_mention_rope(self):
+        section = _exec_section(
+            _report(
+                method="fixed",
+                decision_policy={"enabled": True},
+                non_inferiority_margin=0.05,
+                variants=_variants(("control", 10000, 0), ("t", 10000, 60)),
+            )
+        )
+        decision = next(line for line in section.splitlines() if "**Decision**" in line)
+        self.assertIn("Do not ship", decision)
+        self.assertNotIn("ROPE", decision)
+
     def test_bayesian_outcomes_and_expected_loss(self):
         ship = _exec_section(
             _report(
