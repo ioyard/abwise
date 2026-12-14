@@ -604,3 +604,165 @@ def test_rounded_values_that_pass_validation_keep_the_false_positive_rate(delta:
         accepted += 1
         rejected += abs(qt - qc) > _Z(0.975) * math.sqrt(vc + vt)
     assert rejected / accepted <= 0.065, rejected / accepted
+
+
+# --- Issue #593: reject directional decision rules on quantile primary metric ---------------
+
+
+def _primary_quantile_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "method": "fixed",
+        "primary_metric": "quantile",
+        "quantile": 0.95,
+        "variants": [
+            {"name": "control", "values": _lognormal(1, 200), "is_control": True},
+            {"name": "treatment", "values": _lognormal(2, 200, mu=5.45), "is_control": False},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("extra_flags", "expected_flag"),
+    [
+        (["--recommend"], "--recommend"),
+        (["--non-inferiority-margin", "0.05"], "--non-inferiority-margin"),
+        (["--non-inferiority-margin", "0.05", "--recommend"], "--non-inferiority-margin"),
+        (["--rope", "10"], "--rope"),
+        (["--rope", "10", "--recommend"], "--rope"),
+        (["--relative-rope", "0.05"], "--relative-rope"),
+    ],
+)
+def test_cli_rejects_directional_decision_flags_for_quantile_primary(
+    extra_flags: list[str], expected_flag: str
+) -> None:
+    result = CliRunner().invoke(
+        cli,
+        [
+            "analyze",
+            "examples/latency_rows.csv",
+            "--method",
+            "fixed",
+            "--primary-metric",
+            "quantile",
+            "--quantile",
+            "0.95",
+            "--no-config",
+            *extra_flags,
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert expected_flag in result.output
+    assert "quantile" in result.output
+    assert "guardrail" in result.output
+
+
+def test_cli_rejects_quantile_recommend_before_reading_malformed_input(tmp_path: Path) -> None:
+    broken = tmp_path / "broken.csv"
+    broken.write_text("not,a,valid\nfile\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "analyze",
+            str(broken),
+            "--method",
+            "fixed",
+            "--primary-metric",
+            "quantile",
+            "--quantile",
+            "0.95",
+            "--recommend",
+            "--no-config",
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert "--recommend" in result.output
+    assert "quantile" in result.output
+
+
+@pytest.mark.parametrize(
+    ("override", "expected_field"),
+    [
+        ({"decision_policy": {"enabled": True}}, "decision_policy.enabled"),
+        ({"non_inferiority_margin": 0.05}, "non_inferiority_margin"),
+        ({"rope": [-10.0, 10.0]}, "rope"),
+        ({"relative_rope": [-0.05, 0.05]}, "relative_rope"),
+    ],
+)
+def test_json_rejects_directional_decision_fields_for_quantile_primary(
+    tmp_path: Path, override: dict[str, object], expected_field: str
+) -> None:
+    payload = _primary_quantile_payload(**override)
+    with pytest.raises(ValueError, match=expected_field) as exc:
+        analyze(parse_payload(payload))
+    assert "guardrail" in str(exc.value)
+
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["analyze", str(src), "--no-config"])
+    assert result.exit_code == 1, result.output
+    assert expected_field in result.output
+
+
+@pytest.mark.parametrize(
+    ("extra_flags", "expected_flag"),
+    [
+        (["--recommend"], "--recommend"),
+        (["--non-inferiority-margin", "0.05"], "--non-inferiority-margin"),
+        (["--rope", "10"], "--rope"),
+        (["--relative-rope", "0.05"], "--relative-rope"),
+    ],
+)
+def test_cli_flag_on_quantile_json_exits_2(
+    tmp_path: Path, extra_flags: list[str], expected_flag: str
+) -> None:
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps(_primary_quantile_payload()), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["analyze", str(src), "--no-config", *extra_flags])
+    assert result.exit_code == 2, result.output
+    assert expected_flag in result.output
+    assert "quantile" in result.output
+
+
+@pytest.mark.parametrize(
+    ("toml_snippet", "expected_key"),
+    [
+        ("non_inferiority_margin = 0.05\n", "non_inferiority_margin"),
+        ("quantile = 0.95\nnon_inferiority_margin = 0.05\n", "non_inferiority_margin"),
+        ('primary_metric = "quantile"\nrope = [-10.0, 10.0]\n', "rope"),
+        ("relative_rope = [-0.05, 0.05]\n", "relative_rope"),
+        ("[tool.abwise.decision_policy]\nenabled = true\n", "decision_policy.enabled"),
+        (
+            "[tool.abwise.decision_policy]\nbayes_prob_beats_control = 0.95\n",
+            "decision_policy.enabled",
+        ),
+    ],
+)
+def test_config_directional_rules_rejected_for_quantile_primary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml_snippet: str, expected_key: str
+) -> None:
+    header = "" if toml_snippet.startswith("[") else "[tool.abwise]\n"
+    (tmp_path / "pyproject.toml").write_text(f"{header}{toml_snippet}", encoding="utf-8")
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps(_primary_quantile_payload()), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, ["analyze", str(src)])
+    assert result.exit_code == 2, result.output
+    assert expected_key in result.output
+    assert "pyproject.toml" in result.output
+    assert "override it with --" not in result.output
+    assert "This quantile and " not in result.output
+
+
+def test_no_recommend_overrides_config_decision_policy_for_quantile_primary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.abwise.decision_policy]\nenabled = true\n", encoding="utf-8"
+    )
+    src = tmp_path / "q.json"
+    src.write_text(json.dumps(_primary_quantile_payload()), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, ["analyze", str(src), "--no-recommend"])
+    assert result.exit_code == 0, result.output

@@ -42,6 +42,7 @@ from .cli_config import (
     _parse_prior_beta_option,
     _parse_prior_nig_option,
     _parse_rope_option,
+    _quantile_decision_error,
     _read_stdin,
     _reject_aa_under_group_sequential,
     _require_input,
@@ -1030,7 +1031,9 @@ def analyze(
             validate_only=validate_only,
             force=force,
             recommend=recommend,
+            rope=rope,
             relative_rope=relative_rope,
+            non_inferiority_margin=non_inferiority_margin,
             primary_metric=primary_metric,
             stratum_flag=_cli_stratum_flag(stratum_column, columns),
         )
@@ -1113,6 +1116,44 @@ def analyze(
             "--primary-metric quantile needs --quantile, the level in (0, 1) (0.95 for a p95, "
             "0.5 for the median)."
         )
+    if input_payload.get("primary_metric") == "quantile":
+        cli_q_flags = [
+            flag
+            for flag, active in (
+                ("--non-inferiority-margin", non_inferiority_margin is not None),
+                ("--rope", rope is not None),
+                ("--relative-rope", relative_rope is not None),
+                ("--recommend", recommend is True),
+            )
+            if active
+        ]
+        if cli_q_flags:
+            raise click.UsageError(_quantile_decision_error(cli_q_flags))
+        for key in ("non_inferiority_margin", "rope", "relative_rope"):
+            if (
+                key in config_payload
+                and defaults.get(key) is None
+                and input_payload.get(key) == config_payload[key]
+            ):
+                raise click.UsageError(
+                    f"{_quantile_decision_error([key])} "
+                    f"This {key} is set in [tool.abwise] in {config_source}: "
+                    "remove it there or pass --no-config."
+                )
+        config_policy = config_payload.get("decision_policy")
+        merged_policy = input_payload.get("decision_policy")
+        if (
+            recommend is None
+            and isinstance(config_policy, dict)
+            and config_policy.get("enabled", True) is True
+            and isinstance(merged_policy, dict)
+            and merged_policy.get("enabled", True) is True
+        ):
+            raise click.UsageError(
+                f"{_quantile_decision_error(['decision_policy.enabled'])} "
+                f"This decision_policy.enabled is set in [tool.abwise] in {config_source}: "
+                "remove it there, pass --no-recommend, or pass --no-config."
+            )
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 

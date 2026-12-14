@@ -1138,6 +1138,20 @@ def _reject_aa_under_group_sequential(method_source: str) -> NoReturn:
     )
 
 
+def _quantile_decision_error(names: Sequence[str]) -> str:
+    """Message for directional decision flags/keys rejected on a quantile primary metric."""
+    joined = ", ".join(names)
+    verb = "does not" if len(names) == 1 else "do not"
+    omit = f"Omit {names[0]}" if len(names) == 1 else "Omit them"
+    return (
+        f"{joined} {verb} apply to primary_metric 'quantile': quantile metrics have no "
+        "direction (e.g. lower-is-better latency vs higher-is-better value), so directional "
+        f"decision rules would invert lower-is-better metrics. {omit} to get the quantile "
+        "estimate and interval, or use a statistical quantile guardrail with direction "
+        "'decrease'."
+    )
+
+
 def _validate_analyze_method_flags(
     *,
     effective_method: str,
@@ -1159,7 +1173,9 @@ def _validate_analyze_method_flags(
     validate_only: bool = False,
     force: bool = False,
     recommend: bool | None = None,
+    rope: str | None = None,
     relative_rope: str | None = None,
+    non_inferiority_margin: float | None = None,
     primary_metric: str | None = None,
     stratum_flag: str | None = None,
     method_source: str,
@@ -1230,6 +1246,19 @@ def _validate_analyze_method_flags(
             f"--primary-metric quantile only applies to --method fixed, not --method "
             f"{effective_method}: analyze the data once, at the planned end."
         )
+    if primary_metric == "quantile":
+        quantile_decision_flags = [
+            flag
+            for flag, active in (
+                ("--non-inferiority-margin", non_inferiority_margin is not None),
+                ("--rope", rope is not None),
+                ("--relative-rope", relative_rope is not None),
+                ("--recommend", recommend is True),
+            )
+            if active
+        ]
+        if quantile_decision_flags:
+            raise click.UsageError(_quantile_decision_error(quantile_decision_flags))
     if correction not in (None, "none") and effective_method == "bayesian":
         raise click.UsageError(
             f"--correction {correction} only applies to --method sequential or fixed, not "
