@@ -29,6 +29,8 @@ SCHEMA_NAMES: tuple[str, ...] = (
 
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
     """Return a JSON Schema accepting either ``schema`` or ``null``."""
+    if {"type": "null"} in schema.get("anyOf", []):
+        return schema
     if (
         "type" in schema
         and isinstance(schema["type"], str)
@@ -36,6 +38,7 @@ def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
         <= {
             "type",
             "description",
+            "default",
             "minimum",
             "maximum",
             "exclusiveMinimum",
@@ -46,6 +49,8 @@ def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
     ):
         out = dict(schema)
         out["type"] = [schema["type"], "null"]
+        if "enum" in schema:
+            out["enum"] = [*schema["enum"], None]
         return out
     return {"anyOf": [schema, {"type": "null"}]}
 
@@ -2672,7 +2677,7 @@ def _clustering_output_schema() -> dict[str, Any]:
 
 def build_duration_input_schema() -> dict[str, Any]:
     """Return the JSON Schema for ``abwise duration`` JSON/CSV input payloads."""
-    return {
+    schema: dict[str, Any] = {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/duration-input.json",
         "title": "abwise duration input",
@@ -2890,6 +2895,8 @@ def build_duration_input_schema() -> dict[str, Any]:
         },
         "additionalProperties": False,
     }
+    schema["properties"] = {name: _nullable(prop) for name, prop in schema["properties"].items()}
+    return schema
 
 
 _PLANNING_CONFIG_SOURCE = {
