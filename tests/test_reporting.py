@@ -466,6 +466,34 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("Do not ship", decision)
         self.assertNotIn("ROPE", decision)
 
+    def test_untested_comparison_is_not_called_nonsignificant(self):
+        one_visitor = [
+            {
+                "name": "control",
+                "visitors": 1,
+                "revenue_sum": 2.0,
+                "revenue_sum_squares": 4.0,
+                "is_control": True,
+            },
+            {"name": "t", "visitors": 1, "revenue_sum": 3.0, "revenue_sum_squares": 9.0},
+        ]
+        for method in ("fixed", "sequential"):
+            with self.subTest(method=method):
+                report = _report(
+                    method=method,
+                    primary_metric="arpu",
+                    decision_policy={"enabled": True},
+                    variants=one_visitor,
+                )
+                evidence = next(
+                    line for line in report.splitlines() if line.startswith("- **Evidence**")
+                )
+                self.assertIn("No statistical test for `t`", evidence)
+                self.assertIn("insufficient_arpu_variance", evidence)
+                self.assertNotIn("significan", evidence)
+                rule = report.split("- Decision evidence:", 1)[1].splitlines()[0]
+                self.assertNotIn("guardrail", rule)
+
     def test_bayesian_outcomes_and_expected_loss(self):
         ship = _exec_section(
             _report(
