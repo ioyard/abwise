@@ -1960,6 +1960,7 @@ def _build_payload_from_aggregated(
             )
     elif len(metric_cols) == 2:
         if table.roles is None:
+            _reject_row_export_read_as_aggregated(other_cols)
             _check_positional_arpu_headers(variant_col, visitors_col, metric_cols)
         revenue_cols = (metric_cols[0], metric_cols[1])
     elif len(metric_cols) == 3:
@@ -1974,6 +1975,8 @@ def _build_payload_from_aggregated(
             metric_cols[4],
         )
     else:
+        if table.roles is None:
+            _reject_row_export_read_as_aggregated(other_cols)
         col_list = ", ".join(str(c) for c in metric_cols)
         raise ValueError(
             f"Could not interpret {len(metric_cols)} metric columns ({col_list}).\n"
@@ -2624,15 +2627,25 @@ def _suggested_role(header: str) -> str | None:
 
 def _suggested_columns(headers: Sequence[str]) -> str | None:
     """A ``--columns`` value mapping ``headers`` by name, if they name one whole layout."""
-    pairs = []
+    first: dict[str, str] = {}
     for header in headers:
         role = _suggested_role(header)
         if role is not None:
-            pairs.append((role, header))
-    roles = [role for role, _ in pairs]
-    if len(set(roles)) != len(roles) or set(roles) not in _SUGGESTED_LAYOUTS:
+            first.setdefault(role, header)
+    if set(first) not in _SUGGESTED_LAYOUTS:
         return None
-    return shlex.quote(",".join(f"{role}={header}" for role, header in pairs))
+    return shlex.quote(",".join(f"{role}={header}" for role, header in first.items()))
+
+
+def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:
+    columns = _suggested_columns(headers)
+    if columns is None or "unit" not in map(_suggested_role, headers):
+        return
+    raise ValueError(
+        f"Columns without --columns are read by position, so column '{headers[0]}' was read "
+        "as variant names and each row as one aggregated variant. Map the columns by header "
+        f"instead:\n  --columns {columns}"
+    )
 
 
 def _mapping_hint(headers: Sequence[str]) -> str:
