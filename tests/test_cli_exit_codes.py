@@ -184,3 +184,30 @@ def test_duration_input_file_content_errors_exit_one(payload: str, tmp_path: Pat
     scenario = tmp_path / "scenario.json"
     scenario.write_text(payload, encoding="utf-8")
     assert_clean_failure(invoke(["duration", "--input", str(scenario)]), 1)
+
+
+@pytest.mark.parametrize(
+    ("args", "name"),
+    [
+        (["analyze", "{csv}", "--method", "fixed", "--no-config"], "csv"),
+        (["analyze", "{json}", "--method", "fixed", "--no-config"], "json"),
+        (["srm", "{json}"], "json"),
+        (["duration", "--input", "{json}", "--method", "fixed", "--no-config"], "json"),
+    ],
+    ids=["analyze-csv", "analyze-json", "srm", "duration"],
+)
+def test_input_that_fails_to_read_is_a_clean_error(
+    args: list[str], name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The file exists, so it passes the path checks, but reading it fails (e.g. EIO on a bad disk).
+    paths = {"csv": tmp_path / "in.csv", "json": tmp_path / "in.json"}
+    for path in paths.values():
+        path.write_text("")
+    monkeypatch.setattr(Path, "read_bytes", _raise_eio)
+    result = invoke([str(paths[name]) if a == f"{{{name}}}" else a for a in args])
+    assert_clean_failure(result, 1)
+    assert f"Error: Could not read {paths[name]}: Input/output error" in result.output
+
+
+def _raise_eio(self: Path) -> bytes:
+    raise OSError(5, "Input/output error")
