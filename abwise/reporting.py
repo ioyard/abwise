@@ -416,8 +416,22 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             f"- **Status**: `{focal.treatment}` leads `{result.control_variant}` "
             f"({prob:.1%} chance of beating control; no decision policy enabled)."
         )
+    all_tied = all(
+        c.probability_beats_control == 0 and c.expected_loss == 0 for c in result.comparisons
+    )
+    if all_tied:
+        subject = (
+            f"`{focal.treatment}` ties" if len(result.comparisons) == 1 else "All treatments tie"
+        )
+        return (
+            f"- **Status**: {subject} `{result.control_variant}` (identical posteriors: "
+            "0.0% chance of beating control and no expected loss; no decision policy enabled)."
+        )
     all_trailing = all(
-        c.probability_beats_control is not None and c.probability_beats_control <= 0.05
+        c.probability_beats_control is not None
+        and c.probability_beats_control <= 0.05
+        and c.expected_loss is not None
+        and c.expected_loss > 0
         for c in result.comparisons
     )
     if all_trailing:

@@ -337,6 +337,49 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("-0.60 pp, -13.0% relative", rollback)
         self.assertIn("crossed the significance boundary against `v1`", rollback)
 
+    def test_bayesian_exact_tie_is_not_trailing(self):
+        def zero_arm(name, is_control=False, revenue_sum=0.0, revenue_sum_squares=0.0):
+            return {
+                "name": name,
+                "visitors": 10,
+                "revenue_sum": revenue_sum,
+                "revenue_sum_squares": revenue_sum_squares,
+                "is_control": is_control,
+            }
+
+        single = _exec_section(
+            _report(primary_metric="arpu", variants=[zero_arm("control", True), zero_arm("t")])
+        )
+        self.assertIn("- **Status**: `t` ties `control`", single)
+        self.assertNotIn("trail", single)
+
+        multi = _exec_section(
+            _report(
+                primary_metric="arpu",
+                variants=[zero_arm("control", True), zero_arm("a"), zero_arm("b")],
+            )
+        )
+        self.assertIn("- **Status**: All treatments tie `control`", multi)
+        self.assertNotIn("trail", multi)
+
+        mixed = _exec_section(
+            _report(
+                primary_metric="arpu",
+                variants=[
+                    zero_arm("control", True),
+                    zero_arm("a"),
+                    zero_arm("b", revenue_sum=-50.0, revenue_sum_squares=300.0),
+                ],
+            )
+        )
+        self.assertIn("- **Status**: Inconclusive", mixed)
+        self.assertNotIn("trail", mixed)
+
+        trailing = _exec_section(
+            _report(variants=_variants(("control", 10000, 460), ("v1", 10000, 400)))
+        )
+        self.assertIn("- **Status**: `v1` trails `control`", trailing)
+
     def test_fixed_horizon_outcomes(self):
         ship = _exec_section(
             _report(
