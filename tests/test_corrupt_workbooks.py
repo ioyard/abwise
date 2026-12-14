@@ -299,8 +299,7 @@ def test_merged_header_over_an_empty_column_still_reads(tmp_path: Path) -> None:
 )
 def test_formula_without_a_saved_result_is_named(tmp_path: Path, rows: list[list[object]]) -> None:
     # openpyxl saves formulas with no cached result, as scripts that write workbooks do; read
-    # as values, such a cell is empty, which a row-level outcome would take as a blank, and a
-    # row of only such cells looks empty and would be dropped.
+    # as values, such a cell is empty, which a row-level outcome would take as a blank.
     path = write_sheet(tmp_path / "in.xlsx", rows)
     ref, formula = next(
         (f"{'ABC'[c]}{r + 1}", value)
