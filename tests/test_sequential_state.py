@@ -494,6 +494,8 @@ class TestUsageAndCorruptState:
         ("tamper", "needle"),
         [
             (lambda s: s.update(primary_metric="clicks"), "primary_metric"),
+            (lambda s: s.update(primary_metric=[]), "primary_metric"),
+            (lambda s: s.update(primary_metric={}), "primary_metric"),
             (lambda s: s.update(alpha=1.5), "alpha"),
             (lambda s: s["looks"][0]["arms"]["B"].update(conversions=-1), "arms.B"),
             (lambda s: s["looks"][0]["comparisons"]["B"].update(p_value=1.5), "comparisons.B"),

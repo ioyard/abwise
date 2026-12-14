@@ -503,6 +503,18 @@ def test_a_tampered_state_file_is_rejected(tmp_path: Path) -> None:
     fails(run_look(tmp_path, DAYS[1]), 1, "must follow from the arms' visitors")
 
 
+@pytest.mark.parametrize("metric", [[], {}])
+def test_a_non_string_primary_metric_in_the_state_file_is_rejected(
+    tmp_path: Path, metric: object
+) -> None:
+    ok(run_look(tmp_path, DAYS[0], "--max-n-total", "72000"))
+    path = tmp_path / "gs.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["primary_metric"] = metric
+    path.write_text(json.dumps(state), encoding="utf-8")
+    fails(run_look(tmp_path, DAYS[1]), 1, "primary_metric must be one of")
+
+
 def test_a_look_past_the_look_cap_points_to_sequential(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -800,7 +800,7 @@ def _validate(data: Any, path: str) -> None:
     for key in ("experiment_name", "control_variant"):
         if not isinstance(data[key], str):
             raise fail(f"{key} must be a string.")
-    if data["primary_metric"] not in COUNT_FIELDS:
+    if not isinstance(data["primary_metric"], str) or data["primary_metric"] not in COUNT_FIELDS:
         raise fail(f"primary_metric must be one of {', '.join(COUNT_FIELDS)}.")
     if data["correction"] not in _CORRECTIONS:
         raise fail(f"correction must be one of {', '.join(_CORRECTIONS)}.")
