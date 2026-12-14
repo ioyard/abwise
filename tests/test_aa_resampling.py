@@ -406,7 +406,6 @@ def test_project_config_seed_seeds_fixed_resampling(tmp_path, monkeypatch):
 
 
 def test_rejects_bootstrap_samples_from_project_config(tmp_path, monkeypatch):
-    """#551: a configured bootstrap_samples conflicts with --aa-resamples as the flag does."""
     path = _revenue_csv(tmp_path, n=400)
     (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nbootstrap_samples = 100\n")
     monkeypatch.chdir(tmp_path)
