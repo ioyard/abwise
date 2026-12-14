@@ -309,7 +309,7 @@ ARPU_BAYES = ["duration", "--method", "bayesian", "--metric", "arpu", "--daily-t
 )
 def test_bayesian_duration_rejects_an_mde_that_makes_the_treatment_worse(args):
     result = _run([*args, "--max-days", "36500"])
-    _assert_clean_failure(result, "makes the treatment worse")
+    _assert_clean_failure(result, "lowers the treatment")
     assert result.exit_code == 1
 
 

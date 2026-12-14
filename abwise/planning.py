@@ -478,9 +478,10 @@ def _reject_harmful_bayesian_mde(
             "point. Use a larger MDE, or rescale the values."
         )
     raise ValueError(
-        f"A Bayesian plan sizes the test to ship the treatment; {name} {mde:+g} makes the "
-        f"treatment worse ({treatment:g} against control {control:g}), so it would ship only "
-        "by chance. Give the improvement to detect, which raises the treatment."
+        f"A Bayesian plan sizes the test to ship the treatment; {name} {mde:+g} lowers the "
+        f"treatment ({treatment:g} against control {control:g}), so it would ship only "
+        "by chance. Give a positive change, or use --method fixed for a metric where lower "
+        "is better."
     )
 
 
