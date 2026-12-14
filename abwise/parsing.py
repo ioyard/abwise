@@ -943,8 +943,6 @@ def _parse_payload(payload: dict) -> AnalysisInput:
                 enabled=True, thresholds=thresholds, source="decision_policy"
             )
         else:
-            # A policy switched off is no policy: same settings and input_hash as a run without
-            # one, so a re-run with --no-recommend is not a new Bayesian look.
             decision_policy = DecisionPolicy()
     else:
         decision_policy = DecisionPolicy()
