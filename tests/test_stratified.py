@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from click.testing import CliRunner
+import pytest
+from click.testing import CliRunner, Result
 from scipy import stats
 
 from abwise.cli import cli
@@ -1208,6 +1209,88 @@ class StratifiedFixedConversionTests(unittest.TestCase):
         # Equal strata with equal arms: stratifying adds nothing, so it must not narrow.
         self.assertAlmostEqual(ov.ci_low or 0.0, pooled.ci_low or 0.0, places=12)
         self.assertAlmostEqual(ov.ci_high or 0.0, pooled.ci_high or 0.0, places=12)
+
+
+def _stratum_shift_run(tmp_path: Path, rows: list[str], *args: str) -> Result:
+    path = tmp_path / "rows.csv"
+    path.write_text("\n".join(rows) + "\n")
+    return CliRunner().invoke(cli, ["analyze", str(path), "--method", "fixed", *args])
+
+
+_ROWS = ["variant,revenue,platform"] + [
+    f"{arm},{10 + i % 7},{('ios', 'web')[i % 2]}"
+    for arm in ("control", "treatment")
+    for i in range(40)
+]
+_RATIO_ROWS = ["variant,orders,sessions,platform"] + [
+    f"{arm},{i % 4},{1 + i % 5},{('ios', 'web')[i % 2]}"
+    for arm in ("control", "treatment")
+    for i in range(40)
+]
+
+
+@pytest.mark.parametrize(
+    ("rows", "stratum", "extra"),
+    [
+        (_ROWS, "variant", ()),
+        (_ROWS, "1", ()),
+        (_ROWS, "revenue", ()),
+        (_ROWS, "2", ()),
+        (_RATIO_ROWS, "variant", ("--primary-metric", "ratio")),
+        (_RATIO_ROWS, "orders", ("--primary-metric", "ratio")),
+        (_RATIO_ROWS, "3", ("--primary-metric", "ratio")),
+    ],
+)
+def test_stratum_column_that_shifts_a_text_column_into_a_number_slot_is_a_usage_error(
+    tmp_path: Path, rows: list[str], stratum: str, extra: tuple[str, ...]
+) -> None:
+    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", stratum, *extra)
+    assert result.exit_code == 2, result.output
+    assert "must be numeric" not in result.output
+
+
+def test_stratum_column_first_still_reads_the_rest_by_position(tmp_path: Path) -> None:
+    rows = [",".join((r.split(",")[2], *r.split(",")[:2])) for r in _ROWS]
+    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
+    assert result.exit_code == 0, result.output
+
+
+def test_stratum_column_first_with_one_bad_outcome_cell_stays_a_data_error(
+    tmp_path: Path,
+) -> None:
+    rows = [",".join((r.split(",")[2], *r.split(",")[:2])) for r in _ROWS]
+    rows[1] = "ios,control,oops"
+    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
+    assert result.exit_code == 1, result.output
+    assert "Column 'revenue' must be numeric" in result.output
+
+
+def _platform_variant_converted(words: tuple[str, str]) -> list[str]:
+    return ["platform,variant,converted"] + [
+        f"{('ios', 'web')[i % 2]},{arm},{words[(i + j) % 3 == 0]}"
+        for j, arm in enumerate(("control", "treatment"))
+        for i in range(40)
+    ]
+
+
+@pytest.mark.parametrize("words", [("false", "true"), ("no", "yes")])
+@pytest.mark.parametrize("stratum_first", [True, False])
+def test_stratum_column_keeps_word_conversion_outcomes(
+    tmp_path: Path, words: tuple[str, str], stratum_first: bool
+) -> None:
+    rows = _platform_variant_converted(words)
+    if not stratum_first:
+        rows = [",".join((r.split(",")[1], r.split(",")[0], r.split(",")[2])) for r in rows]
+    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
+    assert result.exit_code == 0, result.output
+
+
+def test_stratum_column_with_a_blank_outcome_column_stays_a_data_error(tmp_path: Path) -> None:
+    rows = ["variant,platform,revenue"] + [
+        f"{arm},{('ios', 'web')[i % 2]}, " for arm in ("control", "treatment") for i in range(40)
+    ]
+    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
+    assert result.exit_code == 1, result.output
 
 
 if __name__ == "__main__":
