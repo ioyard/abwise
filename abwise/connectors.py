@@ -315,8 +315,6 @@ def _reject_uncached_formulas(
     path: str, title: str, rows: list[tuple[Any, ...]], body_columns: Sequence[int] | None
 ) -> None:
     def gaps(r: int, values: tuple[Any, ...]) -> list[int]:
-        if all(map(is_blank, values)):
-            return []
         is_header = r == 0
         read = range(len(values)) if is_header or body_columns is None else body_columns
         return [c for c in read if c < len(values) and values[c] is None]
