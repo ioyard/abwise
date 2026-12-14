@@ -1121,8 +1121,9 @@ def _validate_analyze_method_flags(
             if value is not None
         ]
         if plan_flags:
+            verb = "applies" if len(plan_flags) == 1 else "apply"
             raise click.UsageError(
-                f"{', '.join(plan_flags)} only apply to --method group-sequential, not --method "
+                f"{', '.join(plan_flags)} only {verb} to --method group-sequential, not --method "
                 f"{effective_method}."
             )
     if (
@@ -1170,8 +1171,9 @@ def _validate_analyze_method_flags(
             bayesian_flags.append("--prior-nig")
         if bayesian_flags:
             joined = ", ".join(bayesian_flags)
+            verb = "applies" if len(bayesian_flags) == 1 else "apply"
             raise click.UsageError(
-                f"{joined} only apply to --method bayesian, not --method {effective_method}."
+                f"{joined} only {verb} to --method bayesian, not --method {effective_method}."
             )
 
 

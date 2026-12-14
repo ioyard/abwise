@@ -412,7 +412,7 @@ def test_the_state_and_plan_flags_belong_to_their_methods(tmp_path: Path) -> Non
     fails(
         CliRunner().invoke(cli, [*base, "--method", "sequential", "--max-n-total", "9"]),
         2,
-        "only apply to --method group-sequential",
+        "only applies to --method group-sequential",
     )
     validated = ok(
         CliRunner().invoke(cli, [*base, "--method", "group-sequential", "--validate-only"])
