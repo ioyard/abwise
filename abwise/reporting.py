@@ -374,6 +374,22 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"- **Decision**: Do not ship — {subject} underperformed "
                     f"`{result.control_variant}`."
                 )
+            held = [c for c in eligible if c.significant and c.absolute_lift > 0]
+            if result.method == "fixed" and held:
+                names = ", ".join(f"`{c.treatment}`" for c in held)
+                verb = "is" if len(held) == 1 else "are"
+                reason = (
+                    "the relative ROPE is undefined (the control value is 0 or its relative "
+                    "interval is unbounded)"
+                    if all(c.rope_status == "undefined" for c in held)
+                    else "its lift did not clear the upper bound of the ROPE"
+                    if len(held) == 1
+                    else "their lifts did not clear the upper bound of the ROPE"
+                )
+                return (
+                    f"- **Decision**: Do not ship — {names} {verb} significantly better than "
+                    f"`{result.control_variant}`, but {reason}."
+                )
             if result.method == "fixed":
                 return (
                     "- **Decision**: Do not ship (inconclusive) — no treatment reached "

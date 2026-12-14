@@ -431,7 +431,10 @@ class ExecutiveSummaryTests(unittest.TestCase):
         expected = {
             "equivalent": "its lift did not clear the upper bound of the ROPE",
             "inconclusive": "its lift did not clear the upper bound of the ROPE",
-            "undefined": "the relative ROPE is undefined because the control value is 0",
+            "undefined": (
+                "the relative ROPE is undefined (the control value is 0 or its relative "
+                "interval is unbounded)"
+            ),
         }
         for status, (rope, variants) in cases.items():
             with self.subTest(status):
