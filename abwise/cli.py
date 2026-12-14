@@ -218,7 +218,6 @@ def _stage(path: str, target: Path, content: str, *, in_place_ok: bool) -> Path 
             raise click.ClickException(
                 f"Could not write {path}: the file is read-only. Nothing was written."
             )
-        # 60 characters encode to at most 240 bytes, so the temp name fits a 255-byte NAME_MAX.
         tmp = target.with_name(f".{target.name[:60]}.{os.urandom(4).hex()}.tmp")
         try:
             with open(tmp, "x", encoding="utf-8") as fh:

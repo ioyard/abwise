@@ -307,7 +307,6 @@ def test_replace_denied_off_windows_is_not_retried(tmp_path, monkeypatch) -> Non
 
 
 def test_long_unicode_output_name_that_fits_name_max_is_written(tmp_path: Path) -> None:
-    # 81 three-byte characters plus ".json" is 248 bytes, valid under a 255-byte NAME_MAX.
     target = tmp_path / ("測" * 81 + ".json")
     result = invoke(["srm", "--visitors", "100,100", "--output", str(target)])
     assert result.exit_code == 0, result.output
