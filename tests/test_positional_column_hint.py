@@ -147,8 +147,6 @@ WAREHOUSE_MAPPING = (
 
 
 def test_wide_aggregated_export_leads_with_the_aggregated_mapping():
-    # Issue #596: the repeated experiment_id read as the variant made this look row-level,
-    # and the error told the user to delete the variant_name column.
     path = "examples/warehouse_export.csv"
     failed = analyze(path)
     assert failed.exit_code == 1, failed.output

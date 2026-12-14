@@ -1011,7 +1011,6 @@ def detect_input_shape(
     # Numeric names mean the columns are out of order, so a text column is not the stray one.
     stray = {} if hint else _stray_columns(table, data_cols[2:])
     if stray:
-        # A column headed like the variant holds the arm names: deleting it loses them.
         named_variant = any(_suggested_role(col) == "variant" for col in stray)
         raise ValueError(
             f"Variant name(s) {', '.join(_repeated_names(table))} appear in more than one row, "
@@ -1042,9 +1041,6 @@ def detect_input_shape(
 
 
 def _reject_misread_aggregated_export(table: Table, variant_col: str) -> None:
-    """Lead with the --columns fix when the headers name an aggregated table but the first
-    column, read as the variant by position, is another one (such as a repeated experiment id).
-    """
     headers = list(table.columns)
     mapping = _suggested_mapping(headers)
     if mapping is None or "visitors" not in mapping or mapping["variant"] == variant_col:
@@ -2642,7 +2638,6 @@ def build_payload_from_rows(
     return payload
 
 
-# Common export headers, compared with case, spaces, hyphens and underscores removed.
 _SUGGESTED_ROLES: dict[str, str] = {
     **dict.fromkeys(
         ("unit", "unitid", "user", "userid", "visitorid", "customerid", "accountid", "sessionid"),
@@ -2661,7 +2656,6 @@ _SUGGESTED_ROLES: dict[str, str] = {
     "revenuesumsquares": "revenue_sum_squares",
     "iscontrol": "is_control",
 }
-# Each layout may also map is_control.
 _ROW_LEVEL_LAYOUTS = ({"variant", "outcome"}, {"unit", "variant", "outcome"})
 _AGGREGATED_LAYOUTS = (
     {"variant", "visitors", "conversions"},
@@ -2675,8 +2669,6 @@ def _suggested_role(header: str) -> str | None:
 
 
 def _suggested_mapping(headers: Sequence[str]) -> dict[str, str] | None:
-    """The ``{role: header}`` mapping ``headers`` name, in header order, if they name one whole
-    layout. When several headers name a role, the first one maps it."""
     mapping: dict[str, str] = {}
     for header in headers:
         role = _suggested_role(header)
