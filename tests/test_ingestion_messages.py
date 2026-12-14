@@ -63,7 +63,6 @@ def test_other_delimiters_are_named(tmp_path, csv, phrase):
 
 
 def test_delimiter_inside_a_quoted_multiline_header_is_not_the_separator(tmp_path):
-    # The first record ends on physical line 2; only its separators count (#547).
     code, err = run(tmp_path, '"variant; label\nname",visitors,conversions\nA,100,40\nB,100,50\n')
     assert code == 0, err
 

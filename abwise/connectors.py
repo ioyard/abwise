@@ -267,10 +267,9 @@ def _reject_non_csv(text: str) -> None:
 
 
 def _first_record(text: str, delimiter: str) -> list[str]:
-    """The header record's cells, read with ``delimiter``; a quoted cell may span lines."""
     try:
         return next(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter), [])
-    except csv.Error:  # the CSV read that follows names the damage
+    except csv.Error:
         return []
 
 
