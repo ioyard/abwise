@@ -256,16 +256,22 @@ def _reject_non_csv(text: str) -> None:
                 "Input is JSON, not CSV. Give a JSON file a .json extension, or pass "
                 "--input-format json to analyze or duration."
             )
-    end = text.find("\n")
-    header = text if end < 0 else text[:end]
-    if "," not in header:
+    if len(_first_record(text, ",")) == 1:
         for delimiter, name in _DELIMITERS.items():
-            if delimiter in header:
+            if len(_first_record(text, delimiter)) > 1:
                 raise ValueError(
                     f"The header line is separated by {name}, not commas, and abwise reads "
                     "comma-separated files only. Re-save the file as 'CSV UTF-8 (Comma "
                     "delimited)', or replace the separators with commas."
                 )
+
+
+def _first_record(text: str, delimiter: str) -> list[str]:
+    """The header record's cells, read with ``delimiter``; a quoted cell may span lines."""
+    try:
+        return next(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter), [])
+    except csv.Error:  # the CSV read that follows names the damage
+        return []
 
 
 def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any, ...]]]:
