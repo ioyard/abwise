@@ -467,8 +467,8 @@ def drop_blank_rows(
 ) -> Sequence[dict[str, Any]]:
     """Drop rows whose cells are all blank; return [] when no row is left.
 
-    With ``variants``, the first column names each row's variant, and a row with data but no
-    name, or with ``NULL``, ``None`` or ``nan`` as its name, is an error naming the row. ``skipped`` lists, in ascending order, the 0-based
+    With ``variants``, the first column names each row's variant (or, for a ``did`` panel, its
+    unit), and a row with data but no name, or with ``NULL``, ``None`` or ``nan`` as its name, is an error naming the row. ``skipped`` lists, in ascending order, the 0-based
     positions of the file's records that ``table`` leaves out (such as empty CSV lines), so that
     the error numbers rows as a spreadsheet does. ``hint`` ends that error.
     """
@@ -489,18 +489,24 @@ def drop_blank_rows(
         blank = blank & column_blank
     if variants:
         rows = np.flatnonzero(unnamed & ~blank)
-        reject_unnamed_rows(next(iter(table.columns)), rows, skipped, hint)
+        role = next(iter(table.roles)) if table.roles else "variant"
+        reject_unnamed_rows(next(iter(table.columns)), role, rows, skipped, hint)
     if blank.all():
         return []
     return table if not blank.any() else table.subset(np.flatnonzero(~blank))
 
 
 def reject_unnamed_rows(
-    column: str, rows: Sequence[int] | np.ndarray, skipped: Sequence[int], hint: str = ""
+    column: str,
+    role: str,
+    rows: Sequence[int] | np.ndarray,
+    skipped: Sequence[int],
+    hint: str = "",
 ) -> None:
-    """Raise if any of ``rows``, the table rows that hold data but no variant name, exists.
+    """Raise if any of ``rows``, the table rows that hold data but no name, exists.
 
-    ``column`` is the variant column's key; see ``drop_blank_rows`` for ``skipped``.
+    ``column`` is the key of the column that names each row, and ``role`` what it names, such
+    as ``variant`` or ``unit``; see ``drop_blank_rows`` for ``skipped``.
     """
     if not len(rows):
         return
@@ -512,8 +518,8 @@ def reject_unnamed_rows(
     others = len(rows) - 1
     more = f" ({others} more row{'s' if others > 1 else ''} like it)" if others else ""
     raise ValueError(
-        f"Row {record + 2} has data but its variant cell (column {column!r}) is empty{more}. "
-        "Fill in the variant name, or delete the row. Rows are numbered as in a spreadsheet, "
+        f"Row {record + 2} has data but its {role} cell (column {column!r}) is empty{more}. "
+        f"Fill in the {role} name, or delete the row. Rows are numbered as in a spreadsheet, "
         "with the header as row 1." + hint
     )
 
