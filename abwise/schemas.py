@@ -1437,7 +1437,11 @@ def build_analyze_input_schema() -> dict[str, Any]:
             },
             "input_interpretation": {
                 "type": ["object", "null"],
-                "description": "Optional metadata describing how tabular inputs were parsed.",
+                "not": {"type": "object", "required": ["bootstrap_ci"]},
+                "description": (
+                    "Optional metadata describing how tabular inputs were parsed. "
+                    "bootstrap_ci is computed by --bootstrap-samples and cannot be supplied."
+                ),
             },
         },
         "anyOf": [

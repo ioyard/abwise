@@ -29,6 +29,7 @@ from .models import (
     GuardrailInput,
     NigPrior,
     RowArpuMomentsPayload,
+    RowBootstrapCI,
     RowCupedMomentsPayload,
     RowRatioMomentsPayload,
     RowWinsorization,
@@ -871,6 +872,13 @@ def _parse_payload(payload: dict) -> AnalysisInput:
     raw_interpretation = payload.get("input_interpretation") or {}
     carriers: dict[str, Any] = {}
     if isinstance(raw_interpretation, dict):
+        if "bootstrap_ci" in raw_interpretation and not isinstance(
+            raw_interpretation["bootstrap_ci"], RowBootstrapCI
+        ):
+            raise ValueError(
+                "'input_interpretation.bootstrap_ci' is computed by --bootstrap-samples from "
+                "row-level ARPU data and cannot be supplied in JSON; remove it."
+            )
         for key, (carrier_type, _) in _INTERNAL_CARRIERS.items():
             if key in raw_interpretation:
                 if not isinstance(raw_interpretation[key], carrier_type):
