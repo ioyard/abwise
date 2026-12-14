@@ -94,7 +94,7 @@ Fixed-horizon defaults (`--method fixed`):
 Method-scoped CLI flag validation:
 - `--sequential-tau` is rejected with exit code 2 unless `--method sequential` is active.
 - `--correction` other than `none` is rejected with exit code 2 under `--method bayesian`, and `--correction ebh` unless `--method sequential` is active.
-- `--samples`, `--prior-beta`, `--prior-nig`, `--prob-threshold`, `--max-expected-loss`, and `--max-relative-expected-loss` (and `--random-seed` unless `--bootstrap-samples`, `--cuped-folds` or `--aa-resamples` is also passed) are rejected with exit code 2 unless `--method bayesian` is active. Passing both `--prior-beta` and `--prior-nig` also exits with code 2.
+- `--samples`, `--prior-beta`, `--prior-nig`, `--prob-threshold`, `--max-expected-loss`, and `--max-relative-expected-loss` (and `--random-seed` unless `--bootstrap-samples`, `--cuped-folds` or `--aa-resamples` is also passed, or `[tool.abwise]` sets `bootstrap_samples` or `cuped_folds`) are rejected with exit code 2 unless `--method bayesian` is active. Passing both `--prior-beta` and `--prior-nig` also exits with code 2.
 
 Internal field meanings:
 - `name`: variant label

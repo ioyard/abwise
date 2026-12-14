@@ -179,7 +179,6 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertEqual(settings["random_seed"], 3)
 
     def test_random_seed_flag_accepted_when_config_draws_with_it(self):
-        # #546: a bootstrap or CUPED cross-fit set in [tool.abwise] uses --random-seed too.
         with_covariate = "variant,revenue,pre\n" + "".join(
             f"{arm},{value + lift},{value}\n"
             for arm, lift in (("control", 0), ("v1", 1))
