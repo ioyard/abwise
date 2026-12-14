@@ -453,6 +453,19 @@ class ExecutiveSummaryTests(unittest.TestCase):
                 )
                 self.assertNotIn("no treatment reached statistical significance", section)
 
+    def test_fixed_significant_lift_without_rope_does_not_mention_rope(self):
+        section = _exec_section(
+            _report(
+                method="fixed",
+                decision_policy={"enabled": True},
+                non_inferiority_margin=0.05,
+                variants=_variants(("control", 10000, 0), ("t", 10000, 60)),
+            )
+        )
+        decision = next(line for line in section.splitlines() if "**Decision**" in line)
+        self.assertIn("Do not ship", decision)
+        self.assertNotIn("ROPE", decision)
+
     def test_bayesian_outcomes_and_expected_loss(self):
         ship = _exec_section(
             _report(
