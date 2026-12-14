@@ -405,6 +405,17 @@ def test_project_config_seed_seeds_fixed_resampling(tmp_path, monkeypatch):
     assert json.loads(res.stdout)["aa_check"]["resampling"]["random_seed"] == 123
 
 
+def test_rejects_bootstrap_samples_from_project_config(tmp_path, monkeypatch):
+    path = _revenue_csv(tmp_path, n=400)
+    (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nbootstrap_samples = 100\n")
+    monkeypatch.chdir(tmp_path)
+    res = CliRunner().invoke(
+        cli, ["analyze", path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
+    )
+    assert res.exit_code == 2, res.output
+    assert "bootstrap_samples in [tool.abwise]" in res.output
+
+
 def test_each_resample_analysis_draws_with_its_own_seed(tmp_path, monkeypatch):
     """#307: one shared seed would couple the posterior draws of every resample."""
     import abwise.engine as engine
