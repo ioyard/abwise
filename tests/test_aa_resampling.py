@@ -372,7 +372,6 @@ def test_rejects_json_and_aggregated_input(tmp_path):
     ],
 )
 def test_rejects_strata_with_exit_2(tmp_path, strata):
-    """#575: strata from --columns are the same usage error as --stratum-column."""
     rows = [
         f"{'control' if i % 2 else 'treatment'},{i % 7},{'ios' if i % 3 else 'web'}"
         for i in range(400)

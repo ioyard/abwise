@@ -20,7 +20,7 @@ from .connectors import _column_codes
 from .decision import _is_bayesian_aa_flagged
 from .models import AnalysisInput, AnalysisResult, ComparisonResult
 from .parsing import DEFAULT_RANDOM_SEED, _uses_random_seed, resolve_expected_proportions
-from .table import Table
+from .table import Table, UsageOptionError
 
 Rows = Sequence[dict[str, Any]]
 
@@ -68,12 +68,12 @@ def check_resample_input(inp: AnalysisInput) -> None:
     """Reject inputs a row-by-row reassignment cannot reproduce."""
     interp = inp.input_interpretation
     if interp.get("source_type") != "row_level":
-        raise ValueError(
+        raise UsageOptionError(
             "--aa-resamples reassigns rows to arms, so it needs row-level CSV, XLSX, or stdin "
             "input (one row per unit), not aggregated per-variant totals."
         )
     if inp.strata:
-        raise ValueError("--aa-resamples cannot be combined with stratified analysis.")
+        raise UsageOptionError("--aa-resamples cannot be combined with stratified analysis.")
     units = interp.get("unit_checks")
     if units and (units["duplicate_rows"] or units["cross_arm_units"]):
         raise ValueError(
