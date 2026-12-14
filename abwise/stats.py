@@ -463,8 +463,6 @@ def _sample_skewness_and_kurtosis(values: np.ndarray) -> tuple[float, float]:
     """Return Fisher-Pearson skewness g1 and excess kurtosis g2 (0.0 when degenerate)."""
     if values.size < 3:
         return 0.0, 0.0
-    # Both moments are scale-free, so divide by the largest value before taking powers: the cube
-    # and fourth power of revenue near the supported magnitude overflow.
     largest = float(np.max(np.abs(values)))
     if largest == 0.0:
         return 0.0, 0.0
