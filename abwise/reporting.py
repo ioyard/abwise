@@ -175,7 +175,6 @@ def _blocks(g: GuardrailResult) -> bool:
 
 
 def _gs_crossing(result: AnalysisResult, comp: ComparisonResult) -> tuple[int, float, float] | None:
-    """A group-sequential comparison's first crossing: its look, ``z`` and boundary, or None."""
     gs = result.analysis_settings.group_sequential
     if gs is None or not comp.significant:
         return None
@@ -189,11 +188,6 @@ def _gs_crossing(result: AnalysisResult, comp: ComparisonResult) -> tuple[int, f
 
 
 def _significant_sign(result: AnalysisResult, comp: ComparisonResult) -> int:
-    """``+1`` or ``-1``: the direction a significant comparison was decided in; ``0`` if not.
-
-    A group-sequential verdict is decided at its first crossing and kept, so its direction is
-    that crossing's ``z``, which a later look's lift can contradict (#504).
-    """
     if not comp.significant:
         return 0
     crossing = _gs_crossing(result, comp)
