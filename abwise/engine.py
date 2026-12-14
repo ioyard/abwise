@@ -514,7 +514,9 @@ def _analyze(
     group_sequential_state: dict[str, Any] | None = None
     if group_sequential is not None:
         group_sequential.decide(comparisons, effective_correction(inp))
-        group_sequential_state = group_sequential.look_settings(comparisons)
+        group_sequential_state = group_sequential.look_settings(
+            comparisons, srm_passed=srm_result.passed
+        )
     decision_e_values: dict[str, float] | None = None
     sequential_state: dict[str, Any] | None = None
     if history is not None and sequential_taus is not None:
@@ -523,7 +525,10 @@ def _analyze(
         if decision_e_values is not None:
             _decide_on_e_values(comparisons, decision_e_values, correction, inp.alpha)
         sequential_state = history.settings(
-            comparisons, correction=correction, decision_e_values=decision_e_values
+            comparisons,
+            correction=correction,
+            decision_e_values=decision_e_values,
+            srm_passed=srm_result.passed,
         )
     # After the state history: a sequential or group-sequential look may replace the intervals.
     attach_rope_status(comparisons, rope=inp.rope, relative_rope=inp.relative_rope)

@@ -766,3 +766,135 @@ def test_aa_check_reads_a_crossed_boundary_as_a_false_positive(tmp_path: Path) -
     assert check["null_preserved"] is False and check["passed"] is False
     with pytest.raises(ValueError, match="'bogus'"):
         evaluate_aa_check(result, replace(inp, method="bogus"))
+
+
+class TestGroupSequentialSrmFailedLooks:
+    """Issue #619: an SRM-failed look must be recorded and excluded from later verdicts."""
+
+    SRM_BAD_LOOK_1 = {"control": (10000, 1000), "B": (12000, 1400)}
+    SRM_OK_LOOK_2 = {"control": (25000, 2500), "B": (25000, 2525)}
+    SRM_OK_LOOK_3 = {"control": (40000, 4000), "B": (40000, 4030)}
+
+    def _run_gs_look(
+        self, tmp_path: Path, name: str, arms: dict[str, tuple[int, int]], *extra: str
+    ) -> Result:
+        path = write_arms(tmp_path / f"{name}.json", arms, method="group-sequential")
+        state = tmp_path / "gs.state.json"
+        args = [
+            "analyze",
+            str(path),
+            "--method",
+            "group-sequential",
+            "--no-config",
+            "--state",
+            str(state),
+            *extra,
+        ]
+        return CliRunner().invoke(cli, args)
+
+    def test_srm_failed_look_crossing_does_not_leak_into_later_looks(self, tmp_path: Path) -> None:
+        r1 = self._run_gs_look(
+            tmp_path, "look1", self.SRM_BAD_LOOK_1, "--max-n-total", "80000", "--spending", "pocock"
+        )
+        assert r1.exit_code == 0, r1.output
+        out1 = json.loads(r1.stdout)
+        assert out1["srm"]["passed"] is False
+        assert "srm_detected" in out1["risk_flags"]
+        assert out1["comparisons"][0]["significant"] is True
+        assert out1["analysis_settings"]["group_sequential"]["srm_failed_looks"] == [1]
+
+        state1 = json.loads((tmp_path / "gs.state.json").read_text(encoding="utf-8"))
+        assert state1["looks"][0]["srm_passed"] is False
+        assert state1["looks"][0]["srm_p_value"] == pytest.approx(out1["srm"]["p_value"])
+
+        r2 = self._run_gs_look(tmp_path, "look2", self.SRM_OK_LOOK_2)
+        assert r2.exit_code == 0, r2.output
+        out2 = json.loads(r2.stdout)
+        comp2 = out2["comparisons"][0]
+        gs2 = out2["analysis_settings"]["group_sequential"]
+        assert out2["srm"]["passed"] is True
+        assert "srm_detected" not in out2["risk_flags"]
+        assert comp2["significant"] is False
+        assert gs2["first_crossing_look"]["B"] is None
+        assert gs2["running_intervals"]["B"] == {
+            "ci_low": comp2["ci_low"],
+            "ci_high": comp2["ci_high"],
+        }
+        assert gs2["srm_failed_looks"] == [1]
+
+        report = tmp_path / "look3.md"
+        r3 = self._run_gs_look(tmp_path, "look3", self.SRM_OK_LOOK_3, "--report", str(report))
+        assert r3.exit_code == 0, r3.output
+        out3 = json.loads(r3.stdout)
+        comp3 = out3["comparisons"][0]
+        gs3 = out3["analysis_settings"]["group_sequential"]
+        assert comp3["significant"] is False
+        assert gs3["first_crossing_look"]["B"] is None
+        assert gs3["srm_failed_looks"] == [1]
+        assert gs3["running_intervals"]["B"] == {
+            "ci_low": max(comp2["ci_low"], comp3["ci_low"]),
+            "ci_high": min(comp2["ci_high"], comp3["ci_high"]),
+        }
+        assert validate_json_schema(out3, get_schema("analyze-output")) == []
+        state3 = json.loads((tmp_path / "gs.state.json").read_text(encoding="utf-8"))
+        assert validate_json_schema(state3, get_schema("group-sequential-state")) == []
+        text = report.read_text(encoding="utf-8")
+        assert "SRM failed at look(s): 1" in text
+
+    def test_older_group_sequential_state_without_srm_fields_loads_cleanly(
+        self, tmp_path: Path
+    ) -> None:
+        r1 = self._run_gs_look(
+            tmp_path,
+            "look1",
+            {"control": (10000, 1000), "B": (10000, 1200)},
+            "--max-n-total",
+            "60000",
+            "--spending",
+            "pocock",
+        )
+        assert r1.exit_code == 0, r1.output
+        state_path = tmp_path / "gs.state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["looks"][0].pop("srm_passed", None)
+        state["looks"][0].pop("srm_p_value", None)
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        r2 = self._run_gs_look(tmp_path, "look2", {"control": (20000, 2000), "B": (20000, 2050)})
+        assert r2.exit_code == 0, r2.output
+        out2 = json.loads(r2.stdout)
+        gs2 = out2["analysis_settings"]["group_sequential"]
+        assert gs2["srm_failed_looks"] == []
+        assert gs2["first_crossing_look"]["B"] == 1
+        assert out2["comparisons"][0]["significant"] is True
+        assert validate_json_schema(out2, get_schema("analyze-output")) == []
+        state2 = json.loads(state_path.read_text(encoding="utf-8"))
+        assert validate_json_schema(state2, get_schema("group-sequential-state")) == []
+
+    @pytest.mark.parametrize(
+        ("field", "bad_value", "needle"),
+        [
+            ("srm_passed", "false", "srm_passed"),
+            ("srm_p_value", 1.5, "srm_p_value"),
+            ("srm_p_value", -0.1, "srm_p_value"),
+        ],
+    )
+    def test_invalid_srm_fields_in_group_sequential_state_are_rejected(
+        self, tmp_path: Path, field: str, bad_value: object, needle: str
+    ) -> None:
+        r1 = self._run_gs_look(
+            tmp_path,
+            "look1",
+            {"control": (10000, 1000), "B": (10000, 1020)},
+            "--max-n-total",
+            "60000",
+        )
+        assert r1.exit_code == 0, r1.output
+        state_path = tmp_path / "gs.state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["looks"][0][field] = bad_value
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        r2 = self._run_gs_look(tmp_path, "look2", {"control": (20000, 2000), "B": (20000, 2040)})
+        assert r2.exit_code == 1
+        assert needle in r2.output

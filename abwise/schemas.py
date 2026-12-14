@@ -89,6 +89,24 @@ def _sequential_look_schema() -> dict[str, Any]:
                 "items": {"type": "string"},
                 "description": "What this look broke (empty unless forced).",
             },
+            "srm_passed": {
+                "type": "boolean",
+                "description": (
+                    "Whether the look's sample ratio mismatch check passed. A look with "
+                    "srm_passed=false is excluded from later looks' running max e-value, "
+                    "running intervals, and decision_e_values. Absent in state files written "
+                    "before SRM status was recorded."
+                ),
+            },
+            "srm_p_value": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": (
+                    "Chi-square goodness-of-fit p-value of the look's SRM check. Absent in "
+                    "state files written before SRM status was recorded."
+                ),
+            },
             "arms": {
                 "type": "object",
                 "description": (
@@ -250,7 +268,7 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
                 **_E_VALUE_MAP,
                 "description": (
                     "Each treatment's largest e-value over this look and the earlier looks it "
-                    "builds on: not forced, and run with the same tau."
+                    "builds on: not forced, SRM passed, and run with the same tau."
                 ),
             },
             "running_max_look_numbers": {
@@ -285,6 +303,16 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
                     "bounds when no look has an interval or the intervals do not overlap."
                 ),
             },
+            "srm_failed_looks": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "description": (
+                    "1-indexed look numbers whose SRM check failed (srm_passed=false), "
+                    "including this look if it failed; empty when none. Earlier SRM-failed "
+                    "looks are excluded from running_max_e_values, running_intervals, and "
+                    "decision_e_values."
+                ),
+            },
             "forced": {"type": "boolean"},
             "mismatches": {"type": "array", "items": {"type": "string"}},
         },
@@ -300,6 +328,7 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
             "running_max_look_numbers",
             "decision_e_values",
             "running_intervals",
+            "srm_failed_looks",
             "forced",
             "mismatches",
         ],
@@ -315,6 +344,24 @@ def _group_sequential_look_schema() -> dict[str, Any]:
         "properties": {
             "look_number": {"type": "integer", "minimum": 1},
             "timestamp": {"type": "string"},
+            "srm_passed": {
+                "type": "boolean",
+                "description": (
+                    "Whether the look's sample ratio mismatch check passed. A look with "
+                    "srm_passed=false is excluded from later looks' repeated p-value minimum, "
+                    "first_crossing_look, and running_intervals. Absent in state files written "
+                    "before SRM status was recorded."
+                ),
+            },
+            "srm_p_value": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": (
+                    "Chi-square goodness-of-fit p-value of the look's SRM check. Absent in "
+                    "state files written before SRM status was recorded."
+                ),
+            },
             "arms": {
                 "type": "object",
                 "description": "Each arm's cumulative counts at this look.",
@@ -483,8 +530,18 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                     "additionalProperties": False,
                 },
                 "description": (
-                    "The intersection of the repeated confidence intervals of every look so "
-                    "far, per treatment (null when they do not overlap)."
+                    "The intersection of the repeated confidence intervals of this look and "
+                    "earlier SRM-passing looks, per treatment (null when they do not overlap)."
+                ),
+            },
+            "srm_failed_looks": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "description": (
+                    "1-indexed look numbers whose SRM check failed (srm_passed=false), "
+                    "including this look if it failed; empty when none. Earlier SRM-failed "
+                    "looks are excluded from repeated p-value aggregation, "
+                    "first_crossing_look, and running_intervals."
                 ),
             },
         },
@@ -502,6 +559,7 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
             "repeated_p_values",
             "first_crossing_look",
             "running_intervals",
+            "srm_failed_looks",
         ],
         "additionalProperties": False,
     }
