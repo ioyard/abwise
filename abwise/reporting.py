@@ -667,13 +667,14 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
         )
         crossing = _first_crossing(result, focal)
         if crossing is not None and crossing.look < gs["look_number"]:
-            side, direction = ("upper", "positive lift") if crossing.z > 0 else ("lower", "drop")
+            upper = crossing.z > 0
+            side, direction = ("upper", "positive lift") if upper else ("lower", "drop")
+            bound = crossing.critical_value if upper else -crossing.critical_value
             return (
                 f"- **Evidence**: Group-sequential test crossed the {side} boundary at look "
                 f"{crossing.look} for `{focal.treatment}` (z = {crossing.z:+.2f} vs boundary "
-                f"{crossing.critical_value:.2f}), "
-                f"indicating a statistically significant {direction}; the test can stop. Later "
-                f"looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
+                f"{bound:.2f}), indicating a statistically significant {direction}; the test can "
+                f"stop. Later looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
             )
         if focal.significant:
             direction = "positive lift" if focal.absolute_lift > 0 else "drop"
