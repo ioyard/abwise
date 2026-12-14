@@ -137,6 +137,21 @@ def test_planning_still_reads_cuped_r_squared(project, command):
     assert json.loads(result.stdout) != json.loads(plain.stdout)
 
 
+@pytest.mark.parametrize(
+    ("body", "flags"),
+    [
+        ('[tool.abwise]\ncuped_missing = "error"\n', []),
+        ("[tool.abwise]\nwinsorize_covariates = false\n", []),
+        ("", ["--cuped-missing", "error"]),
+    ],
+)
+def test_json_input_ignores_row_level_options_at_their_defaults(project, body, flags):
+    plain = CliRunner().invoke(cli, [*COMMANDS["analyze-json"], "--no-config"])
+    result, _ = run(project, body, [*COMMANDS["analyze-json"], *flags])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["comparisons"] == json.loads(plain.stdout)["comparisons"]
+
+
 @pytest.mark.parametrize("command", ["analyze-csv", "analyze-json", "duration"])
 @pytest.mark.parametrize("key", DOCUMENTED_KEYS)
 def test_fuzz_value_types_for_every_documented_key(project, command, key):
