@@ -147,7 +147,7 @@ def test_a_state_file_from_before_winsorization_was_recorded_still_continues(
 
 
 @pytest.mark.parametrize("method", METHODS)
-@pytest.mark.parametrize("claimed", ["x", {}, {"quantile": 2}, {"quantile": 0.99}])
+@pytest.mark.parametrize("claimed", [{}, {"quantile": 2}, {"quantile": 0.99}])
 def test_json_input_cannot_claim_a_winsorization_it_did_not_have(
     tmp_path: Path, method: str, claimed: object
 ) -> None:

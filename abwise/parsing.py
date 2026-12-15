@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import numbers
+from collections.abc import Callable
 from dataclasses import MISSING, asdict, fields, is_dataclass, replace
 from typing import Any, TypeGuard, cast
 
@@ -959,6 +960,128 @@ def _public_interpretation(interpretation: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in interpretation.items() if k not in _INTERNAL_CARRIERS}
 
 
+_Shape = Callable[[Any, str], None]
+
+
+def _shape_error(path: str, expected: str, value: Any) -> ValueError:
+    return ValueError(f"input_interpretation.{path} must be {expected}; got {value!r}.")
+
+
+def _number(*, nullable: bool = True) -> _Shape:
+    expected = "a number or null" if nullable else "a number"
+
+    def check(value: Any, path: str) -> None:
+        if value is None and nullable:
+            return
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise _shape_error(path, expected, value)
+
+    return check
+
+
+def _count(value: Any, path: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < 0:
+        raise _shape_error(path, "a non-negative integer", value)
+
+
+def _text(*, nullable: bool = False) -> _Shape:
+    def check(value: Any, path: str) -> None:
+        if not (isinstance(value, str) or (value is None and nullable)):
+            raise _shape_error(path, "a string or null" if nullable else "a string", value)
+
+    return check
+
+
+def _map_of(item: _Shape) -> _Shape:
+    def check(value: Any, path: str) -> None:
+        if not isinstance(value, dict):
+            raise _shape_error(path, "an object", value)
+        for key, entry in value.items():
+            item(entry, f"{path}.{key}")
+
+    return check
+
+
+def _object(fields: dict[str, _Shape]) -> _Shape:
+    def check(value: Any, path: str) -> None:
+        if not isinstance(value, dict):
+            raise _shape_error(path, "an object", value)
+        for key, shape in fields.items():
+            if key in value:
+                shape(value[key], f"{path}.{key}")
+
+    return check
+
+
+def _list_of(item: _Shape) -> _Shape:
+    def check(value: Any, path: str) -> None:
+        if not isinstance(value, list):
+            raise _shape_error(path, "a list", value)
+        for i, entry in enumerate(value):
+            item(entry, f"{path}[{i}]")
+
+    return check
+
+
+def _number_or_numbers(value: Any, path: str) -> None:
+    (_list_of(_number()) if isinstance(value, list) else _number())(value, path)
+
+
+_INTERPRETATION_SHAPES: dict[str, _Shape] = {
+    "blank_outcomes": _map_of(_count),
+    "blank_outcome_check": _object(
+        {
+            "p_value": _number(),
+            "threshold": _number(nullable=False),
+            "blank_rates": _map_of(_number(nullable=False)),
+        }
+    ),
+    "winsorization": _object(
+        {
+            "cap_value": _number(),
+            "capped_rate": _number(nullable=False),
+            "variance_reduction_ratio": _number(nullable=False),
+        }
+    ),
+    "arpu_tail_diagnostics": _object(
+        {
+            key: _number()
+            for key in ("max_arm_skewness", "max_to_mean_ratio", "kohavi_min_n", "max_cv")
+        }
+    ),
+    "cuped": _object(
+        {
+            "theta": _number_or_numbers,
+            **{
+                key: _number()
+                for key in (
+                    "r_squared",
+                    "adjusted_r_squared",
+                    "variance_reduction_pct",
+                    "covariate_balance_p_value",
+                )
+            },
+            "covariates": _list_of(
+                _object(
+                    {
+                        key: _number()
+                        for key in ("theta", "pooled_mean", "marginal_r_squared", "balance_p_value")
+                    }
+                )
+            ),
+        }
+    ),
+    "column_roles": _map_of(_text()),
+    "cuped_missing": _object({"covariates": _map_of(_object({"indicator": _text(nullable=True)}))}),
+}
+
+
+def _check_interpretation(interpretation: dict[str, Any]) -> None:
+    for key, shape in _INTERPRETATION_SHAPES.items():
+        if interpretation.get(key) is not None:
+            shape(interpretation[key], key)
+
+
 def _parse_payload(payload: dict) -> AnalysisInput:
     if not isinstance(payload, dict):
         raise ValueError("Input must be a JSON object.")
@@ -988,10 +1111,10 @@ def _parse_payload(payload: dict) -> AnalysisInput:
             "'strata', or list at least 2 arms."
         )
     # Checked even where the field would be ignored, so a malformed one is never silent.
-    if payload.get("input_interpretation") is not None and not isinstance(
-        payload["input_interpretation"], dict
-    ):
-        raise ValueError("'input_interpretation' must be a JSON object or null.")
+    if payload.get("input_interpretation") is not None:
+        if not isinstance(payload["input_interpretation"], dict):
+            raise ValueError("'input_interpretation' must be a JSON object or null.")
+        _check_interpretation(payload["input_interpretation"])
 
     if raw_variants is not None and raw_variants != []:
         if not isinstance(raw_variants, list):
