@@ -1540,5 +1540,218 @@ def test_malformed_stratum_visitors_returns_validation_error_not_type_error(tmp_
     assert "visitors" in result.output
 
 
+def test_bayesian_interaction_flag_uses_bonferroni_level_on_null10_repro() -> None:
+    # Issue #594: 10 null strata (true 10% rate, 2,000 per arm) where 7 of 45 unadjusted 95%
+    # pairwise intervals exclude 0, yet no contrast excludes 0 at the Bonferroni level 1 - alpha/45.
+    null10 = [
+        ("s0", 2000, 214, 2000, 170),
+        ("s1", 2000, 191, 2000, 206),
+        ("s2", 2000, 174, 2000, 208),
+        ("s3", 2000, 213, 2000, 200),
+        ("s4", 2000, 191, 2000, 207),
+        ("s5", 2000, 191, 2000, 189),
+        ("s6", 2000, 191, 2000, 180),
+        ("s7", 2000, 208, 2000, 202),
+        ("s8", 2000, 212, 2000, 181),
+        ("s9", 2000, 220, 2000, 181),
+    ]
+    res = analyze(
+        parse_payload(
+            _conv_strata_payload(
+                method="bayesian", strata_spec=null10, samples=50_000, random_seed=42
+            )
+        )
+    )
+    assert res.stratified is not None
+    assert "subgroup_interaction_detected" not in res.risk_flags
+    assert "subgroup_interaction_detected" not in res.stratified.risk_flags
+
+    # Reported pairwise credible intervals stay at the unadjusted (1 - alpha) level.
+    contrasts = res.stratified.interactions[0].contrasts
+    assert len(contrasts) == 45
+    unadjusted_excluding_zero = [
+        c for c in contrasts if (c.ci_low or 0.0) > 0.0 or (c.ci_high or 0.0) < 0.0
+    ]
+    assert len(unadjusted_excluding_zero) >= 5
+    s0_s1 = next(c for c in contrasts if c.stratum_a == "s0" and c.stratum_b == "s1")
+    assert s0_s1.contrast == pytest.approx(0.0295, abs=1e-12)
+    assert (s0_s1.ci_low or 0.0) > 0.0
+    assert (s0_s1.probability_positive or 0.0) > 0.98
+
+
+def test_bayesian_interaction_flag_still_fires_on_real_interaction_with_many_strata() -> None:
+    # 10 strata: s0 has a clear +5pp lift while s1..s9 are flat at 10% -> flag must fire.
+    strata_spec = [("s0", 2000, 200, 2000, 300)] + [
+        (f"s{i}", 2000, 200, 2000, 200) for i in range(1, 10)
+    ]
+    res = analyze(
+        parse_payload(
+            _conv_strata_payload(
+                method="bayesian", strata_spec=strata_spec, samples=50_000, random_seed=42
+            )
+        )
+    )
+    assert res.stratified is not None
+    assert "subgroup_interaction_detected" in res.risk_flags
+    assert "subgroup_interaction_detected" in res.stratified.risk_flags
+
+
+def test_bayesian_interaction_flag_matches_bonferroni_level_against_scipy_reference() -> None:
+    # 5 strata -> m = 10 pairs. s0 has +2.4pp lift (200->248/2000), s1 has -0.4pp (200->192/2000),
+    # s2..s4 are flat (200->200/2000). Contrast s0 vs s1 is -0.028 with SE ~0.0138 (~2.03 SE):
+    # its 95% credible interval excludes 0, while its Bonferroni 99.5% (1 - 0.05/10) CI contains 0.
+    strata_spec = [
+        ("s0", 2000, 200, 2000, 248),
+        ("s1", 2000, 200, 2000, 192),
+        ("s2", 2000, 200, 2000, 200),
+        ("s3", 2000, 200, 2000, 200),
+        ("s4", 2000, 200, 2000, 200),
+    ]
+    # Independent scipy Beta(1 + x, 1 + n - x) reference for s0 vs s1 contrast.
+    rng = np.random.default_rng(12345)
+    c0 = stats.beta.rvs(201, 1801, size=200_000, random_state=rng)
+    t0 = stats.beta.rvs(249, 1753, size=200_000, random_state=rng)
+    c1 = stats.beta.rvs(201, 1801, size=200_000, random_state=rng)
+    t1 = stats.beta.rvs(193, 1809, size=200_000, random_state=rng)
+    ref_delta = (t1 - c1) - (t0 - c0)
+    ref_95_lo, ref_95_hi = np.quantile(ref_delta, [0.025, 0.975])
+    ref_995_lo, ref_995_hi = np.quantile(ref_delta, [0.0025, 0.9975])
+    assert ref_95_hi < 0.0  # unadjusted 95% CI excludes 0
+    assert ref_995_lo < 0.0 < ref_995_hi  # Bonferroni 99.5% CI includes 0
+
+    res = analyze(
+        parse_payload(
+            _conv_strata_payload(
+                method="bayesian",
+                strata_spec=strata_spec,
+                alpha=0.05,
+                samples=100_000,
+                random_seed=7,
+            )
+        )
+    )
+    assert res.stratified is not None
+    assert "subgroup_interaction_detected" not in res.risk_flags
+    s0_s1 = next(
+        c
+        for c in res.stratified.interactions[0].contrasts
+        if c.stratum_a == "s0" and c.stratum_b == "s1"
+    )
+    assert s0_s1.ci_low == pytest.approx(float(ref_95_lo), abs=0.001)
+    assert s0_s1.ci_high == pytest.approx(float(ref_95_hi), abs=0.001)
+    assert (s0_s1.ci_high or 0.0) < 0.0
+
+    # Raising alpha to 0.50 makes the Bonferroni level 1 - 0.50/10 = 95%, which excludes 0.
+    res_loose = analyze(
+        parse_payload(
+            _conv_strata_payload(
+                method="bayesian",
+                strata_spec=strata_spec,
+                alpha=0.50,
+                samples=100_000,
+                random_seed=7,
+            )
+        )
+    )
+    assert "subgroup_interaction_detected" in res_loose.risk_flags
+
+
+def test_bayesian_interaction_flag_bonferroni_counts_only_tested_pairs() -> None:
+    # 3 ARPU strata under the default NIG prior: s2 has zero variance (untested), leaving m = 1
+    # tested pair (s0 vs s1). With m = 1, the flag level is 1 - alpha (95%), not 1 - alpha/3 (98.33%).
+    rng = np.random.default_rng(11)
+    n = 100
+    # s0 lift ~ 0, s1 lift ~ 0.45 with sd ~ 1.0 -> contrast SE ~ 0.20, t ~ 2.25:
+    # excludes 0 at 95% (|z| > 1.96) but not at 98.33% (|z| > 2.39).
+    base = rng.normal(10.0, 1.0, size=n)
+    base = (base - base.mean()) / base.std(ddof=1)
+
+    def arm(name: str, values: np.ndarray, is_control: bool) -> dict:
+        nv, s1, s2 = _arpu_stats(values)
+        return {
+            "name": name,
+            "visitors": nv,
+            "revenue_sum": s1,
+            "revenue_sum_squares": s2,
+            "is_control": is_control,
+        }
+
+    payload = {
+        "experiment_name": "bayesian_untested_arpu",
+        "method": "bayesian",
+        "primary_metric": "arpu",
+        "alpha": 0.05,
+        "samples": 100_000,
+        "random_seed": 7,
+        "strata": [
+            {
+                "name": "s0",
+                "variants": [
+                    arm("control", 10.0 + base, True),
+                    arm("treatment", 10.0 + base, False),
+                ],
+            },
+            {
+                "name": "s1",
+                "variants": [
+                    arm("control", 10.0 + base, True),
+                    arm("treatment", 10.45 + base, False),
+                ],
+            },
+            {
+                "name": "s2_const",
+                "variants": [
+                    arm("control", np.zeros(n), True),
+                    arm("treatment", np.zeros(n), False),
+                ],
+            },
+        ],
+    }
+    res = analyze(parse_payload(payload))
+    assert res.stratified is not None
+    contrasts = {(c.stratum_a, c.stratum_b): c for c in res.stratified.interactions[0].contrasts}
+    assert contrasts[("s0", "s2_const")].null_reason is not None
+    assert contrasts[("s1", "s2_const")].null_reason is not None
+    c01 = contrasts[("s0", "s1")]
+    assert c01.null_reason is None
+    assert (c01.ci_low or 0.0) > 0.0
+    assert "subgroup_interaction_detected" in res.risk_flags
+
+    # Contrast: make s2 testable (same variance, 0 lift) so m = 3; the same s0 vs s1 contrast
+    # no longer clears the Bonferroni 1 - 0.05/3 (98.33%) level, so the flag drops.
+    testable_payload = {
+        **payload,
+        "strata": [
+            *payload["strata"][:2],
+            {
+                "name": "s2_testable",
+                "variants": [
+                    arm("control", 10.0 + base, True),
+                    arm("treatment", 10.0 + base, False),
+                ],
+            },
+        ],
+    }
+    res_testable = analyze(parse_payload(testable_payload))
+    assert "subgroup_interaction_detected" not in res_testable.risk_flags
+
+    # When all strata are untestable (0 tested pairs), no crash and no flag.
+    all_const_payload = {
+        **payload,
+        "strata": [
+            {
+                "name": name,
+                "variants": [
+                    arm("control", np.zeros(n), True),
+                    arm("treatment", np.zeros(n), False),
+                ],
+            }
+            for name in ("a", "b", "c")
+        ],
+    }
+    res_const = analyze(parse_payload(all_const_payload))
+    assert "subgroup_interaction_detected" not in res_const.risk_flags
+
+
 if __name__ == "__main__":
     unittest.main()
