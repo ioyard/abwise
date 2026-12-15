@@ -58,6 +58,7 @@ By default, `abwise analyze` returns statistical estimates (`comparisons`, `baye
 For analysis inputs:
 - at least 2 variants are required
 - variant names must be unique, non-empty strings. Surrounding whitespace is stripped on every input path (JSON, CSV, XLSX, including `expected_split` keys), so `" control"` is `control`. Names that differ only by case or Unicode form (`New_Checkout` vs `new_checkout`, composed vs decomposed `café`) are rejected rather than read as two arms, and names may not contain control characters such as NUL. `abwise srm` applies the same rules to named arms
+- total and subtotal rollup rows (such as a `Total` variant or an `All` stratum whose counts equal the sum of the other variants or strata in every arm) are rejected with exit `1`; delete them before analyzing
 - exactly 1 variant must have `is_control: true` (a JSON boolean; `"true"` as a string is rejected)
 - `method` must be `bayesian`, `sequential`, `fixed`, or `group-sequential`, with no default: set it here, with `--method` or with `[tool.abwise] method`, or `analyze` exits `2` (`group-sequential` needs `--state` and, at the first look, `--max-n-total`; see [Group-sequential tests](methods.md#group-sequential-tests))
 - `primary_metric` must be `conversion_rate`, `arpu`, `ratio`, or `quantile`

@@ -569,6 +569,194 @@ _STRATUM_ADDITIVE_FLOAT_FIELDS = (
     "outcome_covariate_sum",
 )
 
+_ROLLUP_EXACT_NAMES = frozenset(
+    {
+        "all",
+        "total",
+        "totals",
+        "grand total",
+        "grand_total",
+        "subtotal",
+        "sub-total",
+        "sub total",
+        "sub_total",
+        "overall",
+        "summary",
+        "combined",
+        "sum",
+    }
+)
+_ROLLUP_PREFIXES = (
+    "total ",
+    "total:",
+    "total_",
+    "total-",
+    "grand total",
+    "grand_total",
+    "subtotal ",
+    "subtotal:",
+    "subtotal_",
+    "sub-total ",
+    "sub total ",
+    "all ",
+    "all_",
+)
+
+
+def _looks_like_rollup_name(name: str) -> bool:
+    """True when ``name`` resembles a spreadsheet total/subtotal label."""
+    normalized = " ".join(name.strip().lower().split())
+    return normalized in _ROLLUP_EXACT_NAMES or normalized.startswith(_ROLLUP_PREFIXES)
+
+
+def _vector_equals_sum(candidate: Any, others: list[Any]) -> bool:
+    if candidate is None and all(v is None for v in others):
+        return True
+    if not isinstance(candidate, list) or any(not isinstance(v, list) for v in others):
+        return False
+    if any(len(v) != len(candidate) for v in others):
+        return False
+    for idx, cand_val in enumerate(candidate):
+        other_vals = [v[idx] for v in others]
+        if not _is_finite_number(cand_val) or any(not _is_finite_number(v) for v in other_vals):
+            return False
+        if not math.isclose(
+            float(cand_val), sum(float(v) for v in other_vals), rel_tol=1e-6, abs_tol=1e-9
+        ):
+            return False
+    return True
+
+
+def _matrix_equals_sum(candidate: Any, others: list[Any]) -> bool:
+    if candidate is None and all(v is None for v in others):
+        return True
+    if not isinstance(candidate, list) or any(not isinstance(v, list) for v in others):
+        return False
+    if any(len(v) != len(candidate) for v in others):
+        return False
+    return all(
+        _vector_equals_sum(candidate[row_idx], [v[row_idx] for v in others])
+        for row_idx in range(len(candidate))
+    )
+
+
+def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> bool:
+    """True when ``candidate`` equals the arithmetic sum of ``others`` across active fields."""
+    if not _is_integer(candidate.visitors) or any(not _is_integer(v.visitors) for v in others):
+        return False
+    if not _is_integer(candidate.conversions) or any(
+        not _is_integer(v.conversions) for v in others
+    ):
+        return False
+    if candidate.visitors != sum(v.visitors for v in others):
+        return False
+    if candidate.conversions != sum(v.conversions for v in others):
+        return False
+    for field_name in _STRATUM_ADDITIVE_FLOAT_FIELDS:
+        cand_val = getattr(candidate, field_name)
+        other_vals = [getattr(v, field_name) for v in others]
+        if cand_val is None and all(v is None for v in other_vals):
+            continue
+        if cand_val is None or any(v is None for v in other_vals):
+            return False
+        if not _is_finite_number(cand_val) or any(not _is_finite_number(v) for v in other_vals):
+            return False
+        if not math.isclose(
+            float(cand_val), sum(float(v) for v in other_vals), rel_tol=1e-6, abs_tol=1e-9
+        ):
+            return False
+    for vec_field in ("covariate_sums", "outcome_covariate_sums"):
+        if not _vector_equals_sum(
+            getattr(candidate, vec_field), [getattr(v, vec_field) for v in others]
+        ):
+            return False
+    if not _matrix_equals_sum(candidate.covariate_gram, [v.covariate_gram for v in others]):
+        return False
+    if candidate.values is not None or any(v.values is not None for v in others):
+        if not isinstance(candidate.values, list) or any(
+            not isinstance(v.values, list) for v in others
+        ):
+            return False
+        if not all(_is_finite_number(x) for x in candidate.values) or any(
+            not all(_is_finite_number(x) for x in v.values) for v in others if v.values is not None
+        ):
+            return False
+        cand_sorted = sorted(float(x) for x in candidate.values)
+        other_sorted = sorted(float(x) for v in others if v.values is not None for x in v.values)
+        if len(cand_sorted) != len(other_sorted) or not all(
+            math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9)
+            for a, b in zip(cand_sorted, other_sorted, strict=True)
+        ):
+            return False
+    return True
+
+
+def _reject_rollup_variants(inp: AnalysisInput) -> None:
+    """Reject a grand-total/subtotal row parsed as a variant when >= 3 variants exist.
+
+    Requires the rollup-named variant to match the sum of the other variants across every
+    stratum (when stratified) and every secondary metric or statistical guardrail.
+    """
+    variants = inp.variants
+    if len(variants) < 3:
+        return
+    extra_variant_groups: list[dict[str, VariantInput]] = []
+    if inp.strata:
+        for stratum in inp.strata:
+            if not isinstance(stratum.variants, list) or any(
+                not isinstance(v, VariantInput) for v in stratum.variants
+            ):
+                return
+            extra_variant_groups.append({v.name: v for v in stratum.variants})
+    for sub in (*inp.secondary_metrics, *inp.guardrails):
+        if sub.variants is None:
+            continue
+        if not isinstance(sub.variants, list) or any(
+            not isinstance(v, VariantInput) for v in sub.variants
+        ):
+            return
+        extra_variant_groups.append({v.name: v for v in sub.variants})
+    for idx, candidate in enumerate(variants):
+        if not _looks_like_rollup_name(candidate.name):
+            continue
+        others = [v for j, v in enumerate(variants) if j != idx]
+        if not _variant_equals_sum(candidate, others):
+            continue
+        if extra_variant_groups:
+            names = [candidate.name, *(v.name for v in others)]
+            if not all(
+                all(n in group for n in names)
+                and _variant_equals_sum(group[candidate.name], [group[v.name] for v in others])
+                for group in extra_variant_groups
+            ):
+                continue
+        raise ValueError(
+            f"Variant {candidate.name!r} equals the sum of the other variants; "
+            "delete total and subtotal rows before analyzing."
+        )
+
+
+def _reject_rollup_strata(
+    strata: list[StratumInput],
+    per_stratum_maps: list[dict[str, VariantInput]],
+    primary_variants: list[VariantInput],
+) -> None:
+    """Reject a total/subtotal stratum whose counts equal the sum of the other strata in every arm."""
+    if len(strata) < 2:
+        return
+    for idx, stratum in enumerate(strata):
+        if not _looks_like_rollup_name(stratum.name):
+            continue
+        other_maps = [m for j, m in enumerate(per_stratum_maps) if j != idx]
+        if all(
+            _variant_equals_sum(per_stratum_maps[idx][p.name], [m[p.name] for m in other_maps])
+            for p in primary_variants
+        ):
+            raise ValueError(
+                f"Stratum {stratum.name!r} equals the sum of the other strata in every arm; "
+                "delete total and subtotal rows before analyzing."
+            )
+
 
 def _parse_strata(
     raw_strata: Any,
@@ -1436,6 +1624,8 @@ def _validate_strata(inp: AnalysisInput) -> None:
         resolve_expected_proportions(ordered, inp.expected_split)
         per_stratum_maps.append(s_map)
 
+    _reject_rollup_strata(inp.strata, per_stratum_maps, inp.variants)
+
     for p in inp.variants:
         matching = [m[p.name] for m in per_stratum_maps]
         vis_sum = sum(v.visitors for v in matching)
@@ -1504,6 +1694,7 @@ def validate_input(inp: AnalysisInput) -> None:
                 "(for example total clicks per visit instead of visits with at least one click)."
             )
 
+    _reject_rollup_variants(inp)
     resolve_expected_proportions(inp.variants, inp.expected_split)
 
     if not _is_finite_number(inp.alpha):
