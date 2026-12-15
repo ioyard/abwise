@@ -309,6 +309,337 @@ def test_srm_strips_json_names_to_match_expected_split_issue_235():
     assert result.exit_code == 0, result.output
 
 
+# --- issue #599: variant and stratum names differing only by Unicode Cf characters ---
+
+
+@pytest.mark.parametrize(
+    "invisible_twin",
+    ["treatment\u200b", "treatment\u2060", "\ufefftreatment", "\ufeff treatment"],
+)
+def test_csv_variant_names_differing_only_by_cf_are_rejected_issue_599(
+    tmp_path: Path, invisible_twin: str
+):
+    csv_file = tmp_path / "zwsp.csv"
+    csv_file.write_text(
+        "variant,visitors,conversions\n"
+        "control,24000,960\n"
+        "treatment,24150,1062\n"
+        f"{invisible_twin},23890,1001\n",
+        encoding="utf-8",
+    )
+    result = _run(["analyze", str(csv_file), "--method", "fixed"])
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Variant names differ only by case or Unicode form")
+
+
+def test_row_level_csv_variant_names_differing_only_by_cf_are_rejected_issue_599(tmp_path: Path):
+    csv_file = tmp_path / "rows_zwsp.csv"
+    rows = (
+        ["variant,converted"]
+        + ["control,0"] * 20
+        + ["control,1"] * 5
+        + ["treatment,0"] * 20
+        + ["treatment,1"] * 5
+        + ["treatment\u200b,1"] * 2
+    )
+    csv_file.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    result = _run(["analyze", str(csv_file), "--method", "fixed"])
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Variant names differ only by case or Unicode form")
+
+
+def test_row_level_ratio_csv_variant_and_stratum_cf_clashes_are_rejected_issue_599(tmp_path: Path):
+    variant_csv = tmp_path / "ratio_variant.csv"
+    variant_csv.write_text(
+        "variant,clicks,impressions\n"
+        "control,1,10\ncontrol,2,10\n"
+        "treatment,1,10\ntreatment,2,10\n"
+        "treatment\u200b,1,10\n",
+        encoding="utf-8",
+    )
+    result = _run(["analyze", str(variant_csv), "--method", "fixed", "--primary-metric", "ratio"])
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Variant names differ only by case or Unicode form")
+
+    stratum_csv = tmp_path / "ratio_stratum.csv"
+    stratum_csv.write_text(
+        "variant,clicks,impressions,segment\n"
+        "control,1,10,mobile\ncontrol,2,10,mobile\n"
+        "treatment,1,10,mobile\ntreatment,2,10,mobile\n"
+        "control,1,10,mobile\u200b\n",
+        encoding="utf-8",
+    )
+    result = _run(
+        [
+            "analyze",
+            str(stratum_csv),
+            "--method",
+            "fixed",
+            "--primary-metric",
+            "ratio",
+            "--stratum-column",
+            "segment",
+        ]
+    )
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Stratum names differ only by case or Unicode form")
+
+
+def test_xlsx_variant_and_stratum_cf_clashes_are_rejected_issue_599(tmp_path: Path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.append(["variant", "visitors", "conversions"])
+    ws.append(["control", 1000, 50])
+    ws.append(["treatment", 1000, 60])
+    ws.append(["treatment\u200b", 1000, 55])
+    xlsx_path = tmp_path / "zwsp.xlsx"
+    wb.save(xlsx_path)
+
+    result = _run(["analyze", str(xlsx_path), "--method", "fixed"])
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Variant names differ only by case or Unicode form")
+
+    wb2 = openpyxl.Workbook()
+    ws2 = wb2.active
+    assert ws2 is not None
+    ws2.append(["variant", "segment", "visitors", "conversions"])
+    ws2.append(["control", "mobile", 1000, 50])
+    ws2.append(["treatment", "mobile", 1000, 60])
+    ws2.append(["control", "mobile\u200b", 1000, 50])
+    ws2.append(["treatment", "mobile\u200b", 1000, 60])
+    strata_xlsx = tmp_path / "strata_zwsp.xlsx"
+    wb2.save(strata_xlsx)
+
+    result = _run(["analyze", str(strata_xlsx), "--method", "fixed", "--stratum-column", "segment"])
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Stratum names differ only by case or Unicode form")
+
+
+@pytest.mark.parametrize(
+    "invisible_twin",
+    ["treatment\u200b", "treatment\u2060", "\ufefftreatment"],
+)
+def test_json_variant_names_differing_only_by_cf_are_rejected_issue_599(invisible_twin: str):
+    payload = {
+        "variants": [
+            {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+            {"name": "treatment", "visitors": 1000, "conversions": 60},
+            {"name": invisible_twin, "visitors": 1000, "conversions": 55},
+        ]
+    }
+    result = _analyze(payload, "--method", "fixed")
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Variant names differ only by case or Unicode form")
+
+
+@pytest.mark.parametrize(
+    ("s1", "s2"),
+    [
+        ("mobile", "mobile\u200b"),
+        ("mobile", "mobile\u2060"),
+        ("mobile", "\ufeffmobile"),
+        ("mobile", "Mobile"),
+        ("café", "cafe\u0301"),
+    ],
+)
+def test_csv_and_json_stratum_names_differing_only_by_case_unicode_or_cf_rejected_issue_599(
+    tmp_path: Path, s1: str, s2: str
+):
+    csv_file = tmp_path / "strata.csv"
+    csv_file.write_text(
+        "variant,segment,visitors,conversions\n"
+        f"control,{s1},1000,50\n"
+        f"treatment,{s1},1000,60\n"
+        f"control,{s2},1000,50\n"
+        f"treatment,{s2},1000,60\n",
+        encoding="utf-8",
+    )
+    csv_res = _run(["analyze", str(csv_file), "--method", "fixed", "--stratum-column", "segment"])
+    assert csv_res.exit_code == 1, csv_res.output
+    _assert_clean_failure(csv_res, "Stratum names differ only by case or Unicode form")
+
+    # JSON strata without top-level variants
+    strata_only = {
+        "strata": [
+            {
+                "name": s1,
+                "variants": [
+                    {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+                    {"name": "treatment", "visitors": 1000, "conversions": 60},
+                ],
+            },
+            {
+                "name": s2,
+                "variants": [
+                    {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+                    {"name": "treatment", "visitors": 1000, "conversions": 60},
+                ],
+            },
+        ]
+    }
+    res_only = _analyze(strata_only, "--method", "fixed")
+    assert res_only.exit_code == 1, res_only.output
+    _assert_clean_failure(res_only, "Stratum names differ only by case or Unicode form")
+
+    # JSON strata with top-level variants
+    with_variants = {
+        **strata_only,
+        "variants": [
+            {"name": "control", "visitors": 2000, "conversions": 100, "is_control": True},
+            {"name": "treatment", "visitors": 2000, "conversions": 120},
+        ],
+    }
+    res_both = _analyze(with_variants, "--method", "fixed")
+    assert res_both.exit_code == 1, res_both.output
+    _assert_clean_failure(res_both, "Stratum names differ only by case or Unicode form")
+
+
+def test_row_level_csv_stratum_cf_clash_even_with_one_arm_rejected_issue_599(tmp_path: Path):
+    csv_file = tmp_path / "rows_strata.csv"
+    rows = (
+        ["variant,converted,segment"]
+        + ["control,0,mobile"] * 10
+        + ["treatment,1,mobile"] * 10
+        + ["control,0,desktop"] * 10
+        + ["treatment,1,desktop"] * 10
+        + ["treatment,1,mobile\u200b"]
+    )
+    csv_file.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    result = _run(["analyze", str(csv_file), "--method", "fixed", "--stratum-column", "segment"])
+    assert result.exit_code == 1, result.output
+    _assert_clean_failure(result, "Stratum names differ only by case or Unicode form")
+
+
+def test_json_strata_and_submetrics_variant_cf_clashes_rejected_issue_599():
+    # Stratum 2 uses treatment\u200b while stratum 1 uses treatment (no top-level variants)
+    strata_payload = {
+        "strata": [
+            {
+                "name": "mobile",
+                "variants": [
+                    {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+                    {"name": "treatment", "visitors": 1000, "conversions": 60},
+                ],
+            },
+            {
+                "name": "desktop",
+                "variants": [
+                    {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+                    {"name": "treatment\u200b", "visitors": 1000, "conversions": 60},
+                ],
+            },
+        ]
+    }
+    res = _analyze(strata_payload, "--method", "fixed")
+    assert res.exit_code == 1, res.output
+    _assert_clean_failure(res, "Variant names differ only by case or Unicode form")
+
+    # Guardrail variant differs from primary by Cf
+    guardrail_payload = {
+        "variants": [
+            {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+            {"name": "treatment", "visitors": 1000, "conversions": 60},
+        ],
+        "guardrails": [
+            {
+                "name": "bounce",
+                "metric": "conversion_rate",
+                "direction": "decrease",
+                "variants": [
+                    {"name": "control", "conversions": 100},
+                    {"name": "treatment\u200b", "conversions": 105},
+                ],
+            }
+        ],
+    }
+    res = _analyze(guardrail_payload, "--method", "fixed")
+    assert res.exit_code == 1, res.output
+    _assert_clean_failure(res, "Variant names differ only by case or Unicode form")
+
+    # Secondary metric variant differs from primary by Cf
+    secondary_payload = {
+        "variants": [
+            {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+            {"name": "treatment", "visitors": 1000, "conversions": 60},
+        ],
+        "secondary_metrics": [
+            {
+                "name": "clicks",
+                "metric": "conversion_rate",
+                "variants": [
+                    {"name": "control", "conversions": 100},
+                    {"name": "treatment\u2060", "conversions": 105},
+                ],
+            }
+        ],
+    }
+    res = _analyze(secondary_payload, "--method", "fixed")
+    assert res.exit_code == 1, res.output
+    _assert_clean_failure(res, "Variant names differ only by case or Unicode form")
+
+
+def test_srm_and_expected_split_cf_clashes_rejected_issue_599():
+    res = _run(["srm", "--visitors", "control=500,treatment=500,treatment\u200b=500"])
+    assert res.exit_code == 1, res.output
+    _assert_clean_failure(res, "Variant names differ only by case or Unicode form")
+
+    res = _run(
+        ["srm", "--input", "-"],
+        stdin=json.dumps({"visitors": {"control": 500, "treatment": 500, "\ufefftreatment": 500}}),
+    )
+    assert res.exit_code == 1, res.output
+    _assert_clean_failure(res, "Variant names differ only by case or Unicode form")
+
+    res = _run(
+        [
+            "srm",
+            "--visitors",
+            "control=500,treatment=500",
+            "--expected-split",
+            "control=0.5,treatment\u200b=0.5",
+        ]
+    )
+    assert res.exit_code == 1, res.output
+    _assert_clean_failure(res, "Variant names differ only by case or Unicode form")
+
+
+@pytest.mark.parametrize("name", ["\U0001f468\u200d\U0001f4bb", "\ufefftreatment"])
+def test_non_colliding_cf_names_keep_working_issue_599(tmp_path: Path, name: str):
+    # Variant name with Cf and no plain twin (CSV and JSON)
+    csv_file = tmp_path / "solo_variant.csv"
+    csv_file.write_text(
+        f"variant,visitors,conversions\ncontrol,24000,960\n{name},24150,1062\n",
+        encoding="utf-8",
+    )
+    csv_res = _run(["analyze", str(csv_file), "--method", "fixed"])
+    assert csv_res.exit_code == 0, csv_res.output
+    assert json.loads(csv_res.stdout)["comparisons"][0]["treatment"] == name
+
+    json_res = _analyze(_two_arms("control", name), "--method", "fixed")
+    assert json_res.exit_code == 0, json_res.output
+    assert json.loads(json_res.stdout)["comparisons"][0]["treatment"] == name
+
+    # Stratum name with Cf and no plain twin (CSV and JSON)
+    strata_csv = tmp_path / "solo_stratum.csv"
+    strata_csv.write_text(
+        "variant,segment,visitors,conversions\n"
+        "control,desktop,1000,50\n"
+        "treatment,desktop,1000,60\n"
+        f"control,{name},1000,50\n"
+        f"treatment,{name},1000,60\n",
+        encoding="utf-8",
+    )
+    strata_res = _run(
+        ["analyze", str(strata_csv), "--method", "fixed", "--stratum-column", "segment"]
+    )
+    assert strata_res.exit_code == 0, strata_res.output
+    strata_names = [s["name"] for s in json.loads(strata_res.stdout)["stratified"]["strata"]]
+    assert strata_names == ["desktop", name]
+
+
 _ARPU_ARMS: list[dict[str, Any]] = [
     {"name": "control", "revenue_sum": 1000, "revenue_sum_squares": 20000},
     {"name": "treatment", "revenue_sum": 1100, "revenue_sum_squares": 23000},

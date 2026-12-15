@@ -156,25 +156,40 @@ def check_arm_name(name: str, label: str = "") -> None:
         raise ValueError(f"{label}variant name {name!r} contains a control character; remove it.")
 
 
-def check_distinct_arms(names: Sequence[str]) -> None:
-    """Reject names that repeat, or that differ only by case or Unicode form."""
+def _name_key(name: str) -> str:
+    """Canonical comparison key ignoring Unicode format characters (Cf), case, and NFC form."""
+    visible = "".join(ch for ch in name if unicodedata.category(ch) != "Cf").strip()
+    return unicodedata.normalize("NFC", visible).casefold()
+
+
+def _check_distinct_names(names: Sequence[str], *, kind: str, unit: str) -> None:
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
         raise ValueError(
-            f"Duplicate variant name(s): {', '.join(map(repr, duplicates))}. "
-            "Each variant needs a unique name; aggregate repeated rows first."
+            f"Duplicate {kind.lower()} name(s): {', '.join(map(repr, duplicates))}. "
+            f"Each {kind.lower()} needs a unique name; aggregate repeated rows first."
         )
     by_key: dict[str, list[str]] = {}
     for name in names:
-        by_key.setdefault(unicodedata.normalize("NFC", name).casefold(), []).append(name)
+        by_key.setdefault(_name_key(name), []).append(name)
     clashes = [group for group in by_key.values() if len(group) > 1]
     if clashes:
         raise ValueError(
-            "Variant names differ only by case or Unicode form: "
+            f"{kind} names differ only by case or Unicode form: "
             + "; ".join(" vs ".join(map(repr, group)) for group in clashes)
-            + ". These read as the same arm: rename them so they differ in more than case "
-            "or accents, or merge them if they are one arm."
+            + f". These read as the same {unit}: rename them so they differ in more than case, "
+            f"accents, or invisible characters, or merge them if they are one {unit}."
         )
+
+
+def check_distinct_arms(names: Sequence[str]) -> None:
+    """Reject variant names that repeat, or differ only by case, Unicode form, or Cf characters."""
+    _check_distinct_names(names, kind="Variant", unit="arm")
+
+
+def check_distinct_strata(names: Sequence[str]) -> None:
+    """Reject stratum names that repeat, or differ only by case, Unicode form, or Cf characters."""
+    _check_distinct_names(names, kind="Stratum", unit="stratum")
 
 
 def strip_name_keys(mapping: Mapping[Any, Any]) -> dict[str, Any]:

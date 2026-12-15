@@ -45,6 +45,7 @@ from .table import (
     UsageOptionError,
     check_arm_name,
     check_distinct_arms,
+    check_distinct_strata,
     drop_blank_rows,
     is_binary_col,
     is_blank,
@@ -1174,6 +1175,10 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
     names, codes = _column_codes(table, variant_col)
     if not names:
         raise ValueError("Row-level input has no variant data.")
+    check_distinct_arms(names)
+    if stratum_col is not None:
+        s_names_check, _ = _column_codes(table, stratum_col)
+        check_distinct_strata(s_names_check)
     named = codes < len(names)
     named_rows, positions_by_variant = _group_rows(codes, named, len(names))
     is_control = _control_flags(
@@ -1586,6 +1591,10 @@ def _build_payload_from_row_level(
     names, codes = _column_codes(table, variant_col)
     if not names:
         raise ValueError("Row-level input has no variant data.")
+    check_distinct_arms(names)
+    if stratum_col is not None:
+        s_names_check, _ = _column_codes(table, stratum_col)
+        check_distinct_strata(s_names_check)
     named = codes < len(names)
     named_rows, positions_by_variant = _group_rows(codes, named, len(names))
     rows_by_variant = [named_rows[positions] for positions in positions_by_variant]
@@ -2159,6 +2168,8 @@ def _build_payload_from_aggregated(
                 variant_order.append(name)
             is_ctrl = to_bool(row.get(control_col)) if control_col else False
             strata_rows[s_name].append(_parse_variant_row(row, number, name, is_ctrl))
+        check_distinct_arms(variant_order)
+        check_distinct_strata(strata_order)
         if not control_col and variant_order:
             control = default_control(variant_order)
             for stratum_variants in strata_rows.values():
