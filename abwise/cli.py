@@ -1015,7 +1015,9 @@ def analyze(
         cuped_folds if cuped_folds is not None else config_payload.get("cuped_folds")
     )
 
-    def check_method_flags(effective_method: str, method_source: str) -> None:
+    def check_method_flags(
+        effective_method: str, method_source: str, strata_source: str | None
+    ) -> None:
         _validate_analyze_method_flags(
             effective_method=effective_method,
             method_source=method_source,
@@ -1042,13 +1044,14 @@ def analyze(
             relative_rope=relative_rope,
             non_inferiority_margin=non_inferiority_margin,
             primary_metric=primary_metric,
-            stratum_flag=_cli_stratum_flag(stratum_column, columns),
+            strata_source=strata_source,
         )
 
+    stratum_flag = _cli_stratum_flag(stratum_column, columns)
     if method is not None:
         # --method wins over the input and [tool.abwise], so a flag conflict with it exits 2
         # before reading the input could fail first.
-        check_method_flags(method, f"--method {method}")
+        check_method_flags(method, f"--method {method}", stratum_flag)
         if non_inferiority_margin is not None:
             from .parsing import non_inferiority_conflict
 
@@ -1056,7 +1059,7 @@ def analyze(
             conflict = non_inferiority_conflict(
                 method=method,
                 correction=correction or "bonferroni",
-                strata=_cli_stratum_flag(stratum_column, columns) is not None,
+                strata=stratum_flag,
                 rope=rope is not None or relative_rope is not None,
                 cli=True,
             )
@@ -1105,7 +1108,17 @@ def analyze(
     else:
         source = "stdin" if input_path == "-" else input_path
         method_source = f'"method": "{effective_method}" in the input {source}'
-    check_method_flags(effective_method, method_source)
+    strata_source: str | None = None
+    invocation_strata: str | None = None
+    if not input_payload.get("strata"):
+        pass
+    elif stratum_flag is not None:
+        strata_source = invocation_strata = stratum_flag
+    elif table_source is None:
+        strata_source = invocation_strata = "JSON 'strata'"
+    else:
+        strata_source = "strata from [tool.abwise]"
+    check_method_flags(effective_method, method_source, invocation_strata)
     config_quantile = config_payload.get("quantile")
     quantile_from_config = (
         quantile is None
@@ -1169,7 +1182,7 @@ def analyze(
         conflict = non_inferiority_conflict(
             method=effective_method,
             correction=str(input_payload.get("correction") or "bonferroni"),
-            strata=bool(input_payload.get("strata")),
+            strata=strata_source,
             rope=input_payload.get("rope") is not None
             or input_payload.get("relative_rope") is not None,
             cli=non_inferiority_margin is not None,
