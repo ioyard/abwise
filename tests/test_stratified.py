@@ -1505,5 +1505,40 @@ def test_stratified_total_variant_matching_every_stratum_is_rejected(tmp_path: P
     assert "Variant 'Total' equals the sum of the other variants" in result.output
 
 
+def test_malformed_stratum_visitors_returns_validation_error_not_type_error(tmp_path: Path) -> None:
+    payload = {
+        "method": "fixed",
+        "variants": [
+            {"name": "control", "visitors": 100, "conversions": 10, "is_control": True},
+            {"name": "treatment", "visitors": 100, "conversions": 12, "is_control": False},
+            {"name": "Total", "visitors": 200, "conversions": 22, "is_control": False},
+        ],
+        "strata": [
+            {
+                "name": "mobile",
+                "variants": [
+                    {"name": "control", "visitors": "50", "conversions": 5, "is_control": True},
+                    {"name": "treatment", "visitors": 50, "conversions": 6, "is_control": False},
+                    {"name": "Total", "visitors": 100, "conversions": 11, "is_control": False},
+                ],
+            },
+            {
+                "name": "desktop",
+                "variants": [
+                    {"name": "control", "visitors": 50, "conversions": 5, "is_control": True},
+                    {"name": "treatment", "visitors": 50, "conversions": 6, "is_control": False},
+                    {"name": "Total", "visitors": 100, "conversions": 11, "is_control": False},
+                ],
+            },
+        ],
+    }
+    path = tmp_path / "bad_stratum_visitors.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["analyze", str(path), "--no-config"])
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "visitors" in result.output
+
+
 if __name__ == "__main__":
     unittest.main()

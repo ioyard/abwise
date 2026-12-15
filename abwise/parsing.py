@@ -642,6 +642,12 @@ def _matrix_equals_sum(candidate: Any, others: list[Any]) -> bool:
 
 def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> bool:
     """True when ``candidate`` equals the arithmetic sum of ``others`` across active fields."""
+    if not _is_integer(candidate.visitors) or any(not _is_integer(v.visitors) for v in others):
+        return False
+    if not _is_integer(candidate.conversions) or any(
+        not _is_integer(v.conversions) for v in others
+    ):
+        return False
     if candidate.visitors != sum(v.visitors for v in others):
         return False
     if candidate.conversions != sum(v.conversions for v in others):
@@ -675,39 +681,53 @@ def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> 
             not all(_is_finite_number(x) for x in v.values) for v in others if v.values is not None
         ):
             return False
-        if not math.isclose(
-            sum(float(x) for x in candidate.values),
-            sum(sum(float(x) for x in v.values) for v in others if v.values is not None),
-            rel_tol=1e-6,
-            abs_tol=1e-9,
+        cand_sorted = sorted(float(x) for x in candidate.values)
+        other_sorted = sorted(float(x) for v in others if v.values is not None for x in v.values)
+        if len(cand_sorted) != len(other_sorted) or not all(
+            math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9)
+            for a, b in zip(cand_sorted, other_sorted, strict=True)
         ):
             return False
     return True
 
 
-def _reject_rollup_variants(
-    variants: list[VariantInput], strata: list[StratumInput] | None = None
-) -> None:
+def _reject_rollup_variants(inp: AnalysisInput) -> None:
     """Reject a grand-total/subtotal row parsed as a variant when >= 3 variants exist.
 
-    When ``strata`` are supplied, the rollup-named variant must equal the sum of the
-    other variants in every stratum (not just in pooled counts).
+    Requires the rollup-named variant to match the sum of the other variants across every
+    stratum (when stratified) and every secondary metric or statistical guardrail.
     """
+    variants = inp.variants
     if len(variants) < 3:
         return
-    stratum_maps = [{v.name: v for v in s.variants} for s in strata] if strata else None
+    extra_variant_groups: list[dict[str, VariantInput]] = []
+    if inp.strata:
+        for stratum in inp.strata:
+            if not isinstance(stratum.variants, list) or any(
+                not isinstance(v, VariantInput) for v in stratum.variants
+            ):
+                return
+            extra_variant_groups.append({v.name: v for v in stratum.variants})
+    for sub in (*inp.secondary_metrics, *inp.guardrails):
+        if sub.variants is None:
+            continue
+        if not isinstance(sub.variants, list) or any(
+            not isinstance(v, VariantInput) for v in sub.variants
+        ):
+            return
+        extra_variant_groups.append({v.name: v for v in sub.variants})
     for idx, candidate in enumerate(variants):
         if not _looks_like_rollup_name(candidate.name):
             continue
         others = [v for j, v in enumerate(variants) if j != idx]
         if not _variant_equals_sum(candidate, others):
             continue
-        if stratum_maps is not None:
+        if extra_variant_groups:
             names = [candidate.name, *(v.name for v in others)]
             if not all(
-                all(n in smap for n in names)
-                and _variant_equals_sum(smap[candidate.name], [smap[v.name] for v in others])
-                for smap in stratum_maps
+                all(n in group for n in names)
+                and _variant_equals_sum(group[candidate.name], [group[v.name] for v in others])
+                for group in extra_variant_groups
             ):
                 continue
         raise ValueError(
@@ -1674,7 +1694,7 @@ def validate_input(inp: AnalysisInput) -> None:
                 "(for example total clicks per visit instead of visits with at least one click)."
             )
 
-    _reject_rollup_variants(inp.variants, inp.strata)
+    _reject_rollup_variants(inp)
     resolve_expected_proportions(inp.variants, inp.expected_split)
 
     if not _is_finite_number(inp.alpha):

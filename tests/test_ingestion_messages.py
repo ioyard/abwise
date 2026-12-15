@@ -437,3 +437,60 @@ def test_multivariate_cuped_arm_named_all_with_distinct_covariates_is_not_reject
     p.write_text(json.dumps(payload), encoding="utf-8")
     result = CliRunner().invoke(cli, ["analyze", str(p), "--no-config"])
     assert result.exit_code == 0, result.output
+
+
+def test_quantile_arm_with_same_sum_but_different_values_is_not_rejected(tmp_path):
+    payload = {
+        "method": "fixed",
+        "primary_metric": "quantile",
+        "quantile": 0.5,
+        "expected_split": [0.25, 0.25, 0.5],
+        "variants": [
+            {"name": "control", "values": list(range(1, 11)), "is_control": True},
+            {"name": "basic", "values": list(range(11, 21)), "is_control": False},
+            {"name": "All features", "values": [*range(19), 39], "is_control": False},
+        ],
+    }
+    p = tmp_path / "quantile_all_features.json"
+    p.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["analyze", str(p), "--no-config"])
+    assert result.exit_code == 0, result.output
+
+
+def test_arm_named_all_with_distinct_secondary_metric_is_not_rejected(tmp_path):
+    payload = {
+        "method": "fixed",
+        "expected_split": [0.25, 0.25, 0.5],
+        "variants": [
+            {"name": "control", "visitors": 1000, "conversions": 100, "is_control": True},
+            {"name": "basic", "visitors": 1000, "conversions": 110, "is_control": False},
+            {"name": "All", "visitors": 2000, "conversions": 210, "is_control": False},
+        ],
+        "secondary_metrics": [
+            {
+                "name": "rev",
+                "metric": "arpu",
+                "variants": [
+                    {
+                        "name": "control",
+                        "revenue_sum": 5000.0,
+                        "revenue_sum_squares": 30000.0,
+                    },
+                    {
+                        "name": "basic",
+                        "revenue_sum": 6000.0,
+                        "revenue_sum_squares": 40000.0,
+                    },
+                    {
+                        "name": "All",
+                        "revenue_sum": 14000.0,
+                        "revenue_sum_squares": 120000.0,
+                    },
+                ],
+            }
+        ],
+    }
+    p = tmp_path / "secondary_all.json"
+    p.write_text(json.dumps(payload), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["analyze", str(p), "--no-config"])
+    assert result.exit_code == 0, result.output
