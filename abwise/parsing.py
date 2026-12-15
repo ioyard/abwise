@@ -274,6 +274,25 @@ def parse_payload(payload: dict) -> AnalysisInput:
 # Variant fields only row-level connectors set: raw sums cannot resolve them far from zero.
 _ROW_ONLY_FIELDS = ("revenue_centred_ss", "ratio_centred_sums")
 
+_CUPED_FIELDS = (
+    "covariate_sum",
+    "covariate_sum_squares",
+    "outcome_covariate_sum",
+    "covariate_sums",
+    "covariate_gram",
+    "outcome_covariate_sums",
+)
+
+
+def _reject_submetric_cuped_fields(fields_present: list[str], label: str, v_name: str) -> None:
+    if not fields_present:
+        return
+    joined = ", ".join(repr(k) for k in fields_present)
+    raise ValueError(
+        f"{label} ({v_name!r}): CUPED covariate fields are not supported on "
+        f"secondary metrics or guardrails ({joined})."
+    )
+
 
 def _where(path: str, row: Any) -> str:
     name = row.get("name") if isinstance(row, dict) else None
@@ -333,6 +352,7 @@ def _parse_submetric_variants(
                 f"{label} contains unknown variant(s): {name}. "
                 f"Expected: {', '.join(primary_by_name)}."
             )
+        _reject_submetric_cuped_fields([k for k in _CUPED_FIELDS if k in row_copy], label, name)
         if row_copy.get("visitors") is None:
             count = _quantile_count(row_copy) if metric == "quantile" else None
             row_copy["visitors"] = primary.visitors if count is None else count
@@ -1450,6 +1470,12 @@ def _resolve_submetric_variants(
 
     sub_by_name = {v.name: v for v in sub_variants}
     ordered = [replace(sub_by_name[p.name], is_control=p.is_control) for p in primary_variants]
+    for variant in ordered:
+        _reject_submetric_cuped_fields(
+            [k for k in _CUPED_FIELDS if getattr(variant, k) is not None],
+            label,
+            variant.name,
+        )
     _validate_variant_metrics(ordered, metric, label)
     return ordered, *_split_arms(ordered)
 

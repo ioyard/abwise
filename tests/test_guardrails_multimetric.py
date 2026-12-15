@@ -2,6 +2,7 @@ import math
 import unittest
 
 from abwise.engine import analyze, parse_payload
+from abwise.models import AnalysisInput, GuardrailInput, SecondaryMetricInput, VariantInput
 
 
 def bayes_only(method, **settings):
@@ -444,6 +445,207 @@ class GuardrailAndSecondaryValidationTests(unittest.TestCase):
             ]
             with self.assertRaisesRegex(ValueError, "max_relative_change"):
                 analyze(parse_payload(payload))
+
+    def test_secondary_metric_rejects_scalar_cuped_fields_json(self):
+        # Exact issue #518 repro: secondary metric with scalar CUPED moments.
+        payload = self._base()
+        payload["secondary_metrics"] = [
+            {
+                "name": "revenue",
+                "metric": "arpu",
+                "variants": [
+                    {
+                        "name": "control",
+                        "revenue_sum": 5000.0,
+                        "revenue_sum_squares": 60000.0,
+                        "covariate_sum": 4000.0,
+                        "covariate_sum_squares": 40000.0,
+                        "outcome_covariate_sum": 35000.0,
+                    },
+                    {
+                        "name": "v1",
+                        "revenue_sum": 5300.0,
+                        "revenue_sum_squares": 64000.0,
+                        "covariate_sum": 4000.0,
+                        "covariate_sum_squares": 40000.0,
+                        "outcome_covariate_sum": 36000.0,
+                    },
+                ],
+            }
+        ]
+        with self.assertRaises(ValueError) as ctx:
+            parse_payload(payload)
+        msg = str(ctx.exception)
+        self.assertIn("Secondary metric 'revenue'", msg)
+        self.assertIn("'control'", msg)
+        self.assertIn("covariate_sum", msg)
+
+    def test_guardrail_rejects_scalar_cuped_fields_json(self):
+        payload = self._base()
+        payload["guardrails"] = [
+            {
+                "name": "revenue_guard",
+                "metric": "arpu",
+                "direction": "increase",
+                "max_relative_change": 0.05,
+                "variants": [
+                    {
+                        "name": "control",
+                        "revenue_sum": 5000.0,
+                        "revenue_sum_squares": 60000.0,
+                    },
+                    {
+                        "name": "v1",
+                        "revenue_sum": 5100.0,
+                        "revenue_sum_squares": 61000.0,
+                        "covariate_sum": 4000.0,
+                        "covariate_sum_squares": 40000.0,
+                        "outcome_covariate_sum": 35000.0,
+                    },
+                ],
+            }
+        ]
+        with self.assertRaises(ValueError) as ctx:
+            parse_payload(payload)
+        msg = str(ctx.exception)
+        self.assertIn("Guardrail 'revenue_guard'", msg)
+        self.assertIn("'v1'", msg)
+        self.assertIn("covariate_sum", msg)
+
+    def test_submetrics_reject_multivariate_and_null_cuped_fields_json(self):
+        multi_fields = {
+            "covariate_sums": [4000.0, 2000.0],
+            "covariate_gram": [[40000.0, 9000.0], [9000.0, 10000.0]],
+            "outcome_covariate_sums": [35000.0, 12000.0],
+        }
+        for section, extra_entry, expected_label in (
+            (
+                "secondary_metrics",
+                {"name": "rev_sec", "metric": "arpu"},
+                "Secondary metric 'rev_sec'",
+            ),
+            (
+                "guardrails",
+                {
+                    "name": "rev_gr",
+                    "metric": "arpu",
+                    "direction": "increase",
+                    "max_relative_change": 0.05,
+                },
+                "Guardrail 'rev_gr'",
+            ),
+        ):
+            for cuped_patch, expected_field in (
+                (multi_fields, "covariate_sums"),
+                ({"covariate_sum": None}, "covariate_sum"),
+                ({"covariate_gram": None}, "covariate_gram"),
+            ):
+                payload = self._base()
+                payload[section] = [
+                    {
+                        **extra_entry,
+                        "variants": [
+                            {
+                                "name": "control",
+                                "revenue_sum": 5000.0,
+                                "revenue_sum_squares": 60000.0,
+                                **cuped_patch,
+                            },
+                            {
+                                "name": "v1",
+                                "revenue_sum": 5300.0,
+                                "revenue_sum_squares": 64000.0,
+                            },
+                        ],
+                    }
+                ]
+                with self.assertRaises(ValueError) as ctx:
+                    parse_payload(payload)
+                msg = str(ctx.exception)
+                self.assertIn(expected_label, msg)
+                self.assertIn("'control'", msg)
+                self.assertIn(expected_field, msg)
+
+    def test_python_api_rejects_submetric_cuped_fields(self):
+        primary = [
+            VariantInput(name="control", visitors=1000, conversions=100, is_control=True),
+            VariantInput(name="v1", visitors=1000, conversions=120, is_control=False),
+        ]
+        # Secondary metric with scalar CUPED field
+        sec_inp = AnalysisInput(
+            experiment_name="py_sec_cuped",
+            method="fixed",
+            variants=primary,
+            secondary_metrics=[
+                SecondaryMetricInput(
+                    name="revenue",
+                    metric="arpu",
+                    variants=[
+                        VariantInput(
+                            name="control",
+                            visitors=1000,
+                            revenue_sum=5000.0,
+                            revenue_sum_squares=60000.0,
+                            covariate_sum=4000.0,
+                            is_control=True,
+                        ),
+                        VariantInput(
+                            name="v1",
+                            visitors=1000,
+                            revenue_sum=5300.0,
+                            revenue_sum_squares=64000.0,
+                            is_control=False,
+                        ),
+                    ],
+                )
+            ],
+        )
+        with self.assertRaises(ValueError) as ctx:
+            analyze(sec_inp)
+        msg = str(ctx.exception)
+        self.assertIn("Secondary metric 'revenue'", msg)
+        self.assertIn("'control'", msg)
+        self.assertIn("covariate_sum", msg)
+
+        # Statistical guardrail with multivariate CUPED field
+        gr_inp = AnalysisInput(
+            experiment_name="py_gr_cuped",
+            method="fixed",
+            variants=primary,
+            guardrails=[
+                GuardrailInput(
+                    name="rev_guard",
+                    metric="arpu",
+                    direction="increase",
+                    max_relative_change=0.05,
+                    variants=[
+                        VariantInput(
+                            name="control",
+                            visitors=1000,
+                            revenue_sum=5000.0,
+                            revenue_sum_squares=60000.0,
+                            is_control=True,
+                        ),
+                        VariantInput(
+                            name="v1",
+                            visitors=1000,
+                            revenue_sum=5300.0,
+                            revenue_sum_squares=64000.0,
+                            covariate_sums=[4000.0, 2000.0],
+                            covariate_gram=[[40000.0, 9000.0], [9000.0, 10000.0]],
+                            outcome_covariate_sums=[35000.0, 12000.0],
+                            is_control=False,
+                        ),
+                    ],
+                )
+            ],
+        )
+        with self.assertRaises(ValueError) as ctx:
+            analyze(gr_inp)
+        msg = str(ctx.exception)
+        self.assertIn("Guardrail 'rev_guard'", msg)
+        self.assertIn("'v1'", msg)
+        self.assertIn("covariate_sums", msg)
 
 
 if __name__ == "__main__":
