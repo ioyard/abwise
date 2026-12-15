@@ -60,7 +60,7 @@ def _fmt_float(value: float | None, digits: int = 6) -> str:
 def _fmt_evidence(evidence: DecisionEvidence) -> str:
     """Name the kind of number, so a p-value is never read as a probability of being right."""
     if evidence.value is None:
-        return f"`{evidence.kind}` (decided by a guardrail or unit check, not a statistic)"
+        return f"`{evidence.kind}` (decided by a rule, not a statistic; the rationale names it)"
     return f"`{evidence.kind}` = {_fmt_float(evidence.value, 4)}"
 
 
@@ -660,6 +660,10 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
     if other_losers:
         names = ", ".join(f"`{name}`" for name in other_losers)
         loser_note = f" Note: {names} performed significantly worse than `{focal.control}`."
+
+    if focal.significant is None:
+        reason = focal.null_reason or "its test statistics are unavailable"
+        return f"- **Evidence**: No statistical test for `{focal.treatment}`: {reason}.{loser_note}"
 
     mc = result.analysis_settings.multiple_comparisons
     n_comp = mc.get("n_comparisons", len(result.comparisons))
