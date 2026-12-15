@@ -338,6 +338,10 @@ _ANALYZE_FLAG_KEYS = (
 )
 
 
+_CONFIG_ONLY_ANALYZE_KEYS = frozenset({"secondary_correction", "secondary_metrics"})
+_ANALYZE_CONFIG_KEYS = (*_ANALYZE_FLAG_KEYS, "secondary_correction", "secondary_metrics")
+
+
 def config_error_message(
     message: str,
     *,
@@ -345,7 +349,7 @@ def config_error_message(
     flags: dict[str, Any],
     config_source: str | None,
     merged_input: dict[str, Any] | None = None,
-    keys: Sequence[str] = _ANALYZE_FLAG_KEYS,
+    keys: Sequence[str] = _ANALYZE_CONFIG_KEYS,
 ) -> str | None:
     blamed = []
     for key in keys:
@@ -353,19 +357,28 @@ def config_error_message(
             continue
         if merged_input is not None and merged_input.get(key) != config[key]:
             continue
-        flag = re.escape("--" + key.replace("_", "-"))
-        named = re.sub(rf"(?<![\w-]){flag}(?![\w-])", key, message)
+        if key in _CONFIG_ONLY_ANALYZE_KEYS:
+            named = message
+        else:
+            flag = re.escape("--" + key.replace("_", "-"))
+            named = re.sub(rf"(?<![\w-]){flag}(?![\w-])", key, message)
         if re.search(rf"(?<![\w-]){key}(?![\w-])", named):
             message = named
             blamed.append(key)
     if not blamed:
         return None
     keys_named = " and ".join(blamed)
-    flags_hint = " or ".join("--" + key.replace("_", "-") for key in blamed)
+    flag_keys = [key for key in blamed if key not in _CONFIG_ONLY_ANALYZE_KEYS]
     verb, pronoun = ("is", "it") if len(blamed) == 1 else ("are", "them")
+    if flag_keys:
+        flags_hint = " or ".join("--" + key.replace("_", "-") for key in flag_keys)
+        return (
+            f"{message} This {keys_named} {verb} set in [tool.abwise] in {config_source}: fix "
+            f"{pronoun} there, override {pronoun} with {flags_hint}, or pass --no-config."
+        )
     return (
         f"{message} This {keys_named} {verb} set in [tool.abwise] in {config_source}: fix "
-        f"{pronoun} there, override {pronoun} with {flags_hint}, or pass --no-config."
+        f"{pronoun} there, or pass --no-config."
     )
 
 
@@ -642,7 +655,7 @@ def _drop_unused_method_settings(
         # Only sequential mode has the e-values e-BH needs; Bayesian mode takes no correction.
         if method == "bayesian" or settings.get("correction") == "ebh":
             unused.add("correction")
-        if method == "bayesian":
+        if method in ("bayesian", "group-sequential"):
             unused.add("secondary_correction")
         if method == "group-sequential" and settings.get("correction") in ("holm", "bh"):
             unused.add("correction")

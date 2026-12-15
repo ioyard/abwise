@@ -347,5 +347,177 @@ class PlanningConfigSourceTests(unittest.TestCase):
                     self.assertIsNone(self.plan(command)["config_source"])
 
 
+class TabularSecondaryMetricsConfigTests(unittest.TestCase):
+    """[tool.abwise] secondary_metrics and secondary_correction apply to CSV/XLSX like JSON (#552)."""
+
+    CONFIG = """\
+[tool.abwise]
+method = "fixed"
+secondary_correction = "bh"
+
+[[tool.abwise.secondary_metrics]]
+name = "signup_rate"
+metric = "conversion_rate"
+variants = [
+  { name = "control", visitors = 1000, conversions = 100 },
+  { name = "treatment", visitors = 1000, conversions = 140 },
+]
+
+[[tool.abwise.secondary_metrics]]
+name = "checkout_rate"
+metric = "conversion_rate"
+variants = [
+  { name = "control", visitors = 1000, conversions = 200 },
+  { name = "treatment", visitors = 1000, conversions = 205 },
+]
+"""
+
+    CSV_AGG = "variant,visitors,conversions\ncontrol,1000,40\ntreatment,1000,52\n"
+    CSV_STRATIFIED = (
+        "variant,stratum,visitors,conversions\n"
+        "control,us,500,20\n"
+        "treatment,us,500,26\n"
+        "control,eu,500,20\n"
+        "treatment,eu,500,26\n"
+    )
+    JSON_AGG = {
+        "variants": [
+            {"name": "control", "visitors": 1000, "conversions": 40, "is_control": True},
+            {"name": "treatment", "visitors": 1000, "conversions": 52, "is_control": False},
+        ]
+    }
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name).resolve()
+        (self.dir / "pyproject.toml").write_text(self.CONFIG, encoding="utf-8")
+        (self.dir / "in.csv").write_text(self.CSV_AGG, encoding="utf-8")
+        (self.dir / "in.json").write_text(json.dumps(self.JSON_AGG), encoding="utf-8")
+
+    def invoke(self, *args, input_text=None):
+        with chdir(self.dir):
+            return CliRunner().invoke(cli, ["analyze", *args], input=input_text)
+
+    def test_aggregated_csv_matches_json_secondary_metrics_and_correction(self):
+        json_res = self.invoke("in.json")
+        csv_res = self.invoke("in.csv")
+        self.assertEqual(json_res.exit_code, 0, json_res.output)
+        self.assertEqual(csv_res.exit_code, 0, csv_res.output)
+        json_out = json.loads(json_res.stdout)
+        csv_out = json.loads(csv_res.stdout)
+        self.assertEqual(len(csv_out["secondary_metrics"]), 2)
+        self.assertEqual(csv_out["secondary_metrics"], json_out["secondary_metrics"])
+        self.assertEqual(
+            csv_out["analysis_settings"]["multiple_comparisons"]["secondary_metrics"],
+            json_out["analysis_settings"]["multiple_comparisons"]["secondary_metrics"],
+        )
+        self.assertEqual(
+            csv_out["analysis_settings"]["multiple_comparisons"]["secondary_metrics"]["correction"],
+            "bh",
+        )
+
+    def test_xlsx_matches_json_secondary_metrics_and_correction(self):
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["variant", "visitors", "conversions"])
+        ws.append(["control", 1000, 40])
+        ws.append(["treatment", 1000, 52])
+        xlsx_path = self.dir / "in.xlsx"
+        wb.save(xlsx_path)
+
+        json_out = json.loads(self.invoke("in.json").stdout)
+        xlsx_res = self.invoke("in.xlsx")
+        self.assertEqual(xlsx_res.exit_code, 0, xlsx_res.output)
+        xlsx_out = json.loads(xlsx_res.stdout)
+        self.assertEqual(xlsx_out["secondary_metrics"], json_out["secondary_metrics"])
+        self.assertEqual(
+            xlsx_out["analysis_settings"]["multiple_comparisons"]["secondary_metrics"],
+            json_out["analysis_settings"]["multiple_comparisons"]["secondary_metrics"],
+        )
+
+    def test_row_level_stdin_and_stratified_csv_apply_configured_secondary_metrics(self):
+        json_out = json.loads(self.invoke("in.json").stdout)
+
+        rows_lines = ["variant,converted"]
+        rows_lines.extend(["control,1"] * 40 + ["control,0"] * 960)
+        rows_lines.extend(["treatment,1"] * 52 + ["treatment,0"] * 948)
+        (self.dir / "rows.csv").write_text("\n".join(rows_lines) + "\n", encoding="utf-8")
+        (self.dir / "strat.csv").write_text(self.CSV_STRATIFIED, encoding="utf-8")
+
+        cases = (
+            ("row-level", ("rows.csv",), None),
+            ("stdin-csv", ("-",), self.CSV_AGG),
+            ("stratified", ("strat.csv", "--stratum-column", "stratum"), None),
+        )
+        for label, args, stdin in cases:
+            with self.subTest(case=label):
+                res = self.invoke(*args, input_text=stdin)
+                self.assertEqual(res.exit_code, 0, res.output)
+                out = json.loads(res.stdout)
+                self.assertEqual(out["secondary_metrics"], json_out["secondary_metrics"])
+                self.assertEqual(
+                    out["analysis_settings"]["multiple_comparisons"]["secondary_metrics"],
+                    json_out["analysis_settings"]["multiple_comparisons"]["secondary_metrics"],
+                )
+
+    def test_bayesian_override_on_csv_ignores_secondary_correction_and_keeps_secondary_metrics(
+        self,
+    ):
+        res = self.invoke(
+            "in.csv", "--method", "bayesian", "--samples", "2000", "--random-seed", "7"
+        )
+        self.assertEqual(res.exit_code, 0, res.output)
+        out = json.loads(res.stdout)
+        self.assertEqual(len(out["secondary_metrics"]), 2)
+        self.assertNotIn("secondary_metrics", out["analysis_settings"]["multiple_comparisons"])
+
+    def test_invalid_secondary_correction_and_metrics_in_config_blame_pyproject(self):
+        path = self.dir / "pyproject.toml"
+        cases = (
+            (
+                'secondary_correction = "holm"',
+                "secondary_correction",
+                "secondary_correction must be one of: per_metric, bh",
+                "--secondary-correction",
+            ),
+            (
+                "secondary_metrics = [1]",
+                "secondary_metrics",
+                "Each secondary_metrics entry must be a JSON object",
+                "--secondary-metrics",
+            ),
+        )
+        for line, key, expected_msg, nonexistent_flag in cases:
+            for src in ("in.csv", "in.json"):
+                with self.subTest(key=key, src=src):
+                    path.write_text(f'[tool.abwise]\nmethod = "fixed"\n{line}\n', encoding="utf-8")
+                    res = self.invoke(src)
+                    self.assertEqual(res.exit_code, 1, res.output)
+                    self.assertIn(expected_msg, res.stderr)
+                    self.assertIn(f"This {key} is set in [tool.abwise] in {path}", res.stderr)
+                    self.assertIn("--no-config", res.stderr)
+                    self.assertNotIn(nonexistent_flag, res.stderr)
+
+    def test_group_sequential_ignores_config_secondary_correction_without_secondary_metrics(self):
+        path = self.dir / "pyproject.toml"
+        path.write_text('[tool.abwise]\nsecondary_correction = "bh"\n', encoding="utf-8")
+        state_file = self.dir / "gs_state.json"
+        res = self.invoke(
+            "in.csv",
+            "--method",
+            "group-sequential",
+            "--state",
+            str(state_file),
+            "--max-n-total",
+            "4000",
+        )
+        self.assertEqual(res.exit_code, 0, res.output)
+        out = json.loads(res.stdout)
+        self.assertNotIn("secondary_metrics", out["analysis_settings"]["multiple_comparisons"])
+
+
 if __name__ == "__main__":
     unittest.main()
