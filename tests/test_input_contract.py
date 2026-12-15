@@ -505,3 +505,27 @@ def test_malformed_interpretation_metadata_is_rejected_by_name(interpretation, n
     assert result.exit_code == 1, result.output
     assert "Traceback" not in result.output
     assert named in result.stderr
+
+
+@pytest.mark.parametrize("section", ("guardrails", "secondary_metrics"))
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("covariate_sum", 100.0),
+        ("covariate_sum", None),
+        ("covariate_sum_squares", 1000.0),
+        ("outcome_covariate_sum", 500.0),
+        ("covariate_sums", [100.0]),
+        ("covariate_sums", None),
+        ("covariate_gram", [[1000.0]]),
+        ("outcome_covariate_sums", [500.0]),
+    ],
+)
+def test_submetric_cuped_fields_rejected_by_schema_and_cli(section, field, value):
+    payload = _sequential_guardrails()
+    payload[section][0]["variants"][0][field] = value
+    assert validate_json_schema(payload, SCHEMA) != []
+    result = _analyze(payload)
+    assert result.exit_code == 1, result.output
+    assert "Traceback" not in result.output
+    assert field in result.stderr
