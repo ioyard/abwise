@@ -138,3 +138,30 @@ def test_unit_first_export_with_extra_columns_suggests_the_row_level_mapping(tmp
     assert "visitors=" not in failed.output
     assert suggested_columns(failed.output) == want
     assert analyze(str(path), "--columns", want).exit_code == 0
+
+
+WAREHOUSE_MAPPING = (
+    "variant=variant_name,visitors=exposed_users,conversions=converters,"
+    "revenue_sum=revenue_sum,revenue_sum_squares=revenue_sum_squares,is_control=is_control"
+)
+
+
+def test_wide_aggregated_export_leads_with_the_aggregated_mapping():
+    path = "examples/warehouse_export.csv"
+    failed = analyze(path)
+    assert failed.exit_code == 1, failed.output
+    message = failed.output.split("Error: ", 1)[1]
+    assert message.split(": ", 1)[1].startswith(LEAD), failed.output
+    assert "Delete the column" not in failed.output
+    assert "combine rows" not in failed.output
+    assert suggested_columns(failed.output) == WAREHOUSE_MAPPING
+    assert analyze(path, "--columns", WAREHOUSE_MAPPING).exit_code == 0
+
+
+def test_stray_column_headed_like_the_variant_is_not_to_be_deleted(tmp_path):
+    path = tmp_path / "export.csv"
+    path.write_text("experiment,converted,arm\nx,0,control\nx,1,control\nx,1,b\nx,0,b\n")
+    failed = analyze(str(path))
+    assert failed.exit_code == 1, failed.output
+    assert "Delete the column" not in failed.output
+    assert "column 3 ('arm')" in failed.output

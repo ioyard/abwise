@@ -1018,6 +1018,8 @@ def detect_input_shape(
             )
         return "aggregated"
 
+    if stratum_col is None:
+        _reject_misread_aggregated_export(table, variant_col)
     cov_cols = (
         [] if covariate_column is None else _resolve_covariate_columns(cols, covariate_column)
     )
@@ -1042,13 +1044,18 @@ def detect_input_shape(
         )
     hint = _numeric_names_hint(names, variant_col)
     # Numeric names mean the columns are out of order, so a text column is not the stray one.
-    stray = [] if hint else _stray_columns(table, data_cols[2:])
+    stray = {} if hint else _stray_columns(table, data_cols[2:])
     if stray:
+        named_variant = any(_suggested_role(col) == "variant" for col in stray)
         raise ValueError(
             f"Variant name(s) {', '.join(_repeated_names(table))} appear in more than one row, "
             "so this is row-level input (name, outcome [, is_control]), but "
-            f"{' and '.join(stray)}, which is neither an outcome nor is_control. Delete the "
-            "column." + _mapping_hint(list(table.columns))
+            f"{' and '.join(stray.values())}, which is neither an outcome nor is_control."
+            + (
+                _mapping_hint(list(table.columns), lead=" Map the columns by header instead:")
+                if named_variant
+                else " Delete the column." + _mapping_hint(list(table.columns))
+            )
         )
     ratio_hint = (
         "If each row is one randomized unit with a numerator and a denominator, pass "
@@ -1068,10 +1075,24 @@ def detect_input_shape(
     )
 
 
-def _stray_columns(table: Table, cols: Sequence[str]) -> list[str]:
+def _reject_misread_aggregated_export(table: Table, variant_col: str) -> None:
+    headers = list(table.columns)
+    mapping = _suggested_mapping(headers)
+    if mapping is None or "visitors" not in mapping or mapping["variant"] == variant_col:
+        return
+    raise ValueError(
+        f"Columns without --columns are read by position, so column 1 ('{variant_col}') was "
+        f"read as the variant name, and its value(s) {', '.join(_repeated_names(table))} "
+        f"repeat across rows. The headers name an aggregated table with the arms in column "
+        f"{headers.index(mapping['variant']) + 1} ('{mapping['variant']}'); map the columns "
+        f"by header instead:\n  --columns {_columns_value(mapping)}"
+    )
+
+
+def _stray_columns(table: Table, cols: Sequence[str]) -> dict[str, str]:
     """Describe each of ``cols`` that has no header or holds text, so no value can be read."""
     order = list(table.columns)
-    notes = []
+    notes: dict[str, str] = {}
     for col in cols:
         column = table.columns[col]
         values = column.distinct if isinstance(column, Factor) else []
@@ -1079,7 +1100,7 @@ def _stray_columns(table: Table, cols: Sequence[str]) -> list[str]:
         if text is None and col.strip():
             continue
         where = f"column {order.index(col) + 1} " + (f"('{col}')" if col.strip() else "(no header)")
-        notes.append(where + ("" if text is None else f" holds text such as {str(text)!r}"))
+        notes[col] = where + ("" if text is None else f" holds text such as {str(text)!r}")
     return notes
 
 
@@ -2661,36 +2682,56 @@ def build_payload_from_rows(
     return payload
 
 
-# Common row-level export headers, compared with case, spaces, hyphens and underscores removed.
-# (An aggregated export with named headers is caught by _check_positional_arpu_headers.)
 _SUGGESTED_ROLES: dict[str, str] = {
     **dict.fromkeys(
         ("unit", "unitid", "user", "userid", "visitorid", "customerid", "accountid", "sessionid"),
         "unit",
     ),
-    **dict.fromkeys(("variant", "variation", "arm", "group", "bucket", "name"), "variant"),
+    **dict.fromkeys(
+        ("variant", "variantname", "variation", "arm", "group", "bucket", "name"), "variant"
+    ),
     **dict.fromkeys(
         ("outcome", "converted", "conversion", "revenue", "purchased", "clicked", "value"),
         "outcome",
     ),
+    **dict.fromkeys(("visitors", "users", "exposedusers"), "visitors"),
+    **dict.fromkeys(("conversions", "converters"), "conversions"),
+    "revenuesum": "revenue_sum",
+    "revenuesumsquares": "revenue_sum_squares",
+    "iscontrol": "is_control",
 }
-_SUGGESTED_LAYOUTS = ({"variant", "outcome"}, {"unit", "variant", "outcome"})
+_OPTIONAL_LAYOUT_ROLES = {"is_control"}
+_ROW_LEVEL_LAYOUTS = ({"variant", "outcome"}, {"unit", "variant", "outcome"})
+_AGGREGATED_LAYOUTS = (
+    {"variant", "visitors", "conversions"},
+    {"variant", "visitors", "revenue_sum", "revenue_sum_squares"},
+    {"variant", "visitors", "conversions", "revenue_sum", "revenue_sum_squares"},
+)
 
 
 def _suggested_role(header: str) -> str | None:
     return _SUGGESTED_ROLES.get(re.sub(r"[\s_\-]+", "", header.lower()))
 
 
-def _suggested_columns(headers: Sequence[str]) -> str | None:
-    """A ``--columns`` value mapping ``headers`` by name, if they name one whole layout."""
-    first: dict[str, str] = {}
+def _suggested_mapping(headers: Sequence[str]) -> dict[str, str] | None:
+    mapping: dict[str, str] = {}
     for header in headers:
         role = _suggested_role(header)
         if role is not None:
-            first.setdefault(role, header)
-    if set(first) not in _SUGGESTED_LAYOUTS:
+            mapping.setdefault(role, header)
+    if set(mapping) - _OPTIONAL_LAYOUT_ROLES not in (*_ROW_LEVEL_LAYOUTS, *_AGGREGATED_LAYOUTS):
         return None
-    return shlex.quote(",".join(f"{role}={header}" for role, header in first.items()))
+    return mapping
+
+
+def _columns_value(mapping: dict[str, str]) -> str:
+    return shlex.quote(",".join(f"{role}={header}" for role, header in mapping.items()))
+
+
+def _suggested_columns(headers: Sequence[str]) -> str | None:
+    """A ``--columns`` value mapping ``headers`` by name, if they name one whole layout."""
+    mapping = _suggested_mapping(headers)
+    return None if mapping is None else _columns_value(mapping)
 
 
 def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:
@@ -2704,12 +2745,12 @@ def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:
     )
 
 
-def _mapping_hint(headers: Sequence[str]) -> str:
+def _mapping_hint(headers: Sequence[str], lead: str = " Or map the columns by header:") -> str:
     """The --columns mapping the header names, else the general positional hint."""
     columns = _suggested_columns(headers)
     if columns is None:
         return _POSITIONAL_HINT
-    return f" Or map the columns by header:\n  --columns {columns}"
+    return f"{lead}\n  --columns {columns}"
 
 
 def _positional_number_error(headers: Sequence[str], exc: _NotANumberCell) -> str:
