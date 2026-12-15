@@ -749,7 +749,10 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 interaction_detected = True
 
         else:
-            # Bayesian pairwise interaction contrasts
+            # Bayesian pairwise interaction contrasts: reported intervals stay at (1 - alpha),
+            # while the interaction flag uses the Bonferroni-adjusted level (1 - alpha / m) across
+            # the m tested stratum pairs so adding strata does not inflate null false positives.
+            flag_alpha = inp.alpha / len(tested_pairs) if tested_pairs else inp.alpha
             for a, b in tested_pairs:
                 lift_a, lift_b = lifts[a], lifts[b]
                 contrast_val = lift_b - lift_a
@@ -757,6 +760,15 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 se_val = float(np.std(delta_draws, ddof=1)) if delta_draws.size > 1 else 0.0
                 prob_pos = float(np.mean(delta_draws > 0.0))
                 ci_low, ci_high = np.quantile(delta_draws, [inp.alpha / 2.0, 1.0 - inp.alpha / 2.0])
+                if not interaction_detected and (ci_low > 0.0 or ci_high < 0.0):
+                    if len(tested_pairs) == 1:
+                        interaction_detected = True
+                    else:
+                        flag_low, flag_high = np.quantile(
+                            delta_draws, [flag_alpha / 2.0, 1.0 - flag_alpha / 2.0]
+                        )
+                        if flag_low > 0.0 or flag_high < 0.0:
+                            interaction_detected = True
                 tested.append(
                     InteractionContrast(
                         stratum_a=inp.strata[a].name,
@@ -770,13 +782,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                         ci_high=float(ci_high),
                     )
                 )
-            if any(
-                c.ci_low is not None
-                and c.ci_high is not None
-                and (c.ci_low > 0.0 or c.ci_high < 0.0)
-                for c in tested
-            ):
-                interaction_detected = True
 
         tested_by_pair = dict(zip(tested_pairs, tested, strict=True))
         contrasts = [
