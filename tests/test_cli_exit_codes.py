@@ -107,6 +107,27 @@ def test_input_path_that_is_a_directory_is_a_usage_error(args: list[str], tmp_pa
     assert "Traceback" not in result.output
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["analyze", "{missing}", "--method", "fixed"],
+        ["analyze", "--input", "{missing}", "--method", "fixed"],
+        ["did", "{missing}"],
+        ["did", "--input", "{missing}"],
+        ["srm", "--input", "{missing}"],
+        ["duration", "--method", "fixed", "--input", "{missing}"],
+    ],
+    ids=["analyze", "analyze-input", "did", "did-input", "srm", "duration"],
+)
+def test_missing_input_file_is_a_usage_error(args: list[str], tmp_path: Path) -> None:
+    missing = tmp_path / "nonexist.csv"
+    result = invoke([str(missing) if a == "{missing}" else a for a in args])
+    assert result.exit_code == 2, result.output
+    # Click shortens and escapes long Windows paths, so match the file name.
+    assert "nonexist.csv' does not exist." in result.output
+    assert "Traceback" not in result.output
+
+
 GEO_PANEL = str(Path(__file__).resolve().parents[1] / "examples" / "geo_panel.csv")
 
 
