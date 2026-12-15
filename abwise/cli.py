@@ -43,6 +43,7 @@ from .cli_config import (
     _parse_prior_nig_option,
     _parse_rope_option,
     _quantile_decision_error,
+    _read_reason,
     _read_stdin,
     _reject_aa_under_group_sequential,
     _require_input,
@@ -1080,9 +1081,11 @@ def analyze(
         )
     except UsageOptionError as exc:
         raise click.UsageError(blame(str(exc)) or str(exc)) from exc
-    except (ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         source = "stdin" if input_path == "-" else input_path
-        raise click.ClickException(blame(str(exc)) or f"Could not read {source}: {exc}") from exc
+        raise click.ClickException(
+            blame(str(exc)) or f"Could not read {source}: {_read_reason(exc)}"
+        ) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 
@@ -1358,9 +1361,9 @@ def srm(
     if input_path is not None:
         try:
             request = build_srm_request_from_dict(load_srm_json(input_path))
-        except ValueError as exc:  # includes json.JSONDecodeError
+        except (OSError, ValueError) as exc:
             source = "stdin" if input_path == "-" else input_path
-            raise click.ClickException(f"Could not read {source}: {exc}") from exc
+            raise click.ClickException(f"Could not read {source}: {_read_reason(exc)}") from exc
         except MemoryError as exc:
             raise click.ClickException(_SRM_OUT_OF_MEMORY) from exc
         counts = request["visitors"]

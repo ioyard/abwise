@@ -463,6 +463,10 @@ def _first_line_if_not_json_at_all(raw: str) -> str | None:
     return head.partition("\n")[0]
 
 
+def _read_reason(exc: Exception) -> object:
+    return exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+
+
 def loads_json_input(raw: str) -> Any:
     """``loads_json`` for an input table, naming CSV that was read as JSON as such."""
     try:
