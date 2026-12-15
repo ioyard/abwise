@@ -572,8 +572,8 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
             "minLength": 1,
             "description": (
                 "Variant identifier, unique across variants. Surrounding whitespace is "
-                "stripped; names differing only by case or Unicode form, or containing "
-                "control characters, are rejected."
+                "stripped; names differing only by case, Unicode form, or invisible format "
+                "characters (Cf), or containing control characters, are rejected."
             ),
         },
         "visitors": {
@@ -1248,7 +1248,10 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "name": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Stratum identifier (unique across strata).",
+                        "description": (
+                            "Stratum identifier, unique across strata. Names differing only by "
+                            "case, Unicode form, or invisible format characters (Cf) are rejected."
+                        ),
                     },
                     "variants": {
                         "type": "array",
@@ -3228,7 +3231,8 @@ def build_srm_input_schema() -> dict[str, Any]:
                     "Visitors per arm: counts in assignment order, or an object mapping arm "
                     "names to counts. At least one count must be above 0. Arm names are "
                     "stripped of surrounding whitespace; blank names, names containing control "
-                    "characters, and names differing only by case or Unicode form are rejected."
+                    "characters, and names differing only by case, Unicode form, or invisible "
+                    "format characters (Cf) are rejected."
                 ),
             },
             "expected_split": {

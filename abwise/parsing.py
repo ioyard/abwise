@@ -52,6 +52,7 @@ from .stats import (
 from .table import (
     check_arm_name,
     check_distinct_arms,
+    check_distinct_strata,
     parse_number,
     strip_name_keys,
     variant_name,
@@ -329,6 +330,7 @@ def _parse_submetric_variants(
             raise ValueError(f"{label} variant entry requires a non-empty string 'name'.")
         primary = primary_by_name.get(name)
         if primary is None:
+            check_distinct_arms(list(dict.fromkeys([*primary_by_name, name])))
             raise ValueError(
                 f"{label} contains unknown variant(s): {name}. "
                 f"Expected: {', '.join(primary_by_name)}."
@@ -823,10 +825,12 @@ def _parse_strata(
 
 
 def _aggregate_variants_from_strata(strata: list[StratumInput]) -> list[VariantInput]:
+    check_distinct_strata([s.name for s in strata])
     first = strata[0]
     first_names = [v.name for v in first.variants]
     if len(set(first_names)) != len(first_names):
         raise ValueError(f"Stratum {first.name!r} contains duplicate variant names.")
+    check_distinct_arms(first_names)
     expected_set = set(first_names)
     first_by_name = {v.name: v for v in first.variants}
 
@@ -835,7 +839,10 @@ def _aggregate_variants_from_strata(strata: list[StratumInput]) -> list[VariantI
         s_names = [v.name for v in stratum.variants]
         if len(set(s_names)) != len(s_names):
             raise ValueError(f"Stratum {stratum.name!r} contains duplicate variant names.")
+        check_distinct_arms(s_names)
         s_set = set(s_names)
+        if s_set != expected_set:
+            check_distinct_arms(list(dict.fromkeys([*first_names, *s_names])))
         unknown = sorted(s_set - expected_set)
         if unknown:
             raise ValueError(
@@ -1435,9 +1442,12 @@ def _resolve_submetric_variants(
     sub_names = [v.name for v in sub_variants]
     if len(set(sub_names)) != len(sub_names):
         raise ValueError(f"{label} contains duplicate variant names.")
+    check_distinct_arms(sub_names)
 
     primary_set = set(primary_names)
     sub_set = set(sub_names)
+    if sub_set != primary_set:
+        check_distinct_arms(list(dict.fromkeys([*primary_names, *sub_names])))
     unknown = sorted(sub_set - primary_set)
     if unknown:
         raise ValueError(
@@ -1697,19 +1707,20 @@ def _validate_strata(inp: AnalysisInput) -> None:
     primary_set = set(primary_names)
     primary_by_name = {v.name: v for v in inp.variants}
 
-    seen_strata: set[str] = set()
-    per_stratum_maps: list[dict[str, VariantInput]] = []
     for stratum in inp.strata:
         if not isinstance(stratum.name, str) or not stratum.name.strip():
             raise ValueError("Each stratum 'name' must be a non-empty string.")
-        if stratum.name in seen_strata:
-            raise ValueError(f"Duplicate stratum name: {stratum.name!r}.")
-        seen_strata.add(stratum.name)
+    check_distinct_strata([stratum.name for stratum in inp.strata])
 
+    per_stratum_maps: list[dict[str, VariantInput]] = []
+    for stratum in inp.strata:
         s_names = [v.name for v in stratum.variants]
         if len(set(s_names)) != len(s_names):
             raise ValueError(f"Stratum {stratum.name!r} contains duplicate variant names.")
+        check_distinct_arms(s_names)
         s_set = set(s_names)
+        if s_set != primary_set:
+            check_distinct_arms(list(dict.fromkeys([*primary_names, *s_names])))
         unknown = sorted(s_set - primary_set)
         if unknown:
             raise ValueError(
@@ -2204,10 +2215,13 @@ def resolve_expected_proportions(
                 raise ValueError(
                     "expected_split mapping cannot be used when variant names are not unique."
                 )
+            expected_key_names = [str(k) for k in expected_split]
+            check_distinct_arms(expected_key_names)
             variant_set = set(variant_names)
             expected_keys = set(expected_split.keys())
             unknown = sorted(str(k) for k in expected_keys - variant_set)
             if unknown:
+                check_distinct_arms(list(dict.fromkeys([*variant_names, *expected_key_names])))
                 raise ValueError(
                     f"expected_split contains unknown variant name(s): {', '.join(unknown)}. "
                     f"Expected: {', '.join(variant_names)}."
