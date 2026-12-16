@@ -86,7 +86,7 @@ Look identity fields in `analysis_settings`:
 
 `analysis_settings.config_source` is the absolute path of the `pyproject.toml` whose `[tool.abwise]` table was applied, or `null` when there was none (no `pyproject.toml` in the current directory, no `[tool.abwise]` table, or `--no-config`). `abwise analyze` reads that file from the directory it runs in, so pass `--no-config` when you want results that depend only on the input and flags.
 
-`srm` includes `passed`, `p_value`, `observed`, `expected`, `expected_proportions` (normalized to sum to `1.0`), and `reason`.
+`srm` includes `passed`, `p_value`, `variants` (the arm behind each entry of the arrays that follow, in their order), `observed`, `expected`, `expected_proportions` (normalized to sum to `1.0`), and `reason`.
 
 `risk_flags` is a top-level list of strings that is **always present** (empty when nothing was flagged), even when `recommendation` is `null`.
 

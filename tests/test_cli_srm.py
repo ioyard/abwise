@@ -73,9 +73,12 @@ class SrmCommandTests(unittest.TestCase):
                 )
                 self.assertEqual(analyzed.exit_code, 0, analyzed.output)
                 srm_block = json.loads(analyzed.stdout)["srm"]
-                out = self.srm_json("--visitors", _fmt(visitors), *split)
+                named = ",".join(f"arm{i}={n}" for i, n in enumerate(visitors, 1))
+                out = self.srm_json("--visitors", named, *split)
                 self.assertEqual(out.pop("schema_version"), "1")
                 self.assertEqual(out, srm_block)
+                unnamed = self.srm_json("--visitors", _fmt(visitors), *split)
+                self.assertEqual(unnamed, {"schema_version": "1", **out, "variants": None})
 
     def test_json_counts_written_as_integral_floats_issue_569(self):
         out = self.srm_json("-", input='{"visitors": [50000.0, 48500]}')
@@ -96,8 +99,8 @@ class SrmCommandTests(unittest.TestCase):
         self.assertEqual(analyzed.exit_code, 0, analyzed.output)
         srm_block = json.loads(analyzed.stdout)["srm"]
         self.assertEqual(json.dumps(srm_block["observed"]), "[50000, 48500]")
-        out.pop("schema_version")
-        self.assertEqual(out, srm_block)
+        named.pop("schema_version")
+        self.assertEqual(named, srm_block)
 
         for raw in ('{"visitors": [50000.5, 48500]}', '{"visitors": [true, 48500]}'):
             with self.subTest(raw=raw):

@@ -2,7 +2,8 @@
 
 Row-level arms come in the order they first appear in the rows, so positional weights are read
 control first, then the treatments in that order, as `duration` takes them. JSON `variants` and
-aggregated rows keep the order they are written in.
+aggregated rows keep the order they are written in. `srm.variants` names the arm behind each
+count.
 """
 
 import json
@@ -45,6 +46,7 @@ def test_row_level_positional_split_reads_control_first(tmp_path):
     named = _analyze(path, "--expected-split", "control=5,treatment=95")
     assert positional["srm"] == named["srm"]
     assert positional["srm"]["passed"] is True
+    assert positional["srm"]["variants"] == ["treatment", "control"]
     assert positional["srm"]["observed"] == [950, 50]
     assert positional["srm"]["expected_proportions"] == [0.95, 0.05]
     assert "srm_detected" not in positional["risk_flags"]
@@ -56,6 +58,7 @@ def test_row_level_treatments_keep_first_appearance_order(tmp_path):
     data = _analyze(
         _write(tmp_path / "three.csv", "variant,converted", rows), "--expected-split", "70,20,10"
     )
+    assert data["srm"]["variants"] == ["v2", "control", "v1"]
     assert data["srm"]["expected_proportions"] == [0.2, 0.7, 0.1]
     assert data["srm"]["passed"] is True
 
@@ -65,6 +68,7 @@ def test_row_level_control_column_is_read_first(tmp_path):
     path = _write(tmp_path / "flagged.csv", "variant,converted,is_control", rows)
     data = _analyze(path, "--expected-split", "10,90")
     assert data["control_variant"] == "B"
+    assert data["srm"]["variants"] == ["A", "B"]
     assert data["srm"]["expected_proportions"] == [0.9, 0.1]
     assert data["srm"]["passed"] is True
 
@@ -118,6 +122,7 @@ def test_stratum_srm_reads_the_same_order(tmp_path):
     data = _analyze(path, "--stratum-column", "country", "--expected-split", "5,95")
     assert "stratum_srm_detected" not in data["risk_flags"]
     for stratum in data["stratified"]["strata"]:
+        assert stratum["srm"]["variants"] == ["treatment", "control"]
         assert stratum["srm"]["expected_proportions"] == [0.95, 0.05]
         assert stratum["srm"]["passed"] is True
 
@@ -143,6 +148,7 @@ def test_aggregated_and_json_positional_splits_keep_written_order(tmp_path):
     json_path.write_text(json.dumps({"variants": variants}), encoding="utf-8")
     for path in (csv, str(json_path)):
         srm = _analyze(path, "--expected-split", "95,5")["srm"]
+        assert srm["variants"] == ["treatment", "control"]
         assert srm["expected_proportions"] == [0.95, 0.05]
         assert srm["passed"] is True
 
@@ -155,5 +161,17 @@ def test_validate_only_srm_reads_control_first(tmp_path):
     )
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
+    assert data["srm"]["variants"] == ["treatment", "control"]
     assert data["srm"]["passed"] is True
     assert validate_json_schema(data, get_schema("validate-output")) == []
+
+
+def test_srm_command_names_named_counts_only():
+    runner = CliRunner()
+    named = runner.invoke(cli, ["srm", "--visitors", "treatment=950,control=50"])
+    unnamed = runner.invoke(cli, ["srm", "--visitors", "950,50"])
+    for result in (named, unnamed):
+        assert result.exit_code == 0, result.output
+        assert validate_json_schema(json.loads(result.stdout), get_schema("srm-output")) == []
+    assert json.loads(named.stdout)["variants"] == ["treatment", "control"]
+    assert json.loads(unnamed.stdout)["variants"] is None

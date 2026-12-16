@@ -1423,6 +1423,8 @@ def srm(
         named = counts.items() if isinstance(counts, dict) else enumerate(counts, 1)
         arms = [VariantInput(name=str(name), visitors=n) for name, n in named]
         result = evaluate_srm(arms, expected_split=split)
+        if isinstance(counts, list):
+            result.variants = None  # the counts carry no names
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     except MemoryError as exc:

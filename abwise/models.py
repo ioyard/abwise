@@ -408,6 +408,8 @@ class Recommendation:
 class SrmResult:
     passed: bool
     p_value: float
+    # The arm behind each count; None only from ``abwise srm`` given counts without names.
+    variants: list[str] | None
     observed: list[int]
     expected: list[float]
     expected_proportions: list[float]

@@ -305,7 +305,7 @@ echo '{"visitors": [50000, 48500], "expected_split": [1, 1]}' | abwise srm -
 
 - `--visitors` takes counts in assignment order (`50000,48500`) or `name=count` pairs. `--expected-split` is parsed like `analyze --expected-split`; `name=weight` pairs need named counts. Omit it for an equal split.
 - `INPUT` (a file path, or `-` for stdin; `--input` is an alias) reads a JSON object with `visitors` (a list of counts or an object of `name: count`; a count may be written `50000.0`, as pandas `to_json` does, but not `50000.5`) and an optional `expected_split`, matching `abwise schema srm-input`. A `--expected-split` flag overrides the file's. Pass either `--visitors` or `INPUT`, not both.
-- The output is the `srm` object from `analyze` (`passed`, `p_value`, `observed`, `expected`, `expected_proportions`, `reason`) plus `schema_version`, and is identical to it for the same counts and split. Its schema is `abwise schema srm-output`. `--output FILE` writes it to a file.
+- The output is the `srm` object from `analyze` (`passed`, `p_value`, `variants`, `observed`, `expected`, `expected_proportions`, `reason`) plus `schema_version`, and is identical to it for the same named counts and split. `variants` names the arm behind each count, and is `null` for counts given without names. Its schema is `abwise schema srm-output`. `--output FILE` writes it to a file.
 - `passed` is `false` when `p < 0.001`; the command still exits `0`, so check `passed`. Fewer than 2 arms, counts that are not integers `>= 0`, all-zero counts, or a split that doesn't match the arms exit `1`, whether they come from flags or an input file.
 
 ## Diagnosing a failed SRM check

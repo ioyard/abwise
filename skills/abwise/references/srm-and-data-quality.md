@@ -4,7 +4,7 @@ Read this when `srm.passed` is `false`, a data-quality flag is in `risk_flags`, 
 
 ## Size and localise a failed SRM check
 
-- Size: per arm, `srm.observed - srm.expected` (and its share of `expected`) says which arm lost or gained users; lead the report with it ("treatment is 4% short").
+- Size: per arm (`srm.variants` names them, in order), `srm.observed - srm.expected` (and its share of `expected`) says which arm lost or gained users; lead the report with it ("treatment is 4% short").
 - Localise: rerun the full analysis with `--stratum-column` on platform, browser, country, app version or exposure day and read `stratified.strata[].srm`; a mismatch confined to one stratum points at the cause (`--validate-only` only raises `stratum_srm_detected`, without naming the stratum). Each stratum's `srm.passed` uses `p < 0.001 / S` for `S` strata, so compare `srm.p_value` across strata to localise. Every stratum uses the same expected split, so a stratum run at a different split fails and blocks; after a mid-test ramp check each day with `abwise srm` against the split live that day.
 - Name the likely stage (Fabijan et al. 2019) and what to check there: **assignment** (bucketing bug, ramp that changed the split, users re-entering under a new id; `duplicate_units` / `cross_arm_units` point here), **execution** (one arm redirects, crashes or loads slower, so fewer of its users are logged), **log processing** (bot filtering, deduplication or late data hitting one arm), **analysis** (a filter or join on something the treatment affects, a wrong `--expected-split`), **interference** (overlapping experiments or variants).
 

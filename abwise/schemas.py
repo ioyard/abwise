@@ -1526,6 +1526,16 @@ def _srm_result_schema() -> dict[str, Any]:
         "properties": {
             "passed": {"type": "boolean"},
             "p_value": {"type": "number", "minimum": 0, "maximum": 1},
+            "variants": {
+                "type": ["array", "null"],
+                "minItems": 2,
+                "items": {"type": "string"},
+                "description": (
+                    "The arm behind each entry of 'observed', 'expected' and "
+                    "'expected_proportions', in the same order. Null only from 'abwise srm' "
+                    "given counts without names."
+                ),
+            },
             "observed": {
                 "type": "array",
                 "minItems": 2,
@@ -1546,6 +1556,7 @@ def _srm_result_schema() -> dict[str, Any]:
         "required": [
             "passed",
             "p_value",
+            "variants",
             "observed",
             "expected",
             "expected_proportions",
