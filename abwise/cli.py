@@ -767,7 +767,10 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     "--expected-split",
     type=str,
     default=None,
-    help="Expected SRM traffic weights as '0.9,0.1' or 'control=0.8,v1=0.2'. [default: equal]",
+    help=(
+        "Expected SRM traffic weights as 'control=0.8,v1=0.2', or '0.8,0.2' in variant order "
+        "(control first for row-level input). [default: equal]"
+    ),
 )
 @_option(
     METHOD,
@@ -1420,6 +1423,8 @@ def srm(
         named = counts.items() if isinstance(counts, dict) else enumerate(counts, 1)
         arms = [VariantInput(name=str(name), visitors=n) for name, n in named]
         result = evaluate_srm(arms, expected_split=split)
+        if isinstance(counts, list):
+            result.variants = None  # the counts carry no names
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     except MemoryError as exc:

@@ -101,6 +101,7 @@ def evaluate_srm(
     return SrmResult(
         passed=passed,
         p_value=p_value,
+        variants=[v.name for v in variants],
         observed=observed,
         expected=expected,
         expected_proportions=proportions,
