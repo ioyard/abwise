@@ -2211,6 +2211,38 @@ def _build_payload_from_aggregated(
     )
 
 
+def _is_weight(value: Any) -> bool:
+    """Whether ``value`` is a weight validation accepts: a finite positive number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:  # an int beyond float range
+        return False
+
+
+def _control_first_split(split: Any, variants: list[dict[str, Any]]) -> Any:
+    """Positional ``split`` weights, read control first, in the order of ``variants``.
+
+    Row-level arms come in the order they first appear in the rows, which an export's sort
+    order decides, so positional weights are read in the order abwise reports the arms and
+    ``duration`` takes them: the control, then the treatments (issue #648). When the control
+    appears first the list is unchanged. A mapping, a wrong length, an invalid weight or no
+    single control is left as written, for validation to report.
+    """
+    controls = [i for i, v in enumerate(variants) if v.get("is_control")]
+    if (
+        not isinstance(split, list)
+        or len(split) != len(variants)
+        or len(controls) != 1
+        or not all(map(_is_weight, split))
+    ):
+        return split
+    order = [controls[0], *(i for i in range(len(variants)) if i != controls[0])]
+    weight_at = dict(zip(order, split, strict=True))
+    return [weight_at[i] for i in range(len(variants))]
+
+
 def _build_final_payload(
     variants: list[dict[str, Any]],
     primary_metric: str,
@@ -2256,7 +2288,11 @@ def _build_final_payload(
         "rope": defaults.get("rope"),
         "relative_rope": defaults.get("relative_rope"),
         "non_inferiority_margin": defaults.get("non_inferiority_margin"),
-        "expected_split": defaults.get("expected_split"),
+        "expected_split": (
+            _control_first_split(defaults.get("expected_split"), variants)
+            if source_type == "row_level"
+            else defaults.get("expected_split")
+        ),
         "look_id": defaults.get("look_id"),
         "variants": variants,
         "input_interpretation": interpretation,
