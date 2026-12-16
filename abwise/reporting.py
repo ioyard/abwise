@@ -1478,7 +1478,7 @@ def build_markdown_report(result: AnalysisResult) -> str:
             lines.append(
                 f"- ARPU tail warning (`heavy_tailed_revenue`): "
                 f"skewness={_fmt_float(tail_diag.get('max_arm_skewness'), 2)}, "
-                f"max/|mean|={_fmt_float(tail_diag.get('max_to_mean_ratio'), 2)}, "
+                f"max|y|/mean|y|={_fmt_float(tail_diag.get('max_to_mean_ratio'), 2)}, "
                 f"Kohavi min n={_fmt_float(tail_diag.get('kohavi_min_n'), 0)} "
                 f"(min arm n={tail_diag.get('min_arm_n')})"
             )

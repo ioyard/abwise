@@ -479,10 +479,13 @@ def _sample_skewness_and_kurtosis(values: np.ndarray) -> tuple[float, float]:
 
 
 def row_level_tail_diagnostics(groups: dict[str, np.ndarray]) -> dict[str, Any]:
-    """Compute skewness, max/mean ratio, and Kohavi CLT adequacy diagnostics for row-level ARPU.
+    """Compute skewness, max-to-mean ratio, and Kohavi CLT adequacy diagnostics for row-level ARPU.
 
     Flags ``heavy_tailed=True`` when any arm (or pooled data) has ``|skewness| > 2.0`` and
-    sample size below Kohavi's CLT threshold ``355 * skewness^2``, or when ``max(|y|) / |mean| > 20``.
+    sample size below Kohavi's CLT threshold ``355 * skewness^2``, or when any arm has
+    ``max(|y|) / mean(|y|) > 20``. On nonnegative revenue that ratio is ``max / mean``; dividing
+    by ``mean(|y|)`` rather than ``|mean|`` keeps a signed metric whose mean is near 0 from
+    flagging on its mean alone (#560).
     """
     non_empty = {name: arr for name, arr in groups.items() if arr.size > 0}
     if not non_empty:
@@ -510,8 +513,8 @@ def row_level_tail_diagnostics(groups: dict[str, np.ndarray]) -> dict[str, Any]:
         max_abs_skew = max(max_abs_skew, abs(arm_skew))
         if abs(arm_skew) > 2.0 and arr.size < 355.0 * (arm_skew**2):
             heavy_by_clt = True
-        mean_abs = abs(float(np.mean(arr)))
-        if mean_abs > 1e-12:
+        mean_abs = float(np.mean(np.abs(arr)))
+        if mean_abs > 0.0:
             ratio = float(np.max(np.abs(arr))) / mean_abs
             max_to_mean = max(max_to_mean, ratio)
 
@@ -533,25 +536,30 @@ def aggregated_arpu_tail_diagnostics(
 ) -> dict[str, Any]:
     """Estimate heavy-tail risk from aggregated ARPU moments ``(name, n, sum, sum_sq)``.
 
-    Flags ``heavy_tailed=True`` when any arm has sample coefficient of variation ``sd / |mean| > 3.0``.
+    Flags ``heavy_tailed=True`` when any arm has sample coefficient of variation ``sd / mean > 3.0``.
+    Only nonnegative revenue ties a high CV to a heavy tail, so an arm whose mean is 0 or below,
+    which proves the metric takes negative values, turns the rule off for every arm (#560).
     """
+    signed = False
     per_variant_cv: dict[str, float] = {}
     for name, n, rev_sum, rev_sum_sq in variants:
         if n < 2:
             per_variant_cv[name] = 0.0
             continue
         mean = rev_sum / n
+        centered = max(rev_sum_sq - (rev_sum * rev_sum) / n, 0.0)
+        if mean <= 0.0 and centered > 0.0:
+            signed = True
         if abs(mean) <= 1e-12:
             per_variant_cv[name] = 0.0
             continue
-        centered = max(rev_sum_sq - (rev_sum * rev_sum) / n, 0.0)
         sd = math.sqrt(centered / (n - 1))
         per_variant_cv[name] = float(sd / abs(mean))
 
     max_cv = max(per_variant_cv.values(), default=0.0)
     return {
         "source": "aggregated",
-        "heavy_tailed": bool(max_cv > 3.0),
+        "heavy_tailed": bool(max_cv > 3.0 and not signed),
         "max_cv": float(max_cv),
         "per_variant_cv": per_variant_cv,
     }
