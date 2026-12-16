@@ -117,11 +117,13 @@ def _write_outputs(
     its target, and only when all of them are ready are they moved into place. A failed write
     (a full disk, a bad path) therefore leaves every existing file unchanged. Targets that are
     not regular files, such as ``/dev/null``, are written in place: renaming over them would
-    replace the device instead of writing to it. Stdout is written last. A path in ``atomic``
-    is never written in place: if it cannot be replaced atomically, nothing is written.
+    replace the device instead of writing to it. Stdout is written once everything is staged
+    and before any file is committed, so a failed or closed stdout leaves every target,
+    including a ``--state`` ledger, unchanged. A path in ``atomic`` is never written in place:
+    if it cannot be replaced atomically, nothing is written.
 
-    ``guard`` is entered once everything is staged and held while the files change; if entering
-    it raises, nothing is written.
+    ``guard`` is entered once everything is staged and held while stdout and the files are
+    written; if entering it raises, nothing is written.
     """
     staged: list[tuple[str, Path, Path]] = []  # (path as given, temp file, target)
     in_place: list[tuple[str, Path, str]] = []
@@ -149,6 +151,8 @@ def _write_outputs(
             else:
                 staged.append((path, tmp, target))
         with guard or nullcontext():
+            for content in to_stdout:
+                _write_stdout(content, nl=False)
             for path, target, content in in_place:
                 with _write_errors(path):
                     target.write_text(content, encoding="utf-8")
@@ -158,8 +162,6 @@ def _write_outputs(
     finally:
         for _, tmp, _ in staged:
             tmp.unlink(missing_ok=True)
-    for content in to_stdout:
-        click.echo(content, nl=False)
 
 
 _NAME_MAX_BYTES = 255
@@ -249,6 +251,33 @@ def _stage(path: str, target: Path, content: str, *, in_place_ok: bool) -> Path 
             tmp.unlink(missing_ok=True)
             raise
     return tmp
+
+
+def _discard_failed_stdout() -> None:
+    """Point stdout's file descriptor at the null device so Python's exit flush cannot fail."""
+    try:
+        if sys.stdout is None or sys.stdout is not sys.__stdout__:
+            return
+        fd = sys.stdout.fileno()
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, fd)
+        finally:
+            os.close(devnull)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def _write_stdout(message: str, *, nl: bool = True) -> None:
+    """Write to stdout, turning a closed or unwritable stdout into the CLI's clean error."""
+    if sys.stdout is None:
+        raise click.ClickException("Could not write stdout: stdout is closed")
+    try:
+        click.echo(message, nl=nl)
+    except (OSError, ValueError) as exc:
+        _discard_failed_stdout()
+        reason = "stdout is closed" if isinstance(exc, ValueError) else exc.strerror or str(exc)
+        raise click.ClickException(f"Could not write stdout: {reason}") from exc
 
 
 @contextmanager
@@ -1283,14 +1312,14 @@ def doctor(strict: bool, text: bool) -> None:
     result = run_doctor()
     if text:
         status = "OK" if result["ok"] else "FAIL"
-        click.echo(f"Doctor status: {status}")
+        _write_stdout(f"Doctor status: {status}")
         for check in result["checks"]:
             icon = "PASS" if check["passed"] else "FAIL"
-            click.echo(
+            _write_stdout(
                 f"- {icon} {check['name']}: {check['detail']} (required {check['required']})"
             )
     else:
-        click.echo(json.dumps({"schema_version": SCHEMA_VERSION, **result}, indent=2))
+        _write_stdout(json.dumps({"schema_version": SCHEMA_VERSION, **result}, indent=2))
     if strict and not result["ok"]:
         raise SystemExit(1)
 
@@ -1553,7 +1582,7 @@ def example_input(target: str) -> None:
 
     TARGET defaults to analyze. JSON for analyze, duration and srm, and a CSV panel for did.
     """
-    click.echo(EXAMPLE_INPUTS[target])
+    _write_stdout(EXAMPLE_INPUTS[target])
 
 
 SCHEMA_EPILOG = (
@@ -1592,7 +1621,7 @@ def schema(target: str | None, show_all: bool, output_path: str | None) -> None:
     if output_path:
         _write_text(output_path, rendered + "\n")
     else:
-        click.echo(rendered)
+        _write_stdout(rendered)
 
 
 if __name__ == "__main__":

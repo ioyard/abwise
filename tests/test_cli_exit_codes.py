@@ -6,6 +6,10 @@ test_cli_edge_cases.py); this file checks the contract across commands.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -231,3 +235,118 @@ def test_input_that_fails_to_read_is_a_clean_error(
 
 def _raise_eio(self: Path) -> bytes:
     raise OSError(5, "Input/output error")
+
+
+POSIX_FULL = pytest.mark.skipif(
+    not os.path.exists("/dev/full"), reason="needs /dev/full to simulate a full stdout"
+)
+LOOKS = Path(__file__).resolve().parents[1] / "examples" / "sequential_looks"
+
+
+@POSIX_FULL
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["srm", "--visitors", "50000,48500"],
+        ["analyze", str(LOOKS / "day1.csv"), "--method", "sequential"],
+        [
+            "duration",
+            "--method",
+            "fixed",
+            "--baseline-rate",
+            "0.04",
+            "--daily-traffic",
+            "2000",
+            "--relative-mde",
+            "0.05",
+        ],
+        ["doctor"],
+        ["doctor", "--text"],
+        ["example-input"],
+        ["schema", "--all"],
+    ],
+    ids=["srm", "analyze", "duration", "doctor", "doctor-text", "example-input", "schema-all"],
+)
+def test_unwritable_stdout_is_a_clean_error(args: list[str], tmp_path: Path) -> None:
+    with open("/dev/full", "w", encoding="utf-8") as full:
+        proc = subprocess.run(
+            [sys.executable, "-m", "abwise.cli", *args],
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            cwd=tmp_path,
+        )
+    assert proc.returncode == 1, proc.stderr
+    assert "Error: Could not write stdout: No space left on device" in proc.stderr
+    assert "Traceback" not in proc.stderr
+
+
+@POSIX_FULL
+def test_unwritable_stdout_does_not_advance_state(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    base = [
+        sys.executable,
+        "-m",
+        "abwise.cli",
+        "analyze",
+        str(LOOKS / "day1.csv"),
+        "--method",
+        "sequential",
+        "--experiment-name",
+        "c",
+        "--state",
+        str(state),
+    ]
+    first = subprocess.run(base, capture_output=True, text=True, timeout=60, cwd=tmp_path)
+    assert first.returncode == 0, first.stderr
+    before = state.read_text(encoding="utf-8")
+    assert len(json.loads(before)["looks"]) == 1
+    second_args = [*base]
+    second_args[4] = str(LOOKS / "day2.csv")
+    with open("/dev/full", "w", encoding="utf-8") as full:
+        second = subprocess.run(
+            second_args,
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            cwd=tmp_path,
+        )
+    assert second.returncode == 1, second.stderr
+    assert "Error: Could not write stdout: No space left on device" in second.stderr
+    assert state.read_text(encoding="utf-8") == before
+    assert len(json.loads(before)["looks"]) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="closing fd 1 is POSIX only")
+def test_closed_stdout_is_a_clean_error_and_writes_no_state(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+
+    def close_stdout() -> None:
+        os.close(1)
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "abwise.cli",
+            "analyze",
+            str(LOOKS / "day1.csv"),
+            "--method",
+            "sequential",
+            "--experiment-name",
+            "c",
+            "--state",
+            str(state),
+        ],
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=60,
+        cwd=tmp_path,
+        preexec_fn=close_stdout,
+    )
+    assert proc.returncode == 1, proc.stderr
+    assert "Error: Could not write stdout: stdout is closed" in proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert not state.exists()

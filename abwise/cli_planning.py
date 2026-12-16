@@ -762,7 +762,7 @@ def duration(
     if output_path:
         _write_text(output_path, plan_json + "\n")
     else:
-        click.echo(plan_json)
+        _write_text("-", plan_json + "\n")
 
 
 POWER_EPILOG = """\b
@@ -996,4 +996,4 @@ def power(
     if output_path:
         _write_text(output_path, rendered + "\n")
     else:
-        click.echo(rendered)
+        _write_text("-", rendered + "\n")
