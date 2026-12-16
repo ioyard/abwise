@@ -73,6 +73,74 @@ _QUANTILE_LEVEL_INPUT: dict[str, Any] = {
 }
 
 
+_GUARDRAIL_OUTCOME = {"type": "string", "enum": ["regressed", "non_inferior", "inconclusive"]}
+_ARM_COUNTS = {
+    "type": "object",
+    "properties": {
+        "visitors": {"type": "integer", "minimum": 0},
+        "conversions": {"type": "integer", "minimum": 0},
+        "revenue_sum": {"type": "number"},
+        "numerator_sum": {"type": "number"},
+        "denominator_sum": {"type": "number"},
+    },
+    "required": ["visitors"],
+    "additionalProperties": False,
+}
+
+
+def _sequential_look_guardrails_schema() -> dict[str, Any]:
+    """``looks[].guardrails`` of a sequential state file (issue #484)."""
+    return {
+        "type": "object",
+        "description": (
+            "Per statistical guardrail: its cumulative counts per arm (checked like the "
+            "primary metric's), and per treatment this look's tau, e-value and estimate, its "
+            "own verdicts and the outcome decided across looks. Absent in looks recorded "
+            "before guardrails were tracked."
+        ),
+        "additionalProperties": {
+            "type": "object",
+            "properties": {
+                "arms": {"type": "object", "additionalProperties": _ARM_COUNTS},
+                "comparisons": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "sequential_tau": {"type": "number", "minimum": 0},
+                            "e_value": {"type": "number", "minimum": 0},
+                            "absolute_lift": {"type": "number"},
+                            "regressed": {
+                                "type": "boolean",
+                                "description": "Whether this look's data alone showed a regression.",
+                            },
+                            "non_inferior": {
+                                "type": "boolean",
+                                "description": "Whether this look's data alone showed non-inferiority.",
+                            },
+                            "outcome": {
+                                **_GUARDRAIL_OUTCOME,
+                                "description": "The guardrail's outcome at this look, across looks.",
+                            },
+                        },
+                        "required": [
+                            "sequential_tau",
+                            "e_value",
+                            "absolute_lift",
+                            "regressed",
+                            "non_inferior",
+                            "outcome",
+                        ],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["arms", "comparisons"],
+            "additionalProperties": False,
+        },
+    }
+
+
 def _sequential_look_schema() -> dict[str, Any]:
     """One recorded look of a ``--state`` history (``looks[]`` and ``previous_looks[]``)."""
     return {
@@ -113,19 +181,9 @@ def _sequential_look_schema() -> dict[str, Any]:
                     "Cumulative counts per arm: visitors plus conversions (conversion_rate), "
                     "revenue_sum (arpu), or numerator_sum and denominator_sum (ratio)."
                 ),
-                "additionalProperties": {
-                    "type": "object",
-                    "properties": {
-                        "visitors": {"type": "integer", "minimum": 0},
-                        "conversions": {"type": "integer", "minimum": 0},
-                        "revenue_sum": {"type": "number"},
-                        "numerator_sum": {"type": "number"},
-                        "denominator_sum": {"type": "number"},
-                    },
-                    "required": ["visitors"],
-                    "additionalProperties": False,
-                },
+                "additionalProperties": _ARM_COUNTS,
             },
+            "guardrails": _sequential_look_guardrails_schema(),
             "comparisons": {
                 "type": "object",
                 "description": "Per treatment: this look's statistics and verdict.",
@@ -313,6 +371,75 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
                     "decision_e_values."
                 ),
             },
+            "guardrails": {
+                "type": "object",
+                "description": (
+                    "Per statistical guardrail and treatment, how --state decided it (issue "
+                    "#484): its tau is pinned as the primary metric's is, a regression shown "
+                    "at an earlier look (not forced, SRM passed, same guardrail and tau) stands, "
+                    "and non-inferiority shown at one stands while the estimate stays within "
+                    "the margin. Empty without statistical guardrails."
+                ),
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "sequential_tau": {
+                                "type": "number",
+                                "minimum": 0,
+                                "description": "The mSPRT tau this look used.",
+                            },
+                            "sequential_tau_pinned": {
+                                "type": "boolean",
+                                "description": (
+                                    "Whether the tau is fixed for later looks; not for a "
+                                    "default from data with no signal, as for the primary."
+                                ),
+                            },
+                            "default_sequential_tau": {
+                                "type": ["number", "null"],
+                                "minimum": 0,
+                                "description": (
+                                    "The default tau this look's own data gives; null when "
+                                    "too sparse to set one from."
+                                ),
+                            },
+                            "look_outcome": {
+                                **_GUARDRAIL_OUTCOME,
+                                "description": "What this look's data alone shows.",
+                            },
+                            "outcome": {
+                                **_GUARDRAIL_OUTCOME,
+                                "description": "The guardrail's outcome, as in guardrails[].",
+                            },
+                            "regressed_look": {
+                                "type": ["integer", "null"],
+                                "minimum": 1,
+                                "description": "The first look the regression was shown at.",
+                            },
+                            "non_inferior_look": {
+                                "type": ["integer", "null"],
+                                "minimum": 1,
+                                "description": (
+                                    "The first look non-inferiority was shown at, if it "
+                                    "stands; null when regressed."
+                                ),
+                            },
+                        },
+                        "required": [
+                            "sequential_tau",
+                            "sequential_tau_pinned",
+                            "default_sequential_tau",
+                            "look_outcome",
+                            "outcome",
+                            "regressed_look",
+                            "non_inferior_look",
+                        ],
+                        "additionalProperties": False,
+                    },
+                },
+            },
             "forced": {"type": "boolean"},
             "mismatches": {"type": "array", "items": {"type": "string"}},
         },
@@ -329,6 +456,7 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
             "decision_e_values",
             "running_intervals",
             "srm_failed_looks",
+            "guardrails",
             "forced",
             "mismatches",
         ],
@@ -3423,6 +3551,48 @@ def build_sequential_state_schema() -> dict[str, Any]:
                     "--sequential-tau rather than the data-dependent default; they are never "
                     "flagged stale_sequential_tau."
                 ),
+            },
+            "guardrails": {
+                "type": "object",
+                "description": (
+                    "Each statistical guardrail of the first look (issue #484): what defines "
+                    "its test, which a later look must not change (nor add or drop a "
+                    "guardrail), and its mSPRT tau per treatment, pinned as the primary "
+                    "metric's sequential_tau is (null while unpinned). Absent in files written "
+                    "before guardrails were tracked; the first look under a release that "
+                    "tracks them records them."
+                ),
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "metric": {"type": "string"},
+                        "direction": {"type": "string", "enum": ["increase", "decrease"]},
+                        "max_relative_change": {"type": "number"},
+                        "test": {"type": "string", "enum": ["harm", "non_inferiority"]},
+                        "explicit_sequential_tau": {
+                            "anyOf": [{"type": "number", "exclusiveMinimum": 0}, {"type": "null"}],
+                            "description": "The guardrail's sequential_tau in the input, or null.",
+                        },
+                        "sequential_tau": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "anyOf": [
+                                    {"type": "number", "exclusiveMinimum": 0},
+                                    {"type": "null"},
+                                ]
+                            },
+                        },
+                    },
+                    "required": [
+                        "metric",
+                        "direction",
+                        "max_relative_change",
+                        "test",
+                        "explicit_sequential_tau",
+                        "sequential_tau",
+                    ],
+                    "additionalProperties": False,
+                },
             },
             "created_at": {"type": "string", "description": "UTC time of the first look."},
             "looks": {"type": "array", "minItems": 1, "items": _sequential_look_schema()},

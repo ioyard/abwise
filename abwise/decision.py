@@ -66,7 +66,7 @@ from .stats import (
 )
 
 if TYPE_CHECKING:
-    from .state import TauPins
+    from .state import LookHistory, TauPins
 
 
 def _is_bayesian_aa_flagged(comp: ComparisonResult, alpha: float) -> bool:
@@ -506,7 +506,7 @@ def _fisher_one_sided_p(control: VariantInput, treatment: VariantInput, higher: 
 
 
 def _evaluate_statistical_guardrail(
-    inp: AnalysisInput, item: GuardrailInput, direction: str
+    inp: AnalysisInput, item: GuardrailInput, direction: str, history: LookHistory | None = None
 ) -> list[GuardrailResult]:
     assert item.variants is not None and item.metric is not None
     ordered, control, treatments = _resolve_submetric_variants(
@@ -584,8 +584,15 @@ def _evaluate_statistical_guardrail(
                 reason = _guardrail_reason(test, limit, regressed, safe, harm_detail, safe_detail)
             verdicts.append((comp, regressed, safe, reason))
     else:
+        # With a sequential --state history the guardrail's tau is pinned as the primary
+        # metric's is, and its verdicts carry across looks (issue #484).
+        tracked = history if inp.method == "sequential" else None
         comparisons, _ = _run_metric_comparisons(
-            sub_inp, control, treatments, default_tau=default_guardrail_sequential_tau
+            sub_inp,
+            control,
+            treatments,
+            sequential_taus=None if tracked is None else tracked.guardrail_taus(item),
+            default_tau=default_guardrail_sequential_tau,
         )
         for comp, treatment in zip(comparisons, treatments, strict=True):
             effective_control = 0.0 if control_is_zero else comp.control_rate
@@ -682,6 +689,27 @@ def _evaluate_statistical_guardrail(
                 harm_detail += f"; {note}"
                 safe_detail += f"; {note}"
             reason = _guardrail_reason(test, limit, regressed, safe, harm_detail, safe_detail)
+            if tracked is not None:
+                lift = comp.absolute_lift if direction == "decrease" else -comp.absolute_lift
+                regressed_look, safe_look = tracked.decide_guardrail(
+                    item,
+                    comp.treatment,
+                    regressed=regressed,
+                    non_inferior=safe,
+                    beyond_margin=lift > margin,
+                )
+                if regressed_look is not None and not regressed:
+                    reason = (
+                        f"Statistically significant regression beyond {limit} at look "
+                        f"{regressed_look}, which stands at later looks (this look alone: "
+                        f"{harm_detail})"
+                    )
+                elif safe_look is not None and not safe and test == "non_inferiority":
+                    reason = (
+                        f"Non-inferior within {limit} at look {safe_look}, which stands while "
+                        f"the estimate stays within the margin (this look alone: {safe_detail})"
+                    )
+                regressed, safe = regressed_look is not None, safe_look is not None
             verdicts.append((comp, regressed, safe, reason))
 
     return [
@@ -717,7 +745,11 @@ def _interval_beyond(
     return beyond, f"{detail} for {of}" if of is not None else detail
 
 
-def evaluate_guardrails(inp: AnalysisInput) -> list[GuardrailResult]:
+def evaluate_guardrails(
+    inp: AnalysisInput, history: LookHistory | None = None
+) -> list[GuardrailResult]:
+    """Every guardrail's verdict. ``history``: a sequential ``--state`` history, which pins
+    each statistical guardrail's tau and carries its verdicts across looks (issue #484)."""
     results: list[GuardrailResult] = []
     for item in inp.guardrails:
         direction = item.direction.lower().strip()
@@ -726,7 +758,7 @@ def evaluate_guardrails(inp: AnalysisInput) -> list[GuardrailResult]:
                 f"guardrail direction must be 'increase' or 'decrease' for {item.name}."
             )
         if item.variants is not None:
-            results.extend(_evaluate_statistical_guardrail(inp, item, direction))
+            results.extend(_evaluate_statistical_guardrail(inp, item, direction, history))
             continue
 
         assert item.control is not None and item.treatment is not None
