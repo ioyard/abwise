@@ -150,7 +150,15 @@ Variant row:
 }
 ```
 
-Each variant row also accepts an optional `expected_share` (positive number) for unequal traffic splits. If used, it must be set on every variant (and not combined with top-level `expected_split`); weights are normalized to sum to `1.0`. On the CLI, `--expected-split` overrides any split from the input file or `pyproject.toml`, accepting either comma-separated weights in variant order (`--expected-split 0.9,0.1` or `--expected-split 90,10`) or `name=weight` pairs (`--expected-split control=0.8,v1=0.2`). Variant order is the order of `variants` in JSON and of the rows in an aggregated table. A row-level file has no such list of arms, so its positional weights go to the control first, then the treatments in the order they first appear, as in `duration` and `power`. `srm.variants` names the arm behind each count.
+Each variant row also accepts an optional `expected_share` (positive number) for unequal traffic splits. If used, it must be set on every variant (and not combined with top-level `expected_split`); weights are normalized to sum to `1.0`. On the CLI, `--expected-split` overrides any split from the input file or `pyproject.toml`, accepting either `name=weight` pairs (`--expected-split control=0.8,v1=0.2`) or comma-separated positional weights (`--expected-split 0.9,0.1` or `--expected-split 90,10`). Positional weights follow a different order for each input type:
+
+| Input | Order of positional weights |
+|---|---|
+| Row-level CSV/XLSX (one row per unit) | The control first, then the treatments in the order they first appear, as in `duration` and `power`, whatever row comes first |
+| JSON | The order of `variants` |
+| Aggregated CSV/XLSX (one row per arm) | The order of the rows |
+
+For an uneven split, pass `name=weight` pairs: they cannot go to the wrong arm whatever the input type. `srm.variants` names the arm behind each count.
 
 For `primary_metric: "arpu"`, each variant also needs `revenue_sum` and `revenue_sum_squares`. For `primary_metric: "ratio"`, each variant needs `numerator_sum`, `numerator_sum_squares`, `denominator_sum`, `denominator_sum_squares`, and `numerator_denominator_sum`.
 
