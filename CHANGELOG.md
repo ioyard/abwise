@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 <!-- towncrier release notes start -->
 
+## [1.2.1] - 2026-12-16
+
+Behaviour changes to act on when upgrading:
+
+- **Rerun affected analyses:**
+  - stratified `--method bayesian` analyses with three or more strata that reported `subgroup_interaction_detected` (the flag now adjusts for the number of stratum pairs, so many such flags were false alarms);
+  - CSV, XLSX and stdin analyses whose `[tool.abwise]` sets `secondary_metrics` or `secondary_correction` (those settings were silently dropped before).
+- **Newly rejected inputs (exit `1`):** variant names or stratum labels that differ only by invisible Unicode characters such as U+200B (clean or merge the names; before, they were read as separate arms or strata), and CUPED covariate fields on secondary metrics or guardrails (remove them; CUPED applies to the primary metric only).
+- **Exit-code changes (`1` → `2`):** `--aa-resamples` on aggregated CSV/XLSX input or with `--columns stratum=...`, and `--relative-rope` or `--non-inferiority-margin` with JSON `strata`.
+
+### Fixed
+
+- `analyze` no longer crashes on a JSON `input_interpretation` with a malformed field it reads, such as a scalar `blank_outcomes` or a list `winsorization.cap_value`; it exits 1 and names the field. ([#510](https://github.com/ioyard/abwise/issues/510))
+- `abwise analyze` now rejects CUPED covariate fields (`covariate_sum`, `covariate_sum_squares`, `outcome_covariate_sum`, `covariate_sums`, `covariate_gram`, `outcome_covariate_sums`) on secondary metric and statistical guardrail variants instead of silently ignoring them. Remove these fields from secondary metrics and guardrails; CUPED applies to the primary metric only. ([#518](https://github.com/ioyard/abwise/issues/518))
+- `abwise did` now reads a zero period label with an exponent too large for Python's `Decimal`, such as `0e-100000000000000000000`, as period `0` instead of crashing with a `decimal.InvalidOperation` traceback. A nonzero label like that, such as `1e-100000000000000000000`, now exits 1 with a plain error that names the period. ([#533](https://github.com/ioyard/abwise/issues/533))
+- `abwise analyze` now applies `secondary_metrics` and `secondary_correction` from `[tool.abwise]` in `pyproject.toml` to CSV, XLSX, and stdin table inputs instead of silently dropping them, and reports invalid config values for those keys with the `pyproject.toml` path. ([#552](https://github.com/ioyard/abwise/issues/552))
+- `analyze`, `srm` and `duration` now exit 1 with `Error: Could not read <path>: <reason>` when an input file exists but cannot be read (for example an I/O error), instead of printing a Python traceback. ([#555](https://github.com/ioyard/abwise/issues/555))
+- `analyze --aa-resamples` now exits `2` instead of `1` on aggregated per-variant CSV/XLSX input and on strata from `--columns stratum=...`, matching JSON input and `--stratum-column`. Scripts that branch on exit `1` for these errors should check for `2`. ([#575](https://github.com/ioyard/abwise/issues/575))
+- A failed or closed stdout now prints `Error: Could not write stdout: ...` and exits 1 without a traceback, and a failed stdout no longer advances a `--state` look ledger. ([#576](https://github.com/ioyard/abwise/issues/576))
+- `analyze` now exits `2` when `--relative-rope` or `--non-inferiority-margin` conflicts with JSON `strata`, and the error names JSON `strata` instead of `--stratum-column`. Before, `--relative-rope` exited `1` naming the JSON field `relative_rope`, and `--non-inferiority-margin` blamed `--stratum-column`, which was never passed. ([#582](https://github.com/ioyard/abwise/issues/582))
+- Under `--method bayesian`, `subgroup_interaction_detected` now tests each pairwise stratum contrast at the Bonferroni-adjusted credible level `1 - alpha / m` across `m` tested pairs while keeping reported intervals at `1 - alpha`. Stratified Bayesian runs with three or more strata may now drop the flag. ([#594](https://github.com/ioyard/abwise/issues/594))
+- Reading a wide aggregated export by position, such as `examples/warehouse_export.csv` without `--columns`, no longer tells you to delete the `variant_name` column. When the headers name the variant, visitors and metric columns, the error now leads with the `--columns` mapping to rerun with. ([#596](https://github.com/ioyard/abwise/issues/596))
+- Variant names and stratum labels that differ only by invisible Unicode format characters (category `Cf`, such as U+200B, U+2060, or a mid-file BOM U+FEFF) now exit 1 as duplicates instead of being read as separate arms or strata. Non-colliding names containing `Cf` characters (such as emoji ZWJ sequences) keep working. ([#599](https://github.com/ioyard/abwise/issues/599))
+
+
 ## [1.2.0] - 2026-12-15
 
 Behaviour changes to act on when upgrading:
