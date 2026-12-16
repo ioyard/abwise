@@ -142,6 +142,29 @@ class RobustArpuStatsTests(unittest.TestCase):
                 diag["pooled_excess_kurtosis"], float(stats.kurtosis(values)), places=7
             )
 
+    def test_light_tailed_signed_revenue_near_zero_mean_is_not_heavy_tailed(self):
+        # Two-point arms (excess kurtosis -2) with means 0.05 and 0.1 (#560).
+        control = np.tile([-1.0, 1.1], 50)
+        treatment = np.tile([-1.0, 1.2], 50)
+        diag = row_level_tail_diagnostics({"control": control, "treatment": treatment})
+        self.assertFalse(diag["heavy_tailed"])
+        self.assertLess(diag["max_to_mean_ratio"], 2.0)
+
+    def test_signed_revenue_with_a_whale_is_still_heavy_tailed(self):
+        rng = np.random.default_rng(560)
+        control = rng.normal(0.0, 1.0, size=1000)
+        treatment = rng.normal(0.0, 1.0, size=1000)
+        treatment[0] = 80.0
+        diag = row_level_tail_diagnostics({"control": control, "treatment": treatment})
+        self.assertTrue(diag["heavy_tailed"])
+
+    def test_aggregated_arm_with_non_positive_mean_does_not_flag_on_cv(self):
+        # A mean at or below 0 proves the metric is signed, so CV says nothing about tails.
+        diag = aggregated_arpu_tail_diagnostics(
+            [("control", 100, -5.0, 110.5), ("treatment", 100, 10.0, 122.0)]
+        )
+        self.assertFalse(diag["heavy_tailed"])
+
 
 class RobustArpuIntegrationAndCliTests(unittest.TestCase):
     def test_heavy_tailed_revenue_risk_flag_in_engine_and_report(self):
