@@ -418,7 +418,12 @@ def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
 
     raw = panel.outcome[:, :start]
     y = raw - raw[:, :1]
-    rounding = _EPS * (float(np.abs(raw).max()) + 64.0 * float(np.abs(y).max()))
+    peak = float(np.abs(y).max())
+    # Work near 1 so variances and covariances of small changes cannot underflow when an
+    # unrelated constant unit set the panel's outer scale; a power of two is exact.
+    y_scale = math.ldexp(1.0, math.frexp(peak)[1] - 1) if peak > 0.0 else 1.0
+    y = y / y_scale
+    rounding = 64.0 * _EPS * (peak / y_scale)
     time = _pre_period_times(panel.periods[:start])
     slopes = y @ time / float(time @ time)
     groups = [slopes[ever], slopes[~ever]]
@@ -461,7 +466,7 @@ def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
     report.update(
         status="failed" if p_value < alpha else "passed",
         p_value=p_value,
-        slope_difference=difference,
+        slope_difference=difference * y_scale,
         slope_p_value=slope_p,
         joint_p_value=joint_p,
     )
@@ -711,7 +716,13 @@ def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
         "counterfactual_mean": counterfactual,
         "relative_lift": None,
     }
-    if counterfactual > 64.0 * _EPS * float(np.abs(panel.outcome).max()):
+    changes = panel.outcome - panel.outcome[:, :1]
+    counterfactual_scale = max(
+        float(np.abs(panel.outcome[panel.treated]).max()),
+        float(np.abs(changes).max()),
+        abs(fit.estimate),
+    )
+    if counterfactual > 64.0 * _EPS * counterfactual_scale:
         effect["relative_lift"] = fit.estimate / counterfactual
 
     summary = _panel_summary(panel, design, fit.negative_weight_share)
