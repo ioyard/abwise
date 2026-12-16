@@ -226,7 +226,7 @@ Suppose true lifts vary between experiments as N(0, τ²), and the lift's standa
 
 $$\Phi\left(\frac{\Phi^{-1}(p)}{\sqrt{1 + \sigma^2 / \tau^2}}\right)$$
 
-The gap grows with σ/τ, the noise compared with the lifts you are testing for. Estimate τ as the spread of measured lifts across your past experiments, or roughly as the lift you expect, and read σ from this run's interval (its half-width over 1.96 at `alpha = 0.05`):
+The gap grows with σ/τ, the noise compared with the lifts you are testing for. Estimate τ from your past experiments with their sampling noise removed: τ² ≈ var(measured lifts) − mean(squared standard errors), floored at 0. The raw spread of measured lifts overstates τ, by more than twice in one simulated set of 30 experiments ([#498](https://github.com/ioyard/abwise/issues/498)). Without past results, use roughly the lift you expect. Then read σ from this run's interval (its half-width over 1.96 at `alpha = 0.05`):
 
 | σ/τ | Reported 0.80 | Reported 0.90 | Reported 0.95 | Reported 0.97 | Reported 0.99 |
 |---:|---:|---:|---:|---:|---:|
@@ -451,6 +451,7 @@ Top-level `comparisons`, `srm`, and `recommendation` continue to reflect the poo
 ### Caveats for subgroup analysis
 
 - **Never compare subgroup p-values directly:** A treatment being significant in stratum A ($p = 0.02$) and not significant in stratum B ($p = 0.18$) is *not* evidence that the effect differs between strata (Gelman & Stern, 2006, *"The difference between 'significant' and 'not significant' is not itself statistically significant"*). Always check the formal interaction contrast and omnibus Cochran's $Q$ test in `stratified.interactions`.
+- **Per-stratum significance is not corrected across strata:** Each stratum's `significant` is corrected across treatments only. With $S$ strata, no true effect anywhere and a fixed-horizon test, the chance that at least one stratum is significant is $1 - (1 - \alpha)^S$: about 34% with 8 strata at $\alpha = 0.05$. Treat a lone significant stratum as a lead to confirm, not a finding.
 - **Pre-specify strata; beware exploratory subgroup hunting:** Testing many post-hoc slices inflates false positives even when pairwise contrasts within one stratification are multiplicity-adjusted. For exploratory heterogeneous treatment effect discovery across many candidate splits, use honest sample-splitting or cross-fitting (e.g., Wager & Athey, 2018) on a held-out sample rather than selecting subgroups and evaluating interaction p-values on the same data.
 - **Current scope limits:** Stratified analysis cannot be combined with `--state` (sequential look history), CUPED (`--covariate-column`, `--cuped-folds`, or covariate sufficient statistics), `--winsorize`, or `--bootstrap-samples`.
 
