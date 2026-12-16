@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "abwise"
-version = "1.2.0"
+version = "1.2.1"
 description = "Rigorous A/B test statistics in one CLI, built for agents and pipelines. JSON in, JSON out."
 readme = "README.md"
 license = "MIT"
