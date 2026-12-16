@@ -537,12 +537,16 @@ def aggregated_arpu_tail_diagnostics(
     """Estimate heavy-tail risk from aggregated ARPU moments ``(name, n, sum, sum_sq)``.
 
     Flags ``heavy_tailed=True`` when any arm has sample coefficient of variation ``sd / mean > 3.0``.
-    Only nonnegative revenue ties a high CV to a heavy tail, so an arm whose mean is 0 or below,
-    which proves the metric takes negative values, turns the rule off for every arm (#560).
+    Only nonnegative revenue ties a high CV to a heavy tail, so an arm whose sums prove the metric
+    takes negative values turns the rule off for every arm (#560): a mean of 0 or below, or
+    ``sum_sq > sum**2``, which ``y >= 0`` rules out because ``sum(y**2) <= sum(y)**2``.
     """
     signed = False
     per_variant_cv: dict[str, float] = {}
     for name, n, rev_sum, rev_sum_sq in variants:
+        # Relative tolerance so float noise on a single paying row does not count as signed.
+        if rev_sum_sq > rev_sum * rev_sum * (1.0 + 1e-9):
+            signed = True
         if n < 2:
             per_variant_cv[name] = 0.0
             continue
