@@ -1680,3 +1680,70 @@ class TestStateTracksCupedSettings:
         res = self._look(path, state, "a")
         assert res.exit_code == 0, res.output
         assert "cuped_settings" not in json.loads(state.read_text(encoding="utf-8"))
+
+
+def test_cli_rejects_small_unit_asymmetric_gram(tmp_path: Path) -> None:
+    """Issue #538: symmetry must be judged at the Gram's own scale, not floored at 1."""
+    variant = {
+        "revenue_sum_squares": 4,
+        "covariate_sums": [0.0, 0.0],
+        "covariate_gram": [[4e-12, 2e-12], [0.0, 4e-12]],
+        "outcome_covariate_sums": [2e-06, 0.0],
+    }
+    payload = {
+        "method": "fixed",
+        "primary_metric": "arpu",
+        "variants": [
+            {"name": "control", "is_control": True, "visitors": 4, "revenue_sum": 0, **variant},
+            {
+                "name": "treatment",
+                "is_control": False,
+                "visitors": 4,
+                "revenue_sum": 4,
+                **variant,
+                "revenue_sum_squares": 8,
+            },
+        ],
+    }
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps(payload))
+    result = CliRunner().invoke(cli, ["analyze", str(path), "--validate-only", "--no-config"])
+    assert result.exit_code == 1, result.output
+    assert "covariate_gram must be symmetric" in result.output
+
+
+@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+def test_symmetry_check_tolerates_rounding_at_any_scale(scale: float) -> None:
+    """A Gram summed in two orders differs only by rounding; that must pass at any units."""
+    rng = np.random.default_rng(538)
+    arms = []
+    for name, is_control in (("control", True), ("treatment", False)):
+        x = rng.normal(5.0, 2.0, size=(2000, 3)) * scale
+        y = rng.normal(10.0, 3.0, size=2000) + x.sum(axis=1) / scale
+        # Upper triangle summed in row order, lower triangle in sorted order: equal up to rounding.
+        gram = [
+            [
+                float(np.sum(x[:, j] * x[:, k]))
+                if j <= k
+                else math.fsum(np.sort(x[:, j] * x[:, k]).tolist()[::-1])
+                for k in range(3)
+            ]
+            for j in range(3)
+        ]
+        arms.append(
+            MultiCupedSums(
+                name,
+                is_control,
+                2000,
+                float(y.sum()),
+                float(np.sum(y * y)),
+                [float(v) for v in x.sum(axis=0)],
+                gram,
+                [float(v) for v in x.T @ y],
+            )
+        )
+    asym = max(
+        abs(a.x_gram[j][k] - a.x_gram[k][j]) for a in arms for j in range(3) for k in range(3)
+    )
+    assert asym > 0.0  # the two triangles really do disagree
+    compute_multivariate_cuped_adjustment(arms)

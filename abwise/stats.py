@@ -1729,7 +1729,10 @@ def validate_multivariate_cuped_aggregates(
         for k in range(j + 1, p):
             g_jk = float(gram[j, k])
             g_kj = float(gram[k, j])
-            sym_tol = 1e-9 * max(abs(g_jk), abs(g_kj), 1.0)
+            # Scale by the Cauchy-Schwarz bound sqrt(g_jj * g_kk), not a fixed floor, so the
+            # check means the same thing in any covariate units (#538).
+            pair_scale = math.sqrt(abs(float(gram[j, j]))) * math.sqrt(abs(float(gram[k, k])))
+            sym_tol = 1e-9 * max(abs(g_jk), abs(g_kj), pair_scale)
             if abs(g_jk - g_kj) > sym_tol:
                 raise ValueError(
                     f"{label}: covariate_gram must be symmetric "
