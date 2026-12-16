@@ -165,6 +165,21 @@ class RobustArpuStatsTests(unittest.TestCase):
         )
         self.assertFalse(diag["heavy_tailed"])
 
+    def test_aggregated_sums_that_prove_signed_revenue_do_not_flag_on_cv(self):
+        # The issue's arms: positive means, but sum_sq > sum**2, impossible for y >= 0 (#560).
+        diag = aggregated_arpu_tail_diagnostics(
+            [("control", 100, 5.0, 110.5), ("treatment", 100, 10.0, 122.0)]
+        )
+        self.assertGreater(diag["max_cv"], 3.0)
+        self.assertFalse(diag["heavy_tailed"])
+
+    def test_aggregated_single_whale_still_flags(self):
+        # One paying row: sum_sq == sum**2, the nonnegative limit, so the CV rule still applies.
+        diag = aggregated_arpu_tail_diagnostics(
+            [("control", 100, 1000.0, 1e6), ("treatment", 100, 0.1 * 3, 0.1**2 * 3)]
+        )
+        self.assertTrue(diag["heavy_tailed"])
+
 
 class RobustArpuIntegrationAndCliTests(unittest.TestCase):
     def test_heavy_tailed_revenue_risk_flag_in_engine_and_report(self):
