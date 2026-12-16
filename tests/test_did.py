@@ -883,6 +883,79 @@ def test_zero_counterfactual_still_nulls_relative_lift(outcome, treated):
     assert analyze_panel(_panel(outcome, treated))["effect"]["relative_lift"] is None
 
 
+@pytest.mark.parametrize("run", [analyze_panel, validate_panel], ids=["analyze", "validate"])
+@pytest.mark.parametrize("baseline", [1e16, 1e150])
+def test_constant_control_baseline_does_not_corrupt_pre_trend(run, baseline):
+    # #529: a constant control-unit baseline cancels in y = raw - raw[:, :1] and must not inflate
+    # the pre-trend rounding floor above a real nonzero sampling SE.
+    treated = np.array([[0, 0, 1], [0, 0, 1], [0, 0, 0], [0, 0, 0]], dtype=bool)
+    outcome = np.array(
+        [
+            [0.0, 3.0, 8.0],
+            [0.0, 4.0, 10.0],
+            [baseline, baseline, baseline],
+            [0.0, 1.0, 1.0],
+        ]
+    )
+    zero = outcome.copy()
+    zero[2] = 0.0
+    result = run(_panel(outcome, treated))
+    expected = run(_panel(zero, treated))
+    pre_trend = result["pre_trend"]
+    reference_p = 2.0 * sps.t.sf(3.0 / math.sqrt(0.5), 2.0)
+    assert pre_trend["slope_difference"] == pytest.approx(3.0)
+    assert pre_trend["slope_p_value"] == pytest.approx(reference_p, rel=1e-12)
+    assert pre_trend["p_value"] == pytest.approx(reference_p, rel=1e-12)
+    assert pre_trend["status"] == "passed"
+    assert "pre_trend_violation" not in result["risk_flags"]
+    assert pre_trend == expected["pre_trend"]
+
+
+def test_constant_control_baseline_does_not_disable_pre_trend_joint_test():
+    base = _geo(np.random.default_rng(12), n_treated=5, n_control=5, pre=3, post=1, noise=0.5)
+    outcome = base.outcome.copy()
+    outcome[-1, :] = 1e16
+    zero = base.outcome.copy()
+    zero[-1, :] = 0.0
+    shifted = analyze_panel(_panel(outcome, base.treated))["pre_trend"]
+    expected = analyze_panel(_panel(zero, base.treated))["pre_trend"]
+    assert shifted["joint_p_value"] is not None
+    assert shifted["joint_p_value"] == pytest.approx(expected["joint_p_value"], rel=1e-12)
+    assert shifted["slope_p_value"] == pytest.approx(expected["slope_p_value"], rel=1e-12)
+    assert shifted["p_value"] == pytest.approx(expected["p_value"], rel=1e-12)
+
+
+def test_pre_trend_extreme_constant_baseline_does_not_underflow_small_slopes():
+    treated = np.array([[0, 0, 1], [0, 0, 1], [0, 0, 0], [0, 0, 0]], dtype=bool)
+    outcome = np.array(
+        [
+            [0.0, 3e-10, 8e-10],
+            [0.0, 4e-10, 10e-10],
+            [1e150, 1e150, 1e150],
+            [0.0, 1e-10, 1e-10],
+        ]
+    )
+    pre_trend = validate_panel(_panel(outcome, treated))["pre_trend"]
+    reference_p = 2.0 * sps.t.sf(3.0 / math.sqrt(0.5), 2.0)
+    assert pre_trend["slope_difference"] == pytest.approx(3e-10, rel=1e-12)
+    assert pre_trend["slope_p_value"] == pytest.approx(reference_p, rel=1e-12)
+    assert pre_trend["status"] == "passed"
+
+
+def test_pre_trend_zero_variance_cases_remain_guarded():
+    treated = np.array([[0, 0, 1], [0, 0, 1], [0, 0, 0], [0, 0, 0]], dtype=bool)
+    flat = np.array([[1.0, 1.0, 5.0], [2.0, 2.0, 6.0], [1e16, 1e16, 1e16], [0.0, 0.0, 0.0]])
+    assert validate_panel(_panel(flat, treated))["pre_trend"]["slope_p_value"] == 1.0
+
+    parallel = np.array([[0.0, 2.0, 5.0], [1.0, 3.0, 6.0], [0.0, 2.0, 2.0], [5.0, 7.0, 7.0]])
+    assert validate_panel(_panel(parallel, treated))["pre_trend"]["slope_p_value"] == 1.0
+
+    diverging = np.array([[0.0, 2.0, 5.0], [1.0, 3.0, 6.0], [0.0, 0.0, 0.0], [5.0, 5.0, 5.0]])
+    diverging_report = validate_panel(_panel(diverging, treated))["pre_trend"]
+    assert diverging_report["slope_p_value"] == 0.0
+    assert diverging_report["status"] == "failed"
+
+
 SHARED_KEYS = ("schema_version", "method", "design", "alpha", "panel", "pre_trend")
 
 
