@@ -828,6 +828,61 @@ def test_results_do_not_depend_on_the_unit(scale):
         assert mine["p_value"] == pytest.approx(theirs["p_value"], rel=1e-9)
 
 
+@pytest.mark.parametrize("baseline", [1e14, 1e150])
+def test_constant_never_treated_unit_does_not_null_relative_lift(baseline):
+    # #530: a huge constant never-treated unit cancels from the unit fixed effects and never enters
+    # treated_mean, so it must not push the positive counterfactual below the relative_lift floor.
+    treated = np.array([[0, 1], [0, 1], [0, 0], [0, 0]], dtype=bool)
+    outcome = np.array([[0.0, 10.0], [0.0, 12.0], [0.0, 1.0], [baseline, baseline]])
+    zero = np.array([[0.0, 10.0], [0.0, 12.0], [0.0, 1.0], [0.0, 0.0]])
+    effect = analyze_panel(_panel(outcome, treated))["effect"]
+    expected = analyze_panel(_panel(zero, treated))["effect"]
+    assert effect["estimate"] == pytest.approx(10.5)
+    assert effect["treated_mean"] == pytest.approx(11.0)
+    assert effect["counterfactual_mean"] == pytest.approx(0.5)
+    assert effect["relative_lift"] == pytest.approx(21.0)
+    assert effect["relative_lift"] == pytest.approx(expected["relative_lift"], rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "treated"),
+    [
+        # Exact zero counterfactual.
+        (
+            np.array([[0.0, 10.0], [0.0, 12.0], [0.0, 0.0], [0.0, 0.0]]),
+            np.array([[0, 1], [0, 1], [0, 0], [0, 0]], dtype=bool),
+        ),
+        # Zero counterfactual alongside a huge constant never-treated unit.
+        (
+            np.array([[0.0, 0.1], [0.0, 0.2], [0.0, 0.3], [0.0, 0.0], [1e14, 1e14]]),
+            np.array([[0, 1], [0, 1], [0, 1], [0, 0], [0, 0]], dtype=bool),
+        ),
+        # Cancellation inside treated_mean with zero estimate (float noise around 0).
+        (
+            np.array(
+                [
+                    [100.3, 100.3],
+                    [-100.0, -100.0],
+                    [-0.2, -0.2],
+                    [-0.1, -0.1],
+                    [0.0, 0.0],
+                    [0.0, 0.0],
+                ]
+            ),
+            np.array([[0, 1], [0, 1], [0, 1], [0, 1], [0, 0], [0, 0]], dtype=bool),
+        ),
+        # All-zero panel.
+        (
+            np.zeros((4, 2)),
+            np.array([[0, 1], [0, 1], [0, 0], [0, 0]], dtype=bool),
+        ),
+    ],
+    ids=["exact-zero", "fractional-zero-with-large-control", "treated-cancellation", "all-zero"],
+)
+def test_zero_counterfactual_still_nulls_relative_lift(outcome, treated):
+    assert analyze_panel(_panel(outcome, treated))["effect"]["relative_lift"] is None
+
+
 SHARED_KEYS = ("schema_version", "method", "design", "alpha", "panel", "pre_trend")
 
 

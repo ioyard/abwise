@@ -711,7 +711,13 @@ def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
         "counterfactual_mean": counterfactual,
         "relative_lift": None,
     }
-    if counterfactual > 64.0 * _EPS * float(np.abs(panel.outcome).max()):
+    changes = panel.outcome - panel.outcome[:, :1]
+    counterfactual_scale = max(
+        float(np.abs(panel.outcome[panel.treated]).max()),
+        float(np.abs(changes).max()),
+        abs(fit.estimate),
+    )
+    if counterfactual > 64.0 * _EPS * counterfactual_scale:
         effect["relative_lift"] = fit.estimate / counterfactual
 
     summary = _panel_summary(panel, design, fit.negative_weight_share)
