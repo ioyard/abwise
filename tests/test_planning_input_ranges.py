@@ -325,3 +325,237 @@ def test_bayesian_duration_plans_a_lift_on_a_negative_baseline_mean():
                    "--relative-mde", "-0.1", "--max-days", "90"])  # fmt: skip
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["estimated_days"] is not None
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_power", "expected_alpha"),
+    [
+        # Issue #527 repros: fixed duration (ARPU & conversion) and fixed power (conversion & ARPU).
+        (
+            [
+                *("duration", "--method", "fixed", "--metric", "arpu"),
+                *("--baseline-mean", "1", "--baseline-sd", "1"),
+                *("--relative-mde", ".1", "--daily-traffic", "1000"),
+                *("--power", ".00001", "--no-config"),
+            ],
+            "1e-05",
+            "0.05",
+        ),
+        (
+            [
+                *("duration", "--method", "fixed", "--baseline-rate", "0.1"),
+                *("--relative-mde", ".1", "--daily-traffic", "1000"),
+                *("--power", ".00001", "--no-config"),
+            ],
+            "1e-05",
+            "0.05",
+        ),
+        (
+            [
+                *("power", "--method", "fixed", "--baseline-rate", "0.08"),
+                *("--n-per-variant", "10000", "--power", "0.04", "--no-config"),
+            ],
+            "0.04",
+            "0.05",
+        ),
+        (
+            [
+                *("power", "--method", "fixed", "--metric", "arpu"),
+                *("--baseline-mean", "10", "--baseline-sd", "20"),
+                *("--n-per-variant", "10000", "--power", "0.04", "--no-config"),
+            ],
+            "0.04",
+            "0.05",
+        ),
+        # Equality with alpha_per_comparison and Bonferroni multi-arm alpha_per_comparison.
+        (
+            [
+                *("duration", "--method", "fixed", "--baseline-rate", "0.08"),
+                *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+                *("--power", "0.05", "--no-config"),
+            ],
+            "0.05",
+            "0.05",
+        ),
+        (
+            [
+                *("duration", "--method", "fixed", "--baseline-rate", "0.08"),
+                *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+                *("--n-variants", "3", "--alpha", "0.05", "--power", "0.025", "--no-config"),
+            ],
+            "0.025",
+            "0.025",
+        ),
+        (
+            [
+                *("power", "--method", "fixed", "--baseline-rate", "0.08"),
+                *("--n-per-variant", "10000", "--n-variants", "3"),
+                *("--alpha", "0.05", "--power", "0.025", "--no-config"),
+            ],
+            "0.025",
+            "0.025",
+        ),
+        # Group-sequential (ARPU blew up to 34 billion at power = alpha / 2) and sequential.
+        (
+            [
+                *("duration", "--method", "group-sequential", "--metric", "arpu"),
+                *("--baseline-mean", "1", "--baseline-sd", "1"),
+                *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+                *("--power", "0.025", "--no-config"),
+            ],
+            "0.025",
+            "0.05",
+        ),
+        (
+            [
+                *("duration", "--method", "group-sequential", "--baseline-rate", "0.08"),
+                *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+                *("--power", "0.04", "--no-config"),
+            ],
+            "0.04",
+            "0.05",
+        ),
+        (
+            [
+                *("duration", "--method", "sequential", "--baseline-rate", "0.08"),
+                *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+                *("--power", "0.00001", "--no-config"),
+            ],
+            "1e-05",
+            "0.05",
+        ),
+        (
+            [
+                *("duration", "--method", "sequential", "--metric", "arpu"),
+                *("--baseline-mean", "1", "--baseline-sd", "1"),
+                *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+                *("--power", "0.04", "--no-config"),
+            ],
+            "0.04",
+            "0.05",
+        ),
+        (
+            [
+                *("power", "--method", "sequential", "--metric", "arpu"),
+                *("--baseline-mean", "10", "--baseline-sd", "20"),
+                *("--n-per-variant", "10000", "--power", "0.00001", "--no-config"),
+            ],
+            "1e-05",
+            "0.05",
+        ),
+        (
+            [
+                *("power", "--method", "sequential", "--baseline-rate", "0.08"),
+                *("--n-per-variant", "10000", "--power", "0.04", "--no-config"),
+            ],
+            "0.04",
+            "0.05",
+        ),
+        # Default power (0.8) rejected when alpha_per_comparison >= 0.8.
+        (
+            [
+                *("duration", "--method", "fixed", "--baseline-rate", "0.08"),
+                *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+                *("--alpha", "0.9", "--no-config"),
+            ],
+            "0.8",
+            "0.9",
+        ),
+        (
+            [
+                *("power", "--method", "fixed", "--baseline-rate", "0.08"),
+                *("--n-per-variant", "10000", "--alpha", "0.9", "--no-config"),
+            ],
+            "0.8",
+            "0.9",
+        ),
+    ],
+)
+def test_planning_rejects_target_power_at_or_below_alpha_per_comparison(
+    args, expected_power, expected_alpha
+):
+    result = _run(args)
+    _assert_clean_failure(result, "must exceed alpha_per_comparison")
+    assert result.exit_code == 1
+    assert expected_power in result.output, result.output
+    assert expected_alpha in result.output, result.output
+
+
+def test_planning_allows_target_power_above_bonferroni_alpha_per_comparison():
+    # With 3 variants and alpha=0.05, alpha_per_comparison=0.025, so power=0.03 is valid.
+    for args in (
+        [
+            *("duration", "--method", "fixed", "--baseline-rate", "0.08"),
+            *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+            *("--n-variants", "3", "--alpha", "0.05", "--power", "0.03", "--no-config"),
+        ],
+        [
+            *("power", "--method", "fixed", "--baseline-rate", "0.08"),
+            *("--n-per-variant", "10000", "--n-variants", "3"),
+            *("--alpha", "0.05", "--power", "0.03", "--no-config"),
+        ],
+        [
+            *("duration", "--method", "group-sequential", "--metric", "arpu"),
+            *("--baseline-mean", "1", "--baseline-sd", "1"),
+            *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+            *("--n-variants", "3", "--alpha", "0.05", "--power", "0.03", "--no-config"),
+        ],
+        [
+            *("duration", "--method", "sequential", "--baseline-rate", "0.08"),
+            *("--relative-mde", "0.1", "--daily-traffic", "1000"),
+            *("--n-variants", "3", "--alpha", "0.05", "--power", "0.03", "--no-config"),
+        ],
+        [
+            *("power", "--method", "sequential", "--baseline-rate", "0.08"),
+            *("--n-per-variant", "10000", "--n-variants", "3"),
+            *("--alpha", "0.05", "--power", "0.03", "--no-config"),
+        ],
+    ):
+        result = _run(args)
+        assert result.exit_code == 0, f"{args}: {result.output}"
+
+
+def test_power_solve_for_achieved_power_still_allows_high_alpha():
+    # No target --power is passed when solving for power from --relative-mde.
+    result = _run(
+        [
+            *("power", "--method", "fixed", "--baseline-rate", "0.08"),
+            *("--n-per-variant", "10000", "--relative-mde", "0.1", "--alpha", "0.9", "--no-config"),
+        ]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["power"] > 0.9
+
+
+def test_duration_input_file_rejects_power_at_or_below_alpha_per_comparison():
+    payload = {
+        "method": "fixed",
+        "baseline_rate": 0.08,
+        "relative_mde": 0.1,
+        "daily_traffic": 1000,
+        "alpha": 0.05,
+        "power": 0.04,
+    }
+    result = _run(["duration", "--input", "-", "--no-config"], stdin=json.dumps(payload))
+    _assert_clean_failure(result, "must exceed alpha_per_comparison")
+    assert result.exit_code == 1
+    assert "0.04" in result.output and "0.05" in result.output
+
+
+def test_group_sequential_duration_direct_rejects_power_at_or_below_alpha():
+    from abwise.group_sequential import group_sequential_duration
+    from abwise.planning import DurationPlan
+
+    fake_fixed = DurationPlan(
+        method="fixed",
+        estimated_days=1.0,
+        n_per_variant=10,
+        n_by_variant=[10, 10],
+        n_total=20,
+        assumptions={"metric": "arpu", "n_variants": 2, "power": 0.025},
+        diagnostics={"alpha_per_comparison": 0.05},
+    )
+    with pytest.raises(ValueError, match="must exceed alpha_per_comparison"):
+        group_sequential_duration(
+            fake_fixed, looks=5, spending="obrien-fleming", daily_total_traffic=1000
+        )

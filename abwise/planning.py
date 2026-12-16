@@ -427,6 +427,16 @@ def reject_zero_baseline_default_tau(baseline_mean: float) -> None:
         )
 
 
+def _validate_target_power(power: float, alpha_per_comparison: float) -> None:
+    if not 0 < power < 1:
+        raise ValueError("power must be in (0, 1).")
+    if power <= alpha_per_comparison:
+        raise ValueError(
+            f"power ({power:g}) must exceed alpha_per_comparison ({alpha_per_comparison:g}); "
+            "target power must be in (alpha_per_comparison, 1)."
+        )
+
+
 def _validate_common(daily_total_traffic: int, n_variants: int, alpha: float, power: float):
     if daily_total_traffic <= 0:
         raise ValueError("daily_total_traffic must be positive.")
@@ -435,8 +445,7 @@ def _validate_common(daily_total_traffic: int, n_variants: int, alpha: float, po
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1).")
     check_alpha_floor(alpha)
-    if not 0 < power < 1:
-        raise ValueError("power must be in (0, 1).")
+    _validate_target_power(power, alpha / (n_variants - 1))
 
 
 # 100 years. The day search builds a list of candidate days, so an unbounded horizon such as

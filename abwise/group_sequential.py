@@ -29,7 +29,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from .planning import DurationPlan, _msprt_conversion_variances, allocate_split
+from .planning import (
+    DurationPlan,
+    _msprt_conversion_variances,
+    _validate_target_power,
+    allocate_split,
+)
 from .state import (
     _ARM_FIELDS,
     _CONFIG_FIELDS,
@@ -450,6 +455,7 @@ def group_sequential_duration(
     assert fixed.n_per_variant is not None and fixed.n_total is not None
     alpha = fixed.diagnostics["alpha_per_comparison"]
     power = fixed.assumptions["power"]
+    _validate_target_power(power, alpha)
     fractions = [k / looks for k in range(1, looks + 1)]
     critical, _ = boundaries(fractions, alpha, spending)
     proportions = fixed.assumptions.get("expected_split")

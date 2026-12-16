@@ -3030,8 +3030,9 @@ def build_duration_input_schema() -> dict[str, Any]:
                 "exclusiveMaximum": 1,
                 "default": 0.8,
                 "description": (
-                    "Target statistical power (sequential, fixed and group-sequential methods "
-                    "only)."
+                    "Target statistical power in (alpha_per_comparison, 1), where "
+                    "alpha_per_comparison = alpha / (n_variants - 1) "
+                    "(sequential, fixed and group-sequential methods only)."
                 ),
             },
             "sequential_tau": {
