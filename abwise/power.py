@@ -30,6 +30,7 @@ from .planning import (
     _resolve_split,
     _validate_baseline_rate,
     _validate_cuped_r_squared,
+    _validate_target_power,
     _variance_factor,
     _z,
     apportion_n,
@@ -117,8 +118,8 @@ def _validate_common_power(n_variants: int, alpha: float, power: float | None) -
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1).")
     check_alpha_floor(alpha)
-    if power is not None and not 0 < power < 1:
-        raise ValueError("power must be in (0, 1).")
+    if power is not None:
+        _validate_target_power(power, alpha / (n_variants - 1))
 
 
 def _resolve_arm_sizes(

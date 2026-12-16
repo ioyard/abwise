@@ -281,7 +281,13 @@ def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
     help=_CLUSTER_HELP["cluster_size_cv"],
 )
 @_option(FIXED_SEQ, "--alpha", type=float, default=None, help="Family-wise alpha. [default: 0.05]")
-@_option(FIXED_SEQ, "--power", type=float, default=None, help="Target power. [default: 0.8]")
+@_option(
+    FIXED_SEQ,
+    "--power",
+    type=float,
+    default=None,
+    help="Target power in (alpha_per_comparison, 1). [default: 0.8]",
+)
 @_option(
     SEQ,
     "--sequential-tau",
@@ -832,7 +838,10 @@ Examples:
     "target_power",
     type=float,
     default=None,
-    help="Target power. Give it (or neither) to get the minimum detectable lift. [default: 0.8]",
+    help=(
+        "Target power in (alpha_per_comparison, 1). Give it (or neither) to get the minimum "
+        "detectable lift. [default: 0.8]"
+    ),
 )
 @click.option("--baseline-rate", type=float, default=None, help="Baseline conversion rate.")
 @click.option("--baseline-mean", type=float, default=None, help="Baseline ARPU mean.")
