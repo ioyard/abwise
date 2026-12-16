@@ -768,8 +768,10 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     type=str,
     default=None,
     help=(
-        "Expected SRM traffic weights as 'control=0.8,v1=0.2', or '0.8,0.2' in variant order "
-        "(control first for row-level input). [default: equal]"
+        "Expected SRM traffic weights. Prefer names for uneven splits: 'control=0.9,v1=0.1'. "
+        "Positional '0.9,0.1' is read in this order: row-level CSV/XLSX, control first, then "
+        "treatments by first appearance; JSON, the 'variants' order; aggregated CSV/XLSX, row "
+        "order. [default: equal]"
     ),
 )
 @_option(

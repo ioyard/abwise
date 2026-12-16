@@ -273,3 +273,34 @@ def test_statistical_guardrails_sharing_a_name_are_rejected_under_state(tmp_path
     assert result.exit_code == 1, result.output
     assert "'error_rate' is used more than once" in result.output
     assert not (tmp_path / "g.state.json").exists()
+
+
+def test_statistical_guardrails_sharing_a_name_in_project_config_are_rejected_under_state(
+    tmp_path, monkeypatch
+):
+    # Guardrails come only from the input file or [tool.abwise], never from a repeatable CLI
+    # flag, so a duplicate name is invalid input (exit 1) on both paths, not a flag conflict.
+    n, *_ = LOOK_1
+    tables = "".join(
+        f"""
+[[tool.abwise.guardrails]]
+name = "error_rate"
+metric = "conversion_rate"
+direction = "decrease"
+max_relative_change = 0.0
+variants = [
+    {{ name = "control", visitors = {n}, conversions = {c} }},
+    {{ name = "treatment", visitors = {n}, conversions = {t} }},
+]
+"""
+        for c, t in ((200, 330), (10, 12))
+    )
+    (tmp_path / "pyproject.toml").write_text(f"[tool.abwise]\n{tables}", encoding="utf-8")
+    data = payload(LOOK_1)
+    del data["guardrails"]
+    (tmp_path / "look.json").write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, ["analyze", "look.json", "--state", "g.state.json"])
+    assert result.exit_code == 1, result.output
+    assert "'error_rate' is used more than once" in result.output
+    assert not (tmp_path / "g.state.json").exists()
