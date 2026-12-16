@@ -312,3 +312,47 @@ def test_long_unicode_output_name_that_fits_name_max_is_written(tmp_path: Path) 
     assert result.exit_code == 0, result.output
     assert json.loads(target.read_text())["passed"] is True
     assert [p.name for p in tmp_path.iterdir()] == [target.name]
+
+
+@pytest.mark.parametrize("failing", ["out.json", "report.md", "state.json"])
+def test_a_failed_replace_leaves_every_target_unchanged(tmp_path, monkeypatch, failing) -> None:
+    # #557: a later replace failing must not leave earlier targets already replaced.
+    out, report, state = tmp_path / "out.json", tmp_path / "report.md", tmp_path / "state.json"
+    args = ["analyze", CHECKOUT, "--method", "sequential", "--no-config", "--state", str(state)]
+    args += ["--output", str(out), "--report", str(report)]
+    assert invoke(args).exit_code == 0
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == tmp_path / failing:
+            raise OSError(errno.EIO, "Injected I/O failure")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(cli_module.os, "replace", replace)
+
+    result = invoke(args)
+
+    assert_write_error(result, tmp_path / failing, "Injected I/O failure")
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_a_failed_replace_removes_targets_it_created(tmp_path, monkeypatch) -> None:
+    out, state = tmp_path / "out.json", tmp_path / "state.json"
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == state:
+            raise OSError(errno.EIO, "Injected I/O failure")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(cli_module.os, "replace", replace)
+
+    result = invoke(
+        ["analyze", CHECKOUT, "--method", "sequential", "--no-config", "--state", str(state)]
+        + ["--output", str(out)]
+    )
+
+    assert_write_error(result, state, "Injected I/O failure")
+    assert not out.exists() and not state.exists()
+    assert list(tmp_path.glob(".*.tmp")) == list(tmp_path.glob(".*.bak")) == []

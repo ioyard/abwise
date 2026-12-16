@@ -10,11 +10,12 @@ import json
 import math
 import os
 import re
+import shutil
 import stat
 import sys
 import time
 from collections.abc import Container, Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -123,7 +124,8 @@ def _write_outputs(
     if it cannot be replaced atomically, nothing is written.
 
     ``guard`` is entered once everything is staged and held while stdout and the files are
-    written; if entering it raises, nothing is written.
+    written; if entering it raises, nothing is written. If moving one file into place fails,
+    the files already moved are restored, so the targets change together or not at all.
     """
     staged: list[tuple[str, Path, Path]] = []  # (path as given, temp file, target)
     in_place: list[tuple[str, Path, str]] = []
@@ -156,12 +158,56 @@ def _write_outputs(
             for path, target, content in in_place:
                 with _write_errors(path):
                     target.write_text(content, encoding="utf-8")
-            for path, tmp, target in staged:
-                with _write_errors(path):
-                    _replace(tmp, target)
+            _commit(staged)
     finally:
         for _, tmp, _ in staged:
             tmp.unlink(missing_ok=True)
+
+
+def _commit(staged: list[tuple[str, Path, Path]]) -> None:
+    """Move each staged temp file onto its target, all or none.
+
+    Each existing target is first hard-linked (or copied) to a backup beside it. If a later
+    replace fails, the targets already replaced are restored from their backups, and those
+    that did not exist before are removed, so no target is left changed.
+    """
+    backups: list[Path] = []
+    done: list[tuple[Path, Path | None]] = []  # (replaced target, backup of its old content)
+    try:
+        for path, tmp, target in staged:
+            with _write_errors(path):
+                backup = _backup(target)
+                if backup is not None:
+                    backups.append(backup)
+                _replace(tmp, target)
+            done.append((target, backup))
+    except BaseException:
+        for target, backup in reversed(done):
+            with suppress(OSError):
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, target)
+        raise
+    finally:
+        for backup in backups:
+            backup.unlink(missing_ok=True)
+
+
+def _backup(target: Path) -> Path | None:
+    """Keep ``target``'s current content under a new name beside it, or None if it is absent."""
+    if not target.exists():
+        return None
+    backup = target.with_name(f".{target.name[:_STAGED_NAME_KEPT_CHARS]}.{os.urandom(4).hex()}.bak")
+    try:
+        os.link(target, backup)
+    except OSError:
+        try:
+            shutil.copy2(target, backup)
+        except BaseException:
+            backup.unlink(missing_ok=True)
+            raise
+    return backup
 
 
 _NAME_MAX_BYTES = 255
