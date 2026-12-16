@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 from .jsonio import loads_json
 
 if TYPE_CHECKING:
-    from .models import AnalysisInput, AnalysisResult, ComparisonResult
+    from .models import AnalysisInput, AnalysisResult, ComparisonResult, GuardrailInput
 
 STATE_SCHEMA_VERSION = "1"
 
@@ -77,6 +77,9 @@ _LOOK_FIELDS = (
     "recommendation_action",
 )
 _LOOK_OPTIONAL = ("srm_passed", "srm_p_value")
+# Only a sequential state file tracks statistical guardrails (issue #484); absent in files
+# written before.
+_GUARDRAILS = "guardrails"
 
 _ARM_FIELDS = {"visitors", "conversions", "revenue_sum", "numerator_sum", "denominator_sum"}
 _COUNT_ARM_FIELDS = {"visitors", "conversions"}  # whole numbers of units
@@ -90,6 +93,26 @@ _COMPARISON_NUMBERS = {
 _COMPARISON_INTERVAL = {"ci_low", "ci_high", "running_ci_low", "running_ci_high"}  # or null
 # p_value and significant are both null for an ARPU arm with fewer than 2 visitors (#243).
 _COMPARISON_FIELDS = {*_COMPARISON_NUMBERS, *_COMPARISON_INTERVAL, "p_value", "significant"}
+
+# What defines a statistical guardrail's test: a look that changes any of these, or adds or
+# drops a guardrail, does not continue the recorded one (issue #484).
+_GUARDRAIL_DEFINITION_FIELDS = (
+    "metric",
+    "direction",
+    "max_relative_change",
+    "test",
+    "explicit_sequential_tau",
+)
+_GUARDRAIL_TESTS = ("harm", "non_inferiority")  # models.GUARDRAIL_TESTS, kept light
+_GUARDRAIL_COMPARISON_FIELDS = {
+    "sequential_tau",
+    "e_value",
+    "absolute_lift",
+    "regressed",
+    "non_inferior",
+    "outcome",
+}
+_GUARDRAIL_OUTCOMES = ("regressed", "non_inferior", "inconclusive")
 
 # A pinned default tau more than this factor away from the current look's default, either way,
 # is flagged stale_sequential_tau.
@@ -250,6 +273,12 @@ class LookHistory:
             if data is None
             else TauPins(data["sequential_tau"], data["sequential_tau_explicit"])
         )
+        # Statistical guardrails (issue #484): their recorded definitions (None at the first
+        # look, and in files written before guardrails were tracked), this look's tau pins
+        # per guardrail, and this look's verdicts per guardrail and treatment.
+        self._guardrails: dict[str, Any] | None = None if data is None else data.get("guardrails")
+        self._guardrail_taus: dict[str, TauPins] = {}
+        self._guardrail_verdicts: dict[str, dict[str, dict[str, Any]]] = {}
 
     @classmethod
     def load(cls, path: str) -> LookHistory:
@@ -324,7 +353,11 @@ class LookHistory:
         """
         if self._data is None:
             return
-        mismatches = self._config_mismatches(inp, correction) + self._count_mismatches(inp)
+        mismatches = (
+            self._config_mismatches(inp, correction)
+            + self._count_mismatches(inp)
+            + self._guardrail_mismatches(inp)
+        )
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
             only_renamed = all(m.startswith("experiment_name:") for m in mismatches)
@@ -413,6 +446,150 @@ class LookHistory:
         The engine records in the returned ``TauPins`` the tau it uses for each treatment.
         """
         return self._taus
+
+    def _guardrail_mismatches(self, inp: AnalysisInput) -> list[str]:
+        """Statistical guardrails added, dropped or redefined since the first look, and
+        guardrail counts below their maximum over the earlier looks (issue #484).
+
+        Not checked against a file written before guardrails were tracked: its first look
+        under this release records them.
+        """
+        if self._guardrails is None:
+            return []
+        now = {item.name: guardrail_definition(item) for item in _statistical_guardrails(inp)}
+        out = []
+        for name in sorted(set(self._guardrails) - set(now)):
+            out.append(f"guardrail {name!r}: in the state file, not in this look")
+        for name in sorted(set(now) - set(self._guardrails)):
+            out.append(
+                f"guardrail {name!r}: not in the state file (a guardrail cannot be added mid-test)"
+            )
+        for name in sorted(set(now) & set(self._guardrails)):
+            before = self._guardrails[name]
+            for field in _GUARDRAIL_DEFINITION_FIELDS:
+                if before[field] != now[name][field]:
+                    out.append(
+                        f"guardrail {name!r} {field}: {before[field]!r} in the state file, "
+                        f"{now[name][field]!r} now"
+                    )
+        for item in _statistical_guardrails(inp):
+            assert item.variants is not None and item.metric is not None
+            for variant in item.variants:
+                for field in COUNT_FIELDS.get(item.metric, ("visitors",)):
+                    earlier = [
+                        look["guardrails"][item.name]["arms"][variant.name][field]
+                        for look in self.looks
+                        if field
+                        in look.get("guardrails", {})
+                        .get(item.name, {})
+                        .get("arms", {})
+                        .get(variant.name, {})
+                    ]
+                    old, new = max(earlier, default=None), _count(variant, field)
+                    if old is not None and new < old:
+                        out.append(
+                            f"guardrail {item.name!r}: {field} for {variant.name} decreased "
+                            f"from {old!r} to {new!r} (looks must use cumulative totals, not "
+                            "one period's data)"
+                        )
+        return out
+
+    def _guardrail_continues(self, item: GuardrailInput) -> bool:
+        """Whether ``item`` is the guardrail the state file recorded under its name."""
+        recorded = (self._guardrails or {}).get(item.name)
+        return recorded is not None and all(
+            recorded[field] == value for field, value in guardrail_definition(item).items()
+        )
+
+    def guardrail_taus(self, item: GuardrailInput) -> TauPins:
+        """The statistical guardrail ``item``'s mSPRT tau per treatment, pinned as the primary
+        metric's is (see ``TauPins``); the engine records in it the tau each treatment used.
+
+        A guardrail redefined since the first look (a forced look) starts from no pins.
+        """
+        pins = self._guardrail_taus.get(item.name)
+        if pins is None:
+            recorded = (self._guardrails or {}).get(item.name)
+            pinned = {}
+            if recorded is not None and self._guardrail_continues(item):
+                pinned = recorded["sequential_tau"]
+            pins = TauPins(pinned, [])
+            self._guardrail_taus[item.name] = pins
+        return pins
+
+    def decide_guardrail(
+        self,
+        item: GuardrailInput,
+        treatment: str,
+        *,
+        regressed: bool,
+        non_inferior: bool,
+        beyond_margin: bool,
+    ) -> tuple[int | None, int | None]:
+        """The looks a statistical guardrail's regression and non-inferiority stand from.
+
+        ``regressed`` and ``non_inferior`` are this look's own verdicts for ``treatment``, and
+        ``beyond_margin`` whether this look's estimate lies beyond the margin in the harm
+        direction. Returns ``(regressed_look, non_inferior_look)``, each None when not shown.
+
+        The earlier looks counted are those that ran the same test, as for the primary metric
+        (``_counted_looks``): not forced, SRM passed, the same guardrail definition and tau. A
+        bound of a confidence sequence crossed at any of them stays crossed (Ville's
+        inequality), so a regression shown at one stands at every later look: the guardrail
+        errs towards blocking. Non-inferiority shown at one stands too, unless this look's
+        estimate is beyond the margin, the primary metric's sign-change rule; a regression
+        overrides it.
+        """
+        pins = self.guardrail_taus(item)
+        tau = pins.used.get(treatment)
+        counted = (
+            [
+                (look["look_number"], look["guardrails"][item.name]["comparisons"][treatment])
+                for look in self.looks
+                if not look["forced"]
+                and not _srm_failed(look)
+                and treatment
+                in look.get("guardrails", {}).get(item.name, {}).get("comparisons", {})
+                and look["guardrails"][item.name]["comparisons"][treatment]["sequential_tau"] == tau
+            ]
+            if self._guardrail_continues(item)
+            else []
+        )
+        regressed_look = next((n for n, r in counted if r["regressed"]), None)
+        if regressed_look is None and regressed:
+            regressed_look = self.look_number
+        non_inferior_look = None
+        if regressed_look is None:
+            non_inferior_look = next((n for n, r in counted if r["non_inferior"]), None)
+            if non_inferior_look is None or beyond_margin:
+                non_inferior_look = self.look_number if non_inferior else None
+        self._guardrail_verdicts.setdefault(item.name, {})[treatment] = {
+            "regressed": regressed,
+            "non_inferior": non_inferior,
+            "regressed_look": regressed_look,
+            "non_inferior_look": non_inferior_look,
+        }
+        return regressed_look, non_inferior_look
+
+    def _guardrail_settings(self) -> dict[str, dict[str, dict[str, Any]]]:
+        out: dict[str, dict[str, dict[str, Any]]] = {}
+        for name, verdicts in self._guardrail_verdicts.items():
+            pins = self._guardrail_taus[name]
+            out[name] = {
+                treatment: {
+                    "sequential_tau": pins.used[treatment],
+                    "sequential_tau_pinned": pins.pin[treatment],
+                    "default_sequential_tau": pins.defaults[treatment],
+                    "look_outcome": _outcome(v["regressed"], v["non_inferior"]),
+                    "outcome": _outcome(
+                        v["regressed_look"] is not None, v["non_inferior_look"] is not None
+                    ),
+                    "regressed_look": v["regressed_look"],
+                    "non_inferior_look": v["non_inferior_look"],
+                }
+                for treatment, v in verdicts.items()
+            }
+        return out
 
     def stopping_rule(self, correction: str, treatments: int) -> str:
         """``running_max`` when a threshold crossed at an earlier look may stay crossed.
@@ -551,6 +728,7 @@ class LookHistory:
             "decision_e_values": {c.treatment: decided[c.treatment] for c in comparisons},
             "running_intervals": self.running_intervals(comparisons),
             "srm_failed_looks": self.srm_failed_looks(srm_passed=srm_passed),
+            "guardrails": self._guardrail_settings(),
             "forced": self.forced,
             "mismatches": list(self.mismatches),
         }
@@ -610,6 +788,7 @@ class LookHistory:
         data["sequential_tau_explicit"] = sorted(
             name for name in taus if taus[name] is not None and self._taus.pinned_explicitly(name)
         )
+        data["guardrails"] = self._recorded_guardrails(data.get("guardrails"), inp)
         fields = COUNT_FIELDS.get(inp.primary_metric, ("visitors",))
         running = seq["running_max_e_values"]
         intervals = seq["running_intervals"]
@@ -640,11 +819,87 @@ class LookHistory:
                 "recommendation_action": (
                     result.recommendation.action if result.recommendation is not None else None
                 ),
+                "guardrails": self._look_guardrails(inp, result),
             }
         )
         # Never write a file the loader (and the schema) would reject at the next look.
         _validate(data, self.path)
         return json.dumps(data, indent=2) + "\n"
+
+    def _recorded_guardrails(
+        self, recorded: dict[str, Any] | None, inp: AnalysisInput
+    ) -> dict[str, Any]:
+        """The state file's guardrail definitions and pinned taus after this look.
+
+        The first look (or the first under this release, for a file written before guardrails
+        were tracked) records this look's statistical guardrails. Later looks keep them, as a
+        forced look keeps the recorded configuration, and pin a tau still unpinned.
+        """
+        if recorded is None:
+            recorded = {
+                item.name: {**guardrail_definition(item), "sequential_tau": {}}
+                for item in _statistical_guardrails(inp)
+            }
+        out = {name: dict(entry) for name, entry in recorded.items()}
+        for item in _statistical_guardrails(inp):
+            pins = self._guardrail_taus.get(item.name)
+            if pins is None or item.name not in out:
+                continue
+            entry = out[item.name]
+            if any(entry[k] != v for k, v in guardrail_definition(item).items()):
+                continue
+            taus = dict(entry["sequential_tau"])
+            for treatment, tau in pins.used.items():
+                if taus.get(treatment) is None:
+                    taus[treatment] = tau if pins.pin[treatment] else None
+            entry["sequential_tau"] = taus
+        return out
+
+    def _look_guardrails(self, inp: AnalysisInput, result: AnalysisResult) -> dict[str, Any]:
+        """This look's statistical guardrails: cumulative counts per arm, and per treatment
+        the tau, e-value and estimate, this look's own verdicts and the decided outcome."""
+        decided = {(g.name, g.variant): g for g in result.guardrails if g.mode == "statistical"}
+        out: dict[str, Any] = {}
+        for item in _statistical_guardrails(inp):
+            assert item.variants is not None and item.metric is not None
+            verdicts = self._guardrail_verdicts.get(item.name, {})
+            fields = COUNT_FIELDS.get(item.metric, ("visitors",))
+            comparisons = {}
+            for treatment, v in verdicts.items():
+                g = decided[(item.name, treatment)]
+                assert g.comparison is not None
+                comparisons[treatment] = {
+                    "sequential_tau": g.comparison.sequential_tau,
+                    "e_value": g.comparison.e_value,
+                    "absolute_lift": g.comparison.absolute_lift,
+                    "regressed": v["regressed"],
+                    "non_inferior": v["non_inferior"],
+                    "outcome": g.outcome,
+                }
+            out[item.name] = {
+                "arms": {v.name: {f: _count(v, f) for f in fields} for v in item.variants},
+                "comparisons": comparisons,
+            }
+        return out
+
+
+def guardrail_definition(item: GuardrailInput) -> dict[str, Any]:
+    """What defines a statistical guardrail's test across looks (issue #484)."""
+    return {
+        "metric": item.metric,
+        "direction": item.direction.lower().strip(),
+        "max_relative_change": item.max_relative_change,
+        "test": item.test or "harm",
+        "explicit_sequential_tau": item.sequential_tau,
+    }
+
+
+def _statistical_guardrails(inp: AnalysisInput) -> list[GuardrailInput]:
+    return [item for item in inp.guardrails if item.variants is not None]
+
+
+def _outcome(regressed: bool, non_inferior: bool) -> str:
+    return "regressed" if regressed else "non_inferior" if non_inferior else "inconclusive"
 
 
 def _with_stripped_names(data: dict[str, Any]) -> dict[str, Any]:
@@ -818,7 +1073,7 @@ def _validate(data: Any, path: str) -> None:
     missing = [k for k in _REQUIRED if k not in data]
     if missing:
         raise fail(f"missing field(s) {', '.join(missing)}.")
-    extra = sorted(set(data) - set(_REQUIRED) - set(_OPTIONAL))
+    extra = sorted(set(data) - {*_REQUIRED, *_OPTIONAL, _GUARDRAILS})
     if extra:
         raise fail(f"unknown field(s) {', '.join(extra)}.")
     for key in ("experiment_name", "control_variant"):
@@ -855,6 +1110,9 @@ def _validate(data: Any, path: str) -> None:
             "sequential_tau_explicit must list treatments whose sequential_tau is pinned "
             "(a number)."
         )
+    guardrails = _guardrails_problem(data.get("guardrails"))
+    if guardrails:
+        raise fail(guardrails)
     looks: Any = data["looks"]
     if not isinstance(looks, list) or not looks:
         raise fail("looks must be a non-empty list.")
@@ -895,6 +1153,85 @@ def _validate(data: Any, path: str) -> None:
                 )
 
 
+def _guardrails_problem(guardrails: Any) -> str | None:
+    """What is wrong with the state file's ``guardrails`` definitions, or None (or absent)."""
+    if guardrails is None:
+        return None
+    message = (
+        "guardrails must map each statistical guardrail's name to its metric, direction, "
+        "max_relative_change, test, explicit_sequential_tau (a positive number or null) and "
+        "sequential_tau (treatments to positive numbers, or null while unpinned)."
+    )
+    if not isinstance(guardrails, dict):
+        return message
+    for entry in guardrails.values():
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {*_GUARDRAIL_DEFINITION_FIELDS, "sequential_tau"}
+            or not isinstance(entry["metric"], str)
+            or entry["direction"] not in ("increase", "decrease")
+            or not _is_number(entry["max_relative_change"])
+            or entry["test"] not in _GUARDRAIL_TESTS
+            or not (
+                entry["explicit_sequential_tau"] is None
+                or (
+                    _is_number(entry["explicit_sequential_tau"])
+                    and entry["explicit_sequential_tau"] > 0
+                )
+            )
+            or not isinstance(entry["sequential_tau"], dict)
+            or not all(
+                t is None or (_is_number(t) and t > 0) for t in entry["sequential_tau"].values()
+            )
+        ):
+            return message
+    return None
+
+
+def _look_guardrails_problem(look: dict[str, Any]) -> str | None:
+    """What is wrong with one look's ``guardrails`` record, or None (or absent)."""
+    if "guardrails" not in look:
+        return None
+    message = (
+        ".guardrails must map each guardrail to its arms (cumulative counts) and comparisons "
+        f"(per treatment: numeric sequential_tau, e_value and absolute_lift, regressed and "
+        f"non_inferior true or false, and outcome one of {', '.join(_GUARDRAIL_OUTCOMES)})."
+    )
+    guardrails = look["guardrails"]
+    if not isinstance(guardrails, dict):
+        return message
+    for entry in guardrails.values():
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"arms", "comparisons"}
+            or not isinstance(entry["arms"], dict)
+            or not all(
+                isinstance(counts, dict)
+                and "visitors" in counts
+                and set(counts) <= _ARM_FIELDS
+                and all(
+                    _is_int(v) and v >= 0 if k in _COUNT_ARM_FIELDS else _is_number(v)
+                    for k, v in counts.items()
+                )
+                for counts in entry["arms"].values()
+            )
+            or not isinstance(entry["comparisons"], dict)
+            or not all(
+                isinstance(comp, dict)
+                and set(comp) == _GUARDRAIL_COMPARISON_FIELDS
+                and all(_is_number(comp[k]) for k in ("sequential_tau", "e_value", "absolute_lift"))
+                and comp["sequential_tau"] >= 0
+                and comp["e_value"] >= 0
+                and isinstance(comp["regressed"], bool)
+                and isinstance(comp["non_inferior"], bool)
+                and comp["outcome"] in _GUARDRAIL_OUTCOMES
+                for comp in entry["comparisons"].values()
+            )
+        ):
+            return message
+    return None
+
+
 def _srm_failed(look: dict[str, Any]) -> bool:
     """Whether a recorded look failed SRM (older state files without the field did not)."""
     return look.get("srm_passed") is False
@@ -917,7 +1254,7 @@ def _look_problem(look: Any, number: int) -> str | None:
     missing = [k for k in _LOOK_FIELDS if k not in look]
     if missing:
         return f" is missing field(s) {', '.join(missing)}."
-    extra = sorted(set(look) - set(_LOOK_FIELDS) - set(_LOOK_OPTIONAL))
+    extra = sorted(set(look) - {*_LOOK_FIELDS, *_LOOK_OPTIONAL, _GUARDRAILS})
     if extra:
         return f" has unknown field(s) {', '.join(extra)}."
     if not _is_int(look["look_number"]) or look["look_number"] != number:
@@ -928,7 +1265,7 @@ def _look_problem(look: Any, number: int) -> str | None:
         return ".forced must be true or false."
     if not _is_str_list(look["mismatches"]):
         return ".mismatches must be a list of strings."
-    srm_problem = _srm_fields_problem(look)
+    srm_problem = _srm_fields_problem(look) or _look_guardrails_problem(look)
     if srm_problem:
         return srm_problem
     action = look["recommendation_action"]

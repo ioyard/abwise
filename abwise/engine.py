@@ -403,6 +403,14 @@ def _check_history(inp: AnalysisInput, history: LookHistory | None) -> None:
         raise ValueError("A sequential state file only applies when method is 'sequential'.")
     if history is not None and inp.strata:
         raise ValueError("Stratified analysis cannot be combined with a state file.")
+    if history is not None and inp.method == "sequential":
+        names = [g.name for g in inp.guardrails if g.variants is not None]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            raise ValueError(
+                "A sequential state file tracks statistical guardrails by name, so each needs "
+                f"its own: {', '.join(map(repr, repeated))} is used more than once."
+            )
 
 
 def _is_repeated_bayesian_look(inp: AnalysisInput, history: LookHistory | None) -> bool:
@@ -487,12 +495,13 @@ def _analyze(
     if _has_cuped(inp.variants):
         cuped_arms, cuped_diag = _compute_cuped_for_input(inp)
 
-    guardrail_results = evaluate_guardrails(inp)
+    # _check_history has matched the history to the method; only the mSPRT pins a tau.
+    sequential_history = history if inp.method == "sequential" else None
+    guardrail_results = evaluate_guardrails(inp, sequential_history)
     guardrails_passed = all(g.passed for g in guardrail_results)
     srm_result = evaluate_srm(inp.variants, expected_split=inp.expected_split)
-    # _check_history has matched the history to the method; only the mSPRT pins a tau.
     sequential_taus = (
-        history.sequential_taus() if history is not None and inp.method == "sequential" else None
+        sequential_history.sequential_taus() if sequential_history is not None else None
     )
     bayesian_draws: dict[str, np.ndarray] | None = (
         {}
