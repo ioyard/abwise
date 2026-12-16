@@ -269,6 +269,36 @@ def ratio_centred_sums(v: VariantInput, *, label: str) -> tuple[float, float, fl
     return centred if v.ratio_centred_sums is None else v.ratio_centred_sums
 
 
+# Fewer effective clusters than this in an arm and the ratio z-test's normal reference rejects
+# a true null well above alpha, even with equal cluster sizes (#472): ``few_clusters``.
+FEW_CLUSTERS_THRESHOLD = 20
+
+
+def ratio_effective_clusters(v: VariantInput, *, label: str) -> float:
+    """Kish's effective number of rows in a ratio arm, ``(sum d)^2 / sum d^2`` over denominators.
+
+    Taken as ``n / (1 + n * s_xx / (sum d)^2)`` from the centred denominator sum of squares, so
+    rows of equal size give exactly ``n``. One row holding a share ``p`` of the denominator caps
+    it at ``1 / p^2``.
+    """
+    _, s_xx, _ = ratio_centred_sums(v, label=label)
+    den_sum = float(v.denominator_sum or 0.0)
+    n = v.visitors
+    return float(n / (1.0 + n * (s_xx / den_sum) / den_sum))
+
+
+def has_few_clusters(variants: list[VariantInput]) -> bool:
+    """Whether any ratio arm has fewer than ``FEW_CLUSTERS_THRESHOLD`` effective clusters.
+
+    A relative slack of 1e-9 keeps equal-sized rows summed with rounding at their count.
+    """
+    return any(
+        ratio_effective_clusters(v, label=f"Variant {v.name!r}")
+        < FEW_CLUSTERS_THRESHOLD * (1.0 - 1e-9)
+        for v in variants
+    )
+
+
 def ratio_arm_mean_and_var(v: VariantInput, *, label: str) -> tuple[float, float]:
     """A ratio arm's estimate and Delta-method variance, exact from raw rows when centred."""
     num_sum, _, den_sum, _, _ = _ratio_sums(v)
