@@ -554,11 +554,15 @@ def aggregated_arpu_tail_diagnostics(
         centered = max(rev_sum_sq - (rev_sum * rev_sum) / n, 0.0)
         if mean <= 0.0 and centered > 0.0:
             signed = True
-        if abs(mean) <= 1e-12:
+        # No absolute cut-off on the mean, so rescaling revenue leaves the CV unchanged (#544).
+        if mean == 0.0:
             per_variant_cv[name] = 0.0
             continue
         sd = math.sqrt(centered / (n - 1))
-        per_variant_cv[name] = float(sd / abs(mean))
+        cv = sd / abs(mean)
+        # Only a signed arm's mean can be tiny enough against its sd to overflow, and the
+        # rule is off for signed arms anyway; 0.0 keeps max_cv valid JSON.
+        per_variant_cv[name] = float(cv) if math.isfinite(cv) else 0.0
 
     max_cv = max(per_variant_cv.values(), default=0.0)
     return {

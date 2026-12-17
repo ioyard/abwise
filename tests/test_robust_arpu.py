@@ -142,6 +142,20 @@ class RobustArpuStatsTests(unittest.TestCase):
                 diag["pooled_excess_kurtosis"], float(stats.kurtosis(values)), places=7
             )
 
+    def test_aggregated_cv_matches_at_any_scale(self):
+        # One whale of 100 in 100 visitors: CV = sqrt(n) = 10 at every positive scale (#544).
+        for scale in (1e-150, 1e-13, 1.0, 1e100):
+            with self.subTest(scale=scale), warnings.catch_warnings():
+                warnings.simplefilter("error")
+                diag = aggregated_arpu_tail_diagnostics(
+                    [
+                        ("control", 100, 100.0 * scale, (100.0 * scale) ** 2),
+                        ("treatment", 100, 100.0 * scale, (100.0 * scale) ** 2),
+                    ]
+                )
+            self.assertTrue(diag["heavy_tailed"])
+            self.assertAlmostEqual(diag["max_cv"], 10.0, places=9)
+
     def test_light_tailed_signed_revenue_near_zero_mean_is_not_heavy_tailed(self):
         # Two-point arms (excess kurtosis -2) with means 0.05 and 0.1 (#560).
         control = np.tile([-1.0, 1.1], 50)
