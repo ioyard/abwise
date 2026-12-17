@@ -154,7 +154,9 @@ def _grid(mean: float, low: float, high: float, r: int) -> tuple[np.ndarray, np.
 
     Jennison & Turnbull (2000, section 19.2.1): uniform spacing within 3 of the mean and
     logarithmic spacing out to ``3 + 4 log r`` beyond it, cut at the boundaries, with the
-    midpoints added for Simpson's rule.
+    midpoints added for Simpson's rule. A boundary past that span is not added as a point:
+    the density there is negligible, and a Simpson panel stretched out to it would multiply
+    the edge density by its width (#541).
     """
     i = np.arange(1, 6 * r, dtype=float)
     x = np.where(
@@ -167,7 +169,7 @@ def _grid(mean: float, low: float, high: float, r: int) -> tuple[np.ndarray, np.
         ),
     )
     inside = x[(x > low) & (x < high)]
-    ends = [v for v in (low, high) if math.isfinite(v)]
+    ends = [v for v in (low, high) if x[0] < v < x[-1]]
     odd = np.unique(np.concatenate([inside, ends])) if ends else inside
     if odd.size < 2:
         odd = np.array([low, high])
