@@ -74,10 +74,18 @@ def _period_text(value: Any) -> str:
 
 
 def _period_keys(labels: Sequence[str]) -> list[Any]:
-    """Sort keys for period labels: all finite numbers, or all ISO 8601 dates or datetimes."""
+    """Sort keys for period labels: all finite numbers, or all ISO 8601 dates or datetimes.
+
+    Numbers key on their exact decimal value, so labels a float cannot tell apart (2**53 and
+    2**53 + 1) stay distinct while "1" and "1.0" still name one period. A label whose exponent
+    Decimal cannot hold keeps its float value; Decimal and float compare and hash exactly.
+    """
     numbers = [parse_number(label) for label in labels]
     if None not in numbers:
-        return numbers
+        return [
+            float_key if (exact := exact_number(label)) is None else exact
+            for label, float_key in zip(labels, numbers, strict=True)
+        ]
     try:
         stamps = [datetime.fromisoformat(label) for label in labels]
     except ValueError:
