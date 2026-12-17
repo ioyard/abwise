@@ -34,6 +34,40 @@ def _finite_or_none(values: np.ndarray) -> list[float | None]:
     return [float(v) if math.isfinite(v) else None for v in values]
 
 
+def _constant_value(draws: np.ndarray) -> float | None:
+    """The single value of a point-mass (constant) draw array, else ``None``."""
+    if (
+        draws.size > 0
+        and (draws.size == 1 or draws[0] == draws[1])
+        and bool(np.all(draws == draws[0]))
+    ):
+        return float(draws[0])
+    return None
+
+
+def _rope_probabilities(
+    values: np.ndarray,
+    low: float,
+    high: float,
+    mask: np.ndarray,
+    *,
+    split_ties: bool,
+) -> tuple[float, float, float]:
+    """``P(values < low)``, ``P(low <= values <= high)`` and ``P(values > high)``.
+
+    Under ``split_ties``, a value of exactly 0 is a rounding tie between the arms, so its sign
+    is unknown: at a ROPE that starts at 0, half of those draws count below it (#543).
+    """
+    n = values.size
+    n_below = int(np.count_nonzero(np.less(values, low, out=mask)))
+    n_above = int(np.count_nonzero(np.greater(values, high, out=mask)))
+    n_in = n - n_below - n_above
+    if split_ties and low == 0.0:
+        half = 0.5 * int(np.count_nonzero(np.equal(values, 0.0, out=mask)))
+        return (n_below + half) / n, (n_in - half) / n, n_above / n
+    return n_below / n, n_in / n, n_above / n
+
+
 def _snap_zero_variance_ties(
     ordered_variants: list[VariantInput],
     rates: list[float],
@@ -52,12 +86,7 @@ def _snap_zero_variance_ties(
     exactly 0 inside its ``[0, 0]`` interval rather than a residue A/A checks read as a
     difference (#399).
     """
-    const_vals: list[float | None] = [
-        float(d[0])
-        if d.size > 0 and (d.size == 1 or d[0] == d[1]) and bool(np.all(d == d[0]))
-        else None
-        for d in draws
-    ]
+    const_vals = [_constant_value(d) for d in draws]
     const_indices = [i for i, v in enumerate(const_vals) if v is not None]
     if len(const_indices) < 2:
         return rates, draws
@@ -130,18 +159,38 @@ def _summarize_bayesian_draws(
         for v, d in zip(ordered_variants, draws, strict=True):
             snapped_draws_out[v.name] = d
     n = draws[0].size
-    # Running maximum over arms. Strict ">" keeps the first maximum on ties, as argmax does (for NaN-free draws).
+    # An exact tie between two continuous posteriors is a digit lost to rounding, not an
+    # equality: a tiny Beta prior on an all-converted arm rounds most draws to exactly 1.0.
+    # Such ties are split evenly, as exchangeability requires (#543). A point-mass arm
+    # (zero-variance ARPU or ratio) makes ties real, so no arm beats an identical point mass
+    # and probability_best keeps the first maximum, as argmax does (for NaN-free draws).
+    split_ties = not any(_constant_value(d) is not None for d in draws)
     best = draws[0].copy()
-    best_arm = np.zeros(n, dtype=np.min_scalar_type(len(draws) - 1))
-    mask = np.empty(n, dtype=bool)
-    for i, arm in enumerate(draws[1:], start=1):
-        np.greater(arm, best, out=mask)
-        np.copyto(best_arm, i, where=mask)
+    for arm in draws[1:]:
         np.maximum(best, arm, out=best)
-    prob_best = np.bincount(best_arm, minlength=len(draws)) / float(n)
+    mask = np.empty(n, dtype=bool)
+    prob_best = np.empty(len(draws))
+    if split_ties:
+        tied = np.zeros(n, dtype=np.min_scalar_type(len(draws)))
+        for arm in draws:
+            tied += np.equal(arm, best, out=mask)
+        share = 1.0 / tied if bool(np.any(tied > 1)) else None
+        for i, arm in enumerate(draws):
+            np.equal(arm, best, out=mask)
+            prob_best[i] = (
+                np.count_nonzero(mask) if share is None else float(np.sum(share, where=mask))
+            ) / float(n)
+        del tied, share
+    else:
+        claimed = np.zeros(n, dtype=bool)
+        for i, arm in enumerate(draws):
+            np.equal(arm, best, out=mask)
+            np.greater(mask, claimed, out=mask)  # mask and not claimed
+            prob_best[i] = np.count_nonzero(mask) / float(n)
+            np.logical_or(claimed, mask, out=claimed)
+        del claimed
     buf = np.empty(n)
     losses = [float(np.mean(np.subtract(best, arm, out=buf))) for arm in draws]
-    del best_arm
 
     arm_index = {id(v): i for i, v in enumerate([control, *treatments])}
     bayesian_arms = [
@@ -188,31 +237,25 @@ def _summarize_bayesian_draws(
     for i, (treatment, t_rate, t) in enumerate(
         zip(treatments, rates[1:], draws[1:], strict=True), start=1
     ):
-        p_win = float(np.count_nonzero(np.greater(t, c, out=mask)) / n)
+        n_win = int(np.count_nonzero(np.greater(t, c, out=mask)))
+        n_tied = int(np.count_nonzero(np.equal(t, c, out=mask))) if split_ties else 0
+        p_win = float((n_win + 0.5 * n_tied) / n)
         expected_loss = float(np.mean(np.maximum(np.subtract(c, t, out=diff), 0.0, out=diff)))
         np.subtract(t, c, out=diff)
         p_in_rope: float | None = None
         p_above_rope: float | None = None
         p_below_rope: float | None = None
         if rope is not None:
-            rope_low, rope_high = rope
-            n_below = int(np.count_nonzero(np.less(diff, rope_low, out=mask)))
-            n_above = int(np.count_nonzero(np.greater(diff, rope_high, out=mask)))
-            n_in = n - n_below - n_above
-            p_below_rope = n_below / n
-            p_above_rope = n_above / n
-            p_in_rope = n_in / n
+            p_below_rope, p_in_rope, p_above_rope = _rope_probabilities(
+                diff, *rope, mask, split_ties=split_ties
+            )
         rel_ci_low = rel_ci_high = None
         if relative_defined:
             np.divide(diff, np.abs(denom_draws, out=rel_buf), out=rel_buf)
             if relative_rope is not None:
-                rope_low, rope_high = relative_rope
-                n_below = int(np.count_nonzero(np.less(rel_buf, rope_low, out=mask)))
-                n_above = int(np.count_nonzero(np.greater(rel_buf, rope_high, out=mask)))
-                n_in = n - n_below - n_above
-                p_below_rope = n_below / n
-                p_above_rope = n_above / n
-                p_in_rope = n_in / n
+                p_below_rope, p_in_rope, p_above_rope = _rope_probabilities(
+                    rel_buf, *relative_rope, mask, split_ties=split_ties
+                )
             rel_ci_low, rel_ci_high = _finite_or_none(
                 np.quantile(rel_buf, [tail, 1.0 - tail], overwrite_input=True)
             )
