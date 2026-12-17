@@ -1377,7 +1377,16 @@ def bayesian_duration_arpu(
 
     vf, scaled = _variance_factor(r2, cluster_design)
     sd_eff = sd * math.sqrt(vf) if scaled else sd
-    var = sd_eff * sd_eff
+    # Simulate in units of sd_eff: the reference-prior posterior is scale-invariant, and
+    # squaring sd in metric units underflows to 0 or overflows to inf at extreme scales (#534).
+    z_control = mu_control / sd_eff
+    z_treatment = mu_treatment / sd_eff
+    z_loss_cutoff = loss_cutoff / sd_eff
+    if not all(math.isfinite(v) for v in (z_control, z_treatment, z_loss_cutoff)):
+        raise ValueError(
+            "baseline_mean is too large relative to baseline_sd to simulate a Bayesian plan "
+            "in floating point; check the units of the mean and sd."
+        )
 
     def n_by_variant_on(day: int) -> list[int]:
         if proportions is None:
@@ -1393,14 +1402,14 @@ def bayesian_duration_arpu(
             return 0
         # Exact sufficient statistics for normal data in O(1) regardless of n:
         # x_bar ~ N(mu, sd^2 / n) independently of centered SS ~ sd^2 * chi2(n - 1).
-        c_mean = rng.normal(mu_control, sd_eff / math.sqrt(n_c), size=(sims, 1))
-        t_mean = rng.normal(mu_treatment, sd_eff / math.sqrt(n_t), size=(sims, 1))
-        c_ss = var * rng.chisquare(n_c - 1, size=(sims, 1))
-        t_ss = var * rng.chisquare(n_t - 1, size=(sims, 1))
+        c_mean = rng.normal(z_control, 1.0 / math.sqrt(n_c), size=(sims, 1))
+        t_mean = rng.normal(z_treatment, 1.0 / math.sqrt(n_t), size=(sims, 1))
+        c_ss = rng.chisquare(n_c - 1, size=(sims, 1))
+        t_ss = rng.chisquare(n_t - 1, size=(sims, 1))
         shape = (sims, posterior_draws)
         c_draws = sample_mean_posterior_from_moments(n_c, c_mean, c_ss, shape, rng)
         t_draws = sample_mean_posterior_from_moments(n_t, t_mean, t_ss, shape, rng)
-        return _ships(c_draws, t_draws, (t_mean > c_mean)[:, 0], prob_threshold, loss_cutoff)
+        return _ships(c_draws, t_draws, (t_mean > c_mean)[:, 0], prob_threshold, z_loss_cutoff)
 
     found = _first_day_reaching(assurance_target, candidates, ships_on, sims)
     selected_day = float(found[0]) if found else None
