@@ -62,3 +62,13 @@ def test_rope_starting_at_zero_splits_rounding_ties() -> None:
     assert comp.probability_below_rope == pytest.approx(0.5, abs=TOL)
     assert comp.probability_in_rope == pytest.approx(0.5, abs=TOL)
     assert comp.probability_above_rope == 0.0
+
+
+def test_identical_arms_tie_on_every_draw_still_coin_flip() -> None:
+    # At prior 1e-7 every draw of an all-converted arm rounds to 1.0, so the draws look like a
+    # point mass; the Beta posterior is still continuous, so the tie is still lost precision.
+    res = analyze(_inp(1e-7, 1000))
+    assert res.comparisons[0].probability_beats_control == pytest.approx(0.5, abs=TOL)
+    assert res.bayesian_arms is not None
+    for arm in res.bayesian_arms:
+        assert arm.probability_best == pytest.approx(0.5, abs=TOL)
