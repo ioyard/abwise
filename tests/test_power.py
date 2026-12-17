@@ -96,6 +96,50 @@ def test_conversion_mde_near_a_rate_of_one_matches_statsmodels():
     assert res.power == pytest.approx(0.8, abs=1e-6)
 
 
+@pytest.mark.parametrize("sd", [1e-100, 1e-20, 1e-3, 1.0, 1e3])
+def test_arpu_mde_is_minimal_at_any_scale(sd):
+    """#524: the MDE search found no lift below 1e6 / 2**200 ~= 6e-55, so a tiny SD got one
+    ~5e46x too large at power 1.0. The reference is SciPy's brentq on the unit-SD power."""
+    n = 1000
+    res = power_analysis(
+        metric="arpu", method="fixed", n_per_variant=n, power=0.8,
+        baseline_mean=1.0, baseline_sd=sd,
+    )  # fmt: skip
+    d = brentq(
+        lambda d: NormalIndPower().power(effect_size=d, nobs1=n, alpha=0.05) - 0.8, 1e-6, 10.0,
+        xtol=1e-15,
+    )  # fmt: skip
+    # abs=0: pytest.approx's default abs=1e-12 would accept 6e-55 for 1e-101.
+    assert res.relative_mde == pytest.approx(d * sd, rel=1e-6, abs=0)
+    assert res.absolute_mde == pytest.approx(d * sd, rel=1e-6, abs=0)
+    assert res.power == pytest.approx(0.8, abs=1e-6)
+    if sd == 1e-100:
+        assert res.relative_mde == pytest.approx(1.25290546405776e-101, rel=1e-6, abs=0)
+
+
+@pytest.mark.parametrize("sd", [1e-100, 1e3])
+def test_sequential_arpu_mde_scales_with_the_sd(sd):
+    # With tau scaled too, the plan is unit-free: the MDE in SDs matches the unit-SD plan.
+    def plan(scale):
+        return power_analysis(
+            metric="arpu", method="sequential", n_per_variant=1000, power=0.8,
+            baseline_mean=1.0, baseline_sd=scale, sequential_tau=0.1 * scale,
+        )  # fmt: skip
+
+    res = plan(sd)
+    assert res.relative_mde / sd == pytest.approx(plan(1.0).relative_mde, rel=1e-9)
+    assert res.power == pytest.approx(0.8, abs=1e-6)
+
+
+def test_mde_below_the_planning_floor_is_a_clean_error():
+    # At n = 1e300 a lift of one ulp already has power ~1: no honest minimum exists.
+    with pytest.raises(ValueError, match="below what floating point can plan"):
+        power_analysis(
+            metric="conversion_rate", method="fixed", n_per_variant=10**300, power=0.8,
+            baseline_rate=0.5,
+        )  # fmt: skip
+
+
 def test_sequential_conversion_mde_near_a_rate_of_one_solves():
     res = power_analysis(
         metric="conversion_rate", method="sequential", n_per_variant=10**9, power=0.8,

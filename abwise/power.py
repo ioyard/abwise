@@ -12,6 +12,7 @@ questions with the same formulas, so the three always agree:
 from __future__ import annotations
 
 import math
+import struct
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -110,6 +111,15 @@ def _largest_lift_below_one(baseline_rate: float) -> float:
     while baseline_rate * growth >= 1:
         growth = math.nextafter(growth, 0.0)
     return growth - 1
+
+
+def _float_bits(x: float) -> int:
+    """The bit pattern of a non-negative float, which orders like the float."""
+    return struct.unpack("<q", struct.pack("<d", x))[0]
+
+
+def _bits_float(bits: int) -> float:
+    return struct.unpack("<d", struct.pack("<q", bits))[0]
 
 
 def _validate_common_power(n_variants: int, alpha: float, power: float | None) -> None:
@@ -294,8 +304,7 @@ def power_analysis(
 
     unchecked_effect = effect
 
-    def effect(mde: float) -> tuple[float, float]:  # noqa: F811 - wraps either branch
-        achieved, delta = unchecked_effect(mde)
+    def checked(achieved: float) -> float:
         if not math.isfinite(achieved):
             # A NaN power compares False with everything, so the MDE bisection used to run to
             # max_mde and report it as the answer.
@@ -303,7 +312,11 @@ def power_analysis(
                 "Power is not computable for these inputs; check that the baseline values "
                 "and lift are on a sensible scale."
             )
-        return achieved, delta
+        return achieved
+
+    def effect(mde: float) -> tuple[float, float]:  # noqa: F811 - wraps either branch
+        achieved, delta = unchecked_effect(mde)
+        return checked(achieved), delta
 
     if relative_mde is not None or absolute_mde is not None:
         mde = absolute_mde if absolute_mde is not None else relative_mde
@@ -330,16 +343,36 @@ def power_analysis(
             raise ValueError(
                 f"No {up_to} reaches power {power:.0%} with {size_desc}; increase the sample size."
             )
-        lo, hi = 0.0, max_mde
-        for _ in range(200):  # power rises with the lift; bisect to float precision
-            mid = 0.5 * (lo + hi)
-            if mid in (lo, hi):
-                break
-            if effect(mid)[0] >= power:
+
+        # Power rises with the lift, so bisect for the smallest float that reaches it.
+        # Non-negative doubles sort like their bit patterns, so halving the gap between
+        # patterns ends on two adjacent floats in at most 64 steps at any scale; halving the
+        # value from max_mde gave up near 1e6 / 2**200 and overstated a tiny-SD MDE (#524).
+        def reaches_power(mde: float) -> bool | None:
+            """Whether ``mde`` reaches the target, or None for a lift too small to plan."""
+            try:
+                achieved, _ = unchecked_effect(mde)
+            except ValueError:  # the rate or mean does not move in floating point
+                return None
+            return checked(achieved) >= power
+
+        lo, hi = 0, _float_bits(max_mde)
+        lo_plannable = True  # a zero lift has power alpha, below the target
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            reached = reaches_power(_bits_float(mid))
+            if reached:
                 hi = mid
             else:
-                lo = mid
-        mde = hi
+                # Too-small lifts form an interval at 0, so they sit below hi like misses do.
+                lo, lo_plannable = mid, reached is not None
+        if not lo_plannable:
+            raise ValueError(
+                f"The smallest lift planning can resolve, {_bits_float(hi):g}, already reaches "
+                f"power {power:.0%}, so the minimum detectable effect is below what floating "
+                "point can plan at this sample size."
+            )
+        mde = _bits_float(hi)
         achieved, delta = effect(mde)
         solved_for, target = ("absolute_mde" if absolute else "relative_mde"), achieved
 
