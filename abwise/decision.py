@@ -194,8 +194,9 @@ def _run_metric_comparisons(
     bayesian_draws_out: dict[str, np.ndarray] | None = None,
 ) -> tuple[list[ComparisonResult], list[BayesianArmSummary] | None]:
     if inp.method == "bayesian":
+        undefined_mean: list[bool] = []
         rates, draws, control_denom_draws = _draw_bayesian_samples(
-            inp, [control, *treatments], cuped_arms=cuped_arms
+            inp, [control, *treatments], cuped_arms=cuped_arms, undefined_mean_out=undefined_mean
         )
         return _summarize_bayesian_draws(
             inp.variants,
@@ -209,6 +210,7 @@ def _run_metric_comparisons(
             rope=inp.rope,
             relative_rope=inp.relative_rope,
             snapped_draws_out=bayesian_draws_out,
+            undefined_mean=undefined_mean,
         )
     return (
         _frequentist_comparisons(
@@ -1353,6 +1355,22 @@ def _recommend(
         assert inp.decision_policy.thresholds is not None
         prob_threshold = inp.decision_policy.thresholds.bayes_prob_beats_control
         loss_threshold = expected_loss_cutoff(inp, control_arm)
+        # An arm whose posterior mean has no expected value (2 ARPU visitors under the reference
+        # prior) has a divergent expected loss, reported as None: it cannot pass the loss gate
+        # (#549).
+        undefined_loss = [
+            c.treatment
+            for c in eligible
+            if c.expected_loss is None and c.probability_beats_control is not None
+        ]
+        undefined_loss_note = (
+            f" Expected loss is undefined for {', '.join(undefined_loss)}: an arm's posterior "
+            "mean has no expected value (a Student t with at most 1 degree of freedom, as for "
+            "2 visitors under the default reference prior), so the expected-loss threshold "
+            "cannot be met."
+            if undefined_loss
+            else ""
+        )
 
         pairwise_winners = [
             c
@@ -1462,7 +1480,7 @@ def _recommend(
                     f"{winner.treatment} passes Bayesian thresholds "
                     f"(P(win)={winner.probability_beats_control:.3f}, "
                     f"expected_loss={winner.expected_loss:.6f}{multi_arm_detail}{rope_detail})."
-                    f"{rope_inconclusive_note}{excluded_note}"
+                    f"{rope_inconclusive_note}{excluded_note}{undefined_loss_note}"
                 ),
                 evidence=DecisionEvidence(
                     "probability_beats_control", float(winner.probability_beats_control or 0.0)
@@ -1602,11 +1620,12 @@ def _recommend(
             hold_rationale = (
                 "Pairwise Bayesian thresholds against control were met, but no treatment "
                 "met the multi-arm expected-loss threshold (regret against competing "
-                f"variants remains above the cutoff).{excluded_note}"
+                f"variants remains above the cutoff).{excluded_note}{undefined_loss_note}"
             )
         else:
             hold_rationale = (
                 f"Bayesian confidence or expected loss thresholds were not met.{excluded_note}"
+                f"{undefined_loss_note}"
             )
         return Recommendation(
             action="continue_collecting_data",
