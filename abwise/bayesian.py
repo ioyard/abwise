@@ -160,11 +160,15 @@ def _summarize_bayesian_draws(
             snapped_draws_out[v.name] = d
     n = draws[0].size
     # An exact tie between two continuous posteriors is a digit lost to rounding, not an
-    # equality: a tiny Beta prior on an all-converted arm rounds most draws to exactly 1.0.
-    # Such ties are split evenly, as exchangeability requires (#543). A point-mass arm
-    # (zero-variance ARPU or ratio) makes ties real, so no arm beats an identical point mass
-    # and probability_best keeps the first maximum, as argmax does (for NaN-free draws).
-    split_ties = not any(_constant_value(d) is not None for d in draws)
+    # equality: a tiny Beta prior on an all-converted arm rounds most draws (at prior 1e-7,
+    # every draw) to exactly 1.0. Such ties are split evenly, as exchangeability requires
+    # (#543). Beta posteriors are always continuous, so conversion ties always split, even
+    # when the draws look constant. Otherwise a point-mass arm (zero-variance ARPU or ratio)
+    # makes ties real, so no arm beats an identical point mass and probability_best keeps
+    # the first maximum, as argmax does (for NaN-free draws).
+    split_ties = metric == "conversion_rate" or not any(
+        _constant_value(d) is not None for d in draws
+    )
     best = draws[0].copy()
     for arm in draws[1:]:
         np.maximum(best, arm, out=best)
