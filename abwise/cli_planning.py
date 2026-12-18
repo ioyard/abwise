@@ -348,7 +348,10 @@ def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
     "--assurance-target",
     type=float,
     default=None,
-    help="Bayesian probability of reaching a decision. [default: 0.8]",
+    help=(
+        "Bayesian probability of reaching a decision, in (0, 0.998]; the simulation cannot "
+        "show a higher assurance. [default: 0.8]"
+    ),
 )
 @_option(
     BAYES,
