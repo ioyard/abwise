@@ -167,11 +167,14 @@ def test_log_upper_tail_matches_scipy_past_underflow() -> None:
     assert group_sequential._log_upper_tail(x) == pytest.approx(stats.norm.logsf(x), rel=1e-12)
 
 
-@pytest.mark.parametrize(("t", "alpha"), [(1e-4, 0.05), (0.01, 1e-4), (0.01, 1e-20), (1e-3, 1e-8)])
+@pytest.mark.parametrize(
+    ("t", "alpha"), [(1e-4, 0.05), (0.01, 1e-4), (0.01, 1e-20), (1e-3, 1e-8), (1e-130, 0.05)]
+)
 def test_a_first_look_whose_spending_underflows_still_has_its_boundary(
     t: float, alpha: float
 ) -> None:
-    # alpha_spent underflows to 0 here (#408), yet the look spends a positive amount.
+    # alpha_spent underflows to 0 here (#408), yet the look spends a positive amount. At
+    # t = 1e-130 the boundary is ~2e65, far past the grid that integrates the next look (#541).
     critical, cumulative = boundaries([t, 1.0], alpha, "obrien-fleming")
     assert critical[0] == pytest.approx(_first_look_critical(t, alpha), rel=1e-9)
     assert critical[0] > 38.0
