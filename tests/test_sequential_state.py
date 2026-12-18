@@ -177,8 +177,14 @@ class TestLaterLooks:
         assert (tmp_path / "exp.state.json").read_bytes() == before
         assert not output.exists()
 
-    def test_a_decreasing_revenue_sum_is_rejected(self, tmp_path):
-        def arpu(revenue_b: float) -> dict:
+    def test_a_decreasing_revenue_sum_is_accepted_while_decreasing_visitors_is_rejected(
+        self, tmp_path
+    ):
+        def arpu(
+            visitors_b: int,
+            revenue_b: float,
+            revenue_sq_b: float = 95000.0,
+        ) -> dict:
             return {
                 "experiment_name": "rev",
                 "method": "sequential",
@@ -186,22 +192,80 @@ class TestLaterLooks:
                 "variants": [
                     {"name": "control", "visitors": 1000, "revenue_sum": 5000.0,
                      "revenue_sum_squares": 90000.0, "is_control": True},
-                    {"name": "B", "visitors": 1000, "revenue_sum": revenue_b,
-                     "revenue_sum_squares": 95000.0},
+                    {"name": "B", "visitors": visitors_b, "revenue_sum": revenue_b,
+                     "revenue_sum_squares": revenue_sq_b},
                 ],
             }  # fmt: skip
 
         data = tmp_path / "rev.json"
         state = str(tmp_path / "rev.state.json")
-        data.write_text(json.dumps(arpu(5200.0)))
+        data.write_text(json.dumps(arpu(1000, 5200.0)))
         ok(CliRunner().invoke(cli, ["analyze", str(data), "--no-config", "--state", state]))
         assert json.loads(Path(state).read_text())["looks"][0]["arms"]["B"] == {
             "visitors": 1000,
             "revenue_sum": 5200.0,
         }
-        data.write_text(json.dumps(arpu(5100.0)))
+        # Refunds or negative observations can reduce cumulative revenue_sum without dropping users.
+        data.write_text(json.dumps(arpu(1050, -200.0, 96000.0)))
+        out = ok(CliRunner().invoke(cli, ["analyze", str(data), "--no-config", "--state", state]))
+        assert "state_mismatch" not in out["risk_flags"]
+        assert json.loads(Path(state).read_text())["looks"][1]["arms"]["B"] == {
+            "visitors": 1050,
+            "revenue_sum": -200.0,
+        }
+        # Dropping visitors on ARPU is still rejected.
+        data.write_text(json.dumps(arpu(900, 6000.0, 120000.0)))
         result = CliRunner().invoke(cli, ["analyze", str(data), "--no-config", "--state", state])
-        assert_clean_failure(result, 1, "revenue_sum", "B", "--force")
+        assert_clean_failure(result, 1, "visitors", "B", "--force")
+
+    def test_a_decreasing_ratio_sum_is_accepted_while_decreasing_visitors_is_rejected(
+        self, tmp_path
+    ):
+        def ratio(visitors_b: int, num_b: float, den_b: float) -> dict:
+            return {
+                "experiment_name": "aov",
+                "method": "sequential",
+                "primary_metric": "ratio",
+                "variants": [
+                    {
+                        "name": "control",
+                        "visitors": 100,
+                        "numerator_sum": 500.0,
+                        "numerator_sum_squares": 4000.0,
+                        "denominator_sum": 120.0,
+                        "denominator_sum_squares": 200.0,
+                        "numerator_denominator_sum": 650.0,
+                        "is_control": True,
+                    },
+                    {
+                        "name": "B",
+                        "visitors": visitors_b,
+                        "numerator_sum": num_b,
+                        "numerator_sum_squares": num_b * num_b / visitors_b + 5000.0,
+                        "denominator_sum": den_b,
+                        "denominator_sum_squares": den_b * den_b / visitors_b + 200.0,
+                        "numerator_denominator_sum": num_b * den_b / visitors_b,
+                    },
+                ],
+            }
+
+        data = tmp_path / "aov.json"
+        state = str(tmp_path / "aov.state.json")
+        data.write_text(json.dumps(ratio(100, 520.0, 125.0)))
+        ok(CliRunner().invoke(cli, ["analyze", str(data), "--no-config", "--state", state]))
+        # Signed numerator or refunded denominator can decrease while visitors increase.
+        data.write_text(json.dumps(ratio(110, -40.0, 118.0)))
+        out = ok(CliRunner().invoke(cli, ["analyze", str(data), "--no-config", "--state", state]))
+        assert "state_mismatch" not in out["risk_flags"]
+        assert json.loads(Path(state).read_text())["looks"][1]["arms"]["B"] == {
+            "visitors": 110,
+            "numerator_sum": -40.0,
+            "denominator_sum": 118.0,
+        }
+        # Dropping visitors on ratio is still rejected.
+        data.write_text(json.dumps(ratio(90, 600.0, 140.0)))
+        result = CliRunner().invoke(cli, ["analyze", str(data), "--no-config", "--state", state])
+        assert_clean_failure(result, 1, "visitors", "B", "--force")
 
     def test_a_changed_tau_is_rejected(self, tmp_path):
         ok(run_look(tmp_path, LOOK_1, "--sequential-tau", TAU))

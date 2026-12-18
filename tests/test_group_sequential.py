@@ -417,6 +417,143 @@ def test_looks_must_continue_the_test(tmp_path: Path) -> None:
     fails(run_look(tmp_path, DAYS[2], "--alpha", "0.1"), 1, "alpha: 0.05 in the state file")
 
 
+def test_arpu_refunds_and_negative_observations_are_accepted(tmp_path: Path) -> None:
+    # Regression for #542: cumulative ARPU revenue_sum can fall when negative observations
+    # or refunds arrive, even while visitors grow.
+    neg1 = tmp_path / "neg1.csv"
+    neg2 = tmp_path / "neg2.csv"
+    neg1.write_text("variant,revenue\ncontrol,1\ncontrol,2\nB,2\nB,3\n", encoding="utf-8")
+    neg2.write_text(
+        "variant,revenue\ncontrol,1\ncontrol,2\nB,2\nB,3\ncontrol,-5\nB,-4\n",
+        encoding="utf-8",
+    )
+    ok(run_look(tmp_path, neg1, "--max-n-total", "1000"))
+    out = ok(run_look(tmp_path, neg2))
+    assert out["analysis_settings"]["group_sequential"]["look_number"] == 2
+    saved = json.loads((tmp_path / "gs.json").read_text(encoding="utf-8"))
+    assert saved["looks"][1]["arms"] == {
+        "control": {"visitors": 3, "revenue_sum": -2.0},
+        "B": {"visitors": 3, "revenue_sum": 1.0},
+    }
+
+    # Refunds setting prior positive purchases to 0 while new buyers arrive.
+    r1 = tmp_path / "r1.csv"
+    r2 = tmp_path / "r2.csv"
+    r1.write_text(
+        "variant,revenue\ncontrol,10\ncontrol,0\ncontrol,20\ntreatment,12\ntreatment,0\ntreatment,25\n",
+        encoding="utf-8",
+    )
+    r2.write_text(
+        "variant,revenue\ncontrol,10\ncontrol,0\ncontrol,0\ntreatment,12\ntreatment,0\ntreatment,0\n"
+        "control,5\ntreatment,6\n",
+        encoding="utf-8",
+    )
+    refund_state = tmp_path / "refund.json"
+    for path, extra in ((r1, ("--max-n-total", "1000")), (r2, ())):
+        res = CliRunner().invoke(
+            cli,
+            [
+                "analyze", str(path), "--method", "group-sequential", "--experiment-name", "r",
+                "--state", str(refund_state), "--no-config", *extra,
+            ],
+        )  # fmt: skip
+        ok(res)
+    refund_saved = json.loads(refund_state.read_text(encoding="utf-8"))
+    assert refund_saved["looks"][1]["arms"]["control"] == {"visitors": 4, "revenue_sum": 15.0}
+    assert refund_saved["looks"][1]["arms"]["treatment"] == {"visitors": 4, "revenue_sum": 18.0}
+    # Dropping visitors on ARPU is still rejected.
+    fails(
+        CliRunner().invoke(
+            cli,
+            [
+                "analyze",
+                str(r1),
+                "--method",
+                "group-sequential",
+                "--experiment-name",
+                "r",
+                "--state",
+                str(refund_state),
+                "--no-config",
+            ],
+        ),  # fmt: skip
+        1,
+        "visitors for control decreased",
+    )
+
+
+def test_ratio_decreasing_sums_are_accepted(tmp_path: Path) -> None:
+    def ratio_payload(n: int, num_b: float, den_b: float) -> dict[str, object]:
+        return {
+            "experiment_name": "gs_ratio",
+            "primary_metric": "ratio",
+            "variants": [
+                {
+                    "name": "control",
+                    "visitors": n,
+                    "numerator_sum": 500.0,
+                    "numerator_sum_squares": 4000.0,
+                    "denominator_sum": 120.0,
+                    "denominator_sum_squares": 200.0,
+                    "numerator_denominator_sum": 650.0,
+                    "is_control": True,
+                },
+                {
+                    "name": "B",
+                    "visitors": n,
+                    "numerator_sum": num_b,
+                    "numerator_sum_squares": 5000.0,
+                    "denominator_sum": den_b,
+                    "denominator_sum_squares": 220.0,
+                    "numerator_denominator_sum": 500.0,
+                },
+            ],
+        }
+
+    p1 = tmp_path / "l1.json"
+    p2 = tmp_path / "l2.json"
+    p1.write_text(json.dumps(ratio_payload(100, 520.0, 125.0)), encoding="utf-8")
+    p2.write_text(json.dumps(ratio_payload(200, -40.0, 118.0)), encoding="utf-8")
+    state = tmp_path / "ratio.gs.json"
+    ok(
+        CliRunner().invoke(
+            cli,
+            [
+                "analyze",
+                str(p1),
+                "--method",
+                "group-sequential",
+                "--state",
+                str(state),
+                "--max-n-total",
+                "1000",
+                "--no-config",
+            ],
+        )  # fmt: skip
+    )
+    out = ok(
+        CliRunner().invoke(
+            cli,
+            [
+                "analyze",
+                str(p2),
+                "--method",
+                "group-sequential",
+                "--state",
+                str(state),
+                "--no-config",
+            ],
+        )  # fmt: skip
+    )
+    assert out["analysis_settings"]["group_sequential"]["look_number"] == 2
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    assert saved["looks"][1]["arms"]["B"] == {
+        "visitors": 200,
+        "numerator_sum": -40.0,
+        "denominator_sum": 118.0,
+    }
+
+
 @pytest.mark.parametrize(
     ("extra", "code", "needle"),
     [
