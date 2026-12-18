@@ -688,7 +688,7 @@ def _row_cuped(method: str, csv: str, covariates: tuple[str, ...], *extra: str) 
     result = CliRunner().invoke(cli, [*args, *extra], input=csv)
     if result.exit_code != 0:
         return result, None
-    out = json.loads(result.output)
+    out = json.loads(result.stdout)
     return result, {**out, "cuped": out["analysis_settings"]["input_interpretation"].get("cuped")}
 
 
