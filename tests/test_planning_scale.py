@@ -207,3 +207,35 @@ def test_mde_solve_caps_the_search_inside_the_float_range():
                      "--baseline-mean", "1", "--baseline-sd", "1", "--power", "0.8",
                      "--n-per-variant", "1000"))  # fmt: skip
     assert got["relative_mde"] == pytest.approx(ref["relative_mde"], rel=1e-9)
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_bayesian_arpu_duration_does_not_depend_on_the_unit(scale):
+    """The reference-prior posterior is scale-invariant, so the plan must be too (#534).
+
+    Simulating in metric units squared ``sd``: at 1e-200 the variance underflowed to zero and
+    planned day 13 instead of day 105, and at 1e200 it overflowed and reported no plan.
+    """
+    from abwise.planning import bayesian_duration_arpu
+
+    kwargs: dict[str, Any] = {
+        "relative_mde": 0.05,
+        "daily_total_traffic": 100,
+        "max_days": 120,
+        "sims": 200,
+        "posterior_draws": 800,
+        "seed": 7,
+    }
+    reference = bayesian_duration_arpu(1.0, baseline_sd=1.0, **kwargs)
+    rescaled = bayesian_duration_arpu(scale, baseline_sd=scale, **kwargs)
+
+    assert reference.estimated_days is not None
+    assert rescaled.estimated_days == reference.estimated_days
+    assert rescaled.n_per_variant == reference.n_per_variant
+
+
+def test_bayesian_arpu_duration_rejects_a_mean_beyond_float_range_in_sd_units():
+    from abwise.planning import bayesian_duration_arpu
+
+    with pytest.raises(ValueError, match="too large relative to baseline_sd"):
+        bayesian_duration_arpu(1e300, 0.05, 100, baseline_sd=1e-300, max_days=5, sims=20)
