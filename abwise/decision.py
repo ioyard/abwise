@@ -604,11 +604,23 @@ def _evaluate_statistical_guardrail(
                 and item.metric == "conversion_rate"
                 and _is_sparse_table(control, treatment)
             )
+            # The harm test at a margin of 0. A regression beyond a positive margin is one beyond
+            # 0 too, so a positive margin also needs this test: otherwise the switch to the
+            # contrast below can show a regression that a margin of 0 does not (#513).
+            lift = comp.absolute_lift
+            harmful = lift > 0 if direction == "decrease" else lift < 0
             if sparse:
                 # Fisher's exact test is not symmetric, so the one-sided p-value, not half the
                 # two-sided one, tests a regression at a margin of 0.
                 p_one = _fisher_one_sided_p(control, treatment, direction == "decrease")
-                fisher = f"one-sided Fisher p={p_one:.6g}"
+                zero_regressed = p_one <= level
+                zero_detail = f"one-sided Fisher p={p_one:.6g}"
+            else:
+                # The z, t and mSPRT tests are symmetric, so the two-sided test at 2 * level in
+                # the harm direction is the one-sided test at level.
+                zero_regressed = bool(comp.significant) and harmful
+                p_display = f"{comp.p_value:.6g}" if comp.p_value is not None else "n/a"
+                zero_detail = f"p={p_display}, two-sided at {2.0 * level:g}"
             # Branch on the effective margin, not the configured limit: a control of 0 makes
             # every relative limit a margin of 0, and the significance test and the interval
             # bound can disagree at 0 (Fisher's exact p vs the Newcombe interval).
@@ -627,16 +639,7 @@ def _evaluate_statistical_guardrail(
                     of = "treatment - control"
                 safe_side = (high, "upper", "<") if direction == "decrease" else (low, "lower", ">")
                 safe, safe_detail = _interval_beyond(*safe_side, 0.0, of)
-                lift = comp.absolute_lift
-                harmful = lift > 0 if direction == "decrease" else lift < 0
-                if sparse:
-                    regressed, harm_detail = p_one <= level, fisher
-                else:
-                    # The z, t and mSPRT tests are symmetric, so the two-sided test at
-                    # 2 * level in the harm direction is the one-sided test at level.
-                    regressed = bool(comp.significant) and harmful
-                    p_display = f"{comp.p_value:.6g}" if comp.p_value is not None else "n/a"
-                    harm_detail = f"p={p_display}, two-sided at {2.0 * level:g}"
+                regressed, harm_detail = zero_regressed, zero_detail
             else:
                 # A relative margin is a margin of 0 on treatment - k * control. The p-value
                 # tests a zero difference, not the margin, so show the bound that decided.
@@ -672,11 +675,31 @@ def _evaluate_statistical_guardrail(
                 contrast = f"treatment - {' or '.join(f'{kk:.6g}' for kk in ks)} x control"
                 regressed, harm_detail = _interval_beyond(*harm_side, 0.0, contrast)
                 safe, safe_detail = _interval_beyond(*safe_side, 0.0, contrast)
-                if sparse and regressed and p_one > level:
-                    # A regression beyond a positive margin is one beyond 0 too, so the exact
-                    # test at 0 keeps the verdict from appearing as the margin grows from 0.
+                if regressed and zero_regressed and not min(ks) <= 1.0 <= max(ks):
+                    # The contrast's bound need not fall as k moves away from 1: with few
+                    # control users its variance shrinks with k faster than the estimate moves.
+                    # So the contrast at k = 1, the margin's limit at 0, must show harm too. The
+                    # bound is close to convex in k, so the two ends cover the margins between
+                    # them unless the control's variance dwarfs the treatment's (docs/methods.md).
+                    at_one = _relative_contrast_interval(
+                        inp,
+                        item.metric,
+                        control,
+                        treatment,
+                        1.0,
+                        level,
+                        comp.sequential_tau,
+                        item.quantile,
+                    )
+                    one_bound = None
+                    if at_one is not None:
+                        one_bound = at_one[0] if direction == "decrease" else at_one[1]
+                    zero_regressed, zero_detail = _interval_beyond(
+                        one_bound, *harm_side[1:], 0.0, "treatment - control"
+                    )
+                if regressed and not zero_regressed:
                     regressed = False
-                    harm_detail += f", but {fisher} at a margin of 0"
+                    harm_detail += f", but {zero_detail} at a margin of 0"
             if (
                 safe
                 and item.metric == "conversion_rate"

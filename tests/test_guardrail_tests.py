@@ -630,6 +630,62 @@ def test_sparse_harm_verdict_does_not_appear_as_the_margin_grows(limit: float) -
     assert outcome(0.0) == outcome(limit) == "inconclusive"
 
 
+def test_sequential_harm_verdict_does_not_appear_as_the_margin_grows() -> None:
+    """Issue #513: a 10:1000 split, guardrail 9/10 -> 200/1000. The ordinary sequential test
+    at a margin of 0 does not show a fall (p=0.112), so a larger allowed fall may not either."""
+    margins = [0.0, 1e-12, 0.01, 0.05, 0.1, 0.3]
+
+    def run_at(margin: float) -> AnalysisResult:
+        return run(
+            {
+                "method": "sequential",
+                "expected_split": [10, 1000],
+                "variants": [
+                    {"name": "control", "is_control": True, "visitors": 10, "conversions": 1},
+                    {"name": "t", "visitors": 1000, "conversions": 900},
+                ],
+                "guardrails": [
+                    {
+                        "name": "g",
+                        "metric": "conversion_rate",
+                        "direction": "increase",
+                        "max_relative_change": margin,
+                        "variants": [
+                            {"name": "control", "conversions": 9},
+                            {"name": "t", "conversions": 200},
+                        ],
+                    }
+                ],
+                "decision_policy": {"enabled": True},
+            }
+        )
+
+    results = [run_at(m) for m in margins]
+    outcomes = [r.guardrails[0].outcome for r in results]
+    assert outcomes == ["inconclusive"] * len(margins), outcomes
+    actions = {r.recommendation.action for r in results if r.recommendation is not None}
+    assert len(actions) == 1, actions
+    assert "at a margin of 0" in results[2].guardrails[0].reason
+
+
+def test_sequential_harm_verdict_does_not_return_at_a_larger_positive_margin() -> None:
+    """5/5 -> 577/5000: the contrast's upper bound is 0.0026 at k = 1 and 0.0001 at 0.995, but
+    -0.0023 at 0.99, because the control's variance shrinks with k. A fall beyond 1% that is not
+    shown beyond 0.5% is not shown."""
+
+    def outcome(margin: float) -> str | None:
+        payload = two_arm_payload(
+            "sequential", (5, 5), (577, 5000), direction="increase", max_relative_change=margin
+        )
+        for arm in payload["variants"]:
+            arm["conversions"] = 1
+        (g,) = run(payload).guardrails
+        return g.outcome
+
+    regressed = [outcome(m) == "regressed" for m in [0.0, 0.005, 0.01, 0.05, 0.5]]
+    assert regressed == sorted(regressed, reverse=True), regressed
+
+
 @pytest.mark.parametrize(("control", "treatment"), [((27, 30), (76, 100))])
 def test_fixed_non_inferiority_does_not_jump_as_the_margin_leaves_zero(
     control: tuple[int, int], treatment: tuple[int, int]
