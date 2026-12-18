@@ -171,7 +171,8 @@ def _sequential_look_schema() -> dict[str, Any]:
                 "minimum": 0,
                 "maximum": 1,
                 "description": (
-                    "Chi-square goodness-of-fit p-value of the look's SRM check. Absent in "
+                    "The p-value of the look's SRM check, from the test that look's "
+                    "srm.test names (chi_square, exact_binomial or monte_carlo). Absent in "
                     "state files written before SRM status was recorded."
                 ),
             },
@@ -487,7 +488,8 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                 "minimum": 0,
                 "maximum": 1,
                 "description": (
-                    "Chi-square goodness-of-fit p-value of the look's SRM check. Absent in "
+                    "The p-value of the look's SRM check, from the test that look's "
+                    "srm.test names (chi_square, exact_binomial or monte_carlo). Absent in "
                     "state files written before SRM status was recorded."
                 ),
             },
@@ -1664,7 +1666,16 @@ def _srm_result_schema() -> dict[str, Any]:
         "type": "object",
         "properties": {
             "passed": {"type": "boolean"},
-            "p_value": {"type": "number", "minimum": 0, "maximum": 1},
+            "p_value": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": (
+                    "The p-value of the test in 'test'. A monte_carlo p-value has a floor of "
+                    "1 / 1,000,001 (about 1e-6), reported when no simulated split was as "
+                    "extreme as the observed one; 'reason' then reads 'p <= 1e-06'."
+                ),
+            },
             "test": {
                 "enum": ["chi_square", "exact_binomial", "monte_carlo"],
                 "description": (

@@ -52,6 +52,9 @@ SRM_SMALL_EXPECTED = 1000
 # (about 3% relative error), or this many draws in all (p-values down to 1e-6).
 _SRM_MC_EXCEEDANCES = 1000
 _SRM_MC_MAX_DRAWS = 1_000_000
+# The Monte Carlo p-value when no draw was as extreme as the observed split: the true p-value
+# is only known to be at most about this, so the reason reports it as a bound.
+_SRM_MC_FLOOR = 1 / (_SRM_MC_MAX_DRAWS + 1)
 # numpy's multinomial sampler takes a 64-bit count.
 _SRM_MC_MAX_VISITORS = 2**62
 
@@ -135,6 +138,7 @@ def evaluate_srm(
     threshold = stratum_srm_threshold(n_strata)
     passed = p_value >= threshold
     p_text, cutoff_text = _format_p_and_cutoff(p_value, threshold)
+    p_relation = "<=" if test == "monte_carlo" and p_value <= _SRM_MC_FLOOR else "="
     cutoff = (
         f"{cutoff_text}, the SRM threshold"
         if n_strata <= 1
@@ -154,9 +158,9 @@ def evaluate_srm(
         expected=expected,
         expected_proportions=proportions,
         reason=(
-            f"No strong SRM evidence: p = {p_text} >= {cutoff}."
+            f"No strong SRM evidence: p {p_relation} {p_text} >= {cutoff}."
             if passed
-            else f"Potential sample ratio mismatch: p = {p_text} < {cutoff}."
+            else f"Potential sample ratio mismatch: p {p_relation} {p_text} < {cutoff}."
         ),
     )
 

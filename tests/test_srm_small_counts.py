@@ -4,8 +4,9 @@ The chi-square tail is an approximation that runs well above the nominal rate wh
 count is small: a correctly split 99/1 canary of 50 users was flagged 14 times as often as
 ``p < 0.001`` promises. Below ``SRM_SMALL_EXPECTED`` expected visitors in some arm, two arms use
 the exact binomial test (``scipy.stats.binomtest``) and three or more a Monte Carlo test of the
-chi-square statistic under the expected split, both of which hold their false-alarm rate at or
-below the cutoff at any count.
+chi-square statistic under the expected split. The exact test holds its false-alarm rate at or
+below the cutoff at any count; the seeded Monte Carlo test holds it at the cutoff up to Monte
+Carlo error.
 """
 
 from __future__ import annotations
@@ -185,3 +186,25 @@ def test_multi_arm_large_expected_counts_keep_the_chi_square_test() -> None:
     result = evaluate_srm(_arms(*observed))
     assert result.test == "chi_square"
     assert result.p_value == pytest.approx(chisquare(observed).pvalue, rel=1e-9)
+
+
+def test_monte_carlo_floor_is_reported_as_a_bound() -> None:
+    """No draw was as extreme as the split, so p is only known to be at most 1 / (M + 1)."""
+    result = evaluate_srm(_arms(80, 20, 0), [0.98, 0.01, 0.01])
+    assert result.p_value == pytest.approx(1 / 1_000_001)
+    assert result.reason.startswith("Potential sample ratio mismatch: p <= 1e-06 < 0.001")
+
+
+def test_monte_carlo_p_above_the_floor_is_reported_as_a_value() -> None:
+    result = evaluate_srm(_arms(94, 5, 1), [0.98, 0.01, 0.01])
+    assert result.p_value > 1e-5
+    assert "p = " in result.reason
+    assert "p <=" not in result.reason
+
+
+@pytest.mark.parametrize("visitors", [(0, 0), (0, 0, 0), (0, 0, 0, 0)])
+def test_all_zero_counts_pass_with_p_one(visitors: tuple[int, ...]) -> None:
+    """No visitors is no evidence of a mismatch, with two arms or more."""
+    result = evaluate_srm(_arms(*visitors))
+    assert result.p_value == 1.0
+    assert result.passed is True

@@ -385,8 +385,8 @@ class DecisionEvidence:
 
     ``kind`` is ``probability_beats_control`` (a Bayesian posterior probability),
     ``p_value`` (fixed-horizon, adjusted), ``always_valid_p_value`` (sequential, adjusted),
-    ``repeated_p_value`` (group-sequential, adjusted), ``srm_p_value`` (the SRM chi-square
-    test), ``relative_ci_low`` (the deciding bound of a fixed non-inferiority decision, not a
+    ``repeated_p_value`` (group-sequential, adjusted), ``srm_p_value`` (the SRM check's
+    p-value, from the test ``srm.test`` names), ``relative_ci_low`` (the deciding bound of a fixed non-inferiority decision, not a
     probability), or ``rule`` (a failed guardrail, unit check or balance check decided the
     action, not one statistic; ``value`` is ``None``). A p-value is never the probability that
     the effect is real.
