@@ -15,10 +15,11 @@ from .models import (
     NonInferiorityResult,
     RatioComponentLift,
     RatioComponents,
+    RatioDenominatorLift,
     VariantInput,
 )
 from .parsing import _RATIO_FIELDS
-from .stats import ratio_arm_mean_and_var, ratio_centred_sums
+from .stats import ratio_arm_mean_and_var, ratio_centred_sums, ratio_effective_clusters
 
 _EPS = sys.float_info.epsilon
 
@@ -131,9 +132,18 @@ def _ratio_components(control: VariantInput, treatment: VariantInput) -> RatioCo
         else _relative(t_num[0] - c_num[0], c_num[0])
     )
     # denominator_sum is validated positive, so the control's denominator mean is never 0.
+    den = lift(c_den, t_den, _relative(t_den[0] - c_den[0], c_den[0]))
     return RatioComponents(
         numerator=lift(c_num, t_num, num_rel),
-        denominator=lift(c_den, t_den, _relative(t_den[0] - c_den[0], c_den[0])),
+        denominator=RatioDenominatorLift(
+            **vars(den),
+            control_effective_clusters=ratio_effective_clusters(
+                control, label=f"Variant {control.name!r}"
+            ),
+            treatment_effective_clusters=ratio_effective_clusters(
+                treatment, label=f"Variant {treatment.name!r}"
+            ),
+        ),
     )
 
 

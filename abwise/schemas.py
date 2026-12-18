@@ -877,6 +877,24 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
     return schema
 
 
+def _ratio_denominator_schema() -> dict[str, Any]:
+    schema = _ratio_component_schema("denominator")
+    for arm in ("control", "treatment"):
+        name = f"{arm}_effective_clusters"
+        schema["properties"][name] = {
+            "type": "number",
+            "minimum": 0,
+            "description": (
+                f"The {arm} arm's effective number of rows (clusters), (sum d)^2 / sum d^2 over "
+                "its row denominators d (Kish): the row count when rows are the same size, "
+                "fewer when they vary, and at most 1 / p^2 when one row holds a share p of the "
+                "arm. Below 20 in any arm, risk_flags holds few_clusters."
+            ),
+        }
+        schema["required"].append(name)
+    return schema
+
+
 def _ratio_component_schema(side: str) -> dict[str, Any]:
     return {
         "type": "object",
@@ -1068,7 +1086,7 @@ def _comparison_result_schema() -> dict[str, Any]:
                         "type": "object",
                         "properties": {
                             "numerator": _ratio_component_schema("numerator"),
-                            "denominator": _ratio_component_schema("denominator"),
+                            "denominator": _ratio_denominator_schema(),
                         },
                         "required": ["numerator", "denominator"],
                         "additionalProperties": False,
