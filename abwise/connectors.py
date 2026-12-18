@@ -1206,7 +1206,7 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
         with np.errstate(over="ignore", invalid="ignore"):
             # The raw sums give the means and the checks; the variance comes from sums centred
             # on each arm's mean, which a large offset cannot cancel away (issue #402).
-            centred[name] = row_ratio_centred_sums(num, den)
+            centred[name] = row_ratio_centred_sums(num, den, f"Ratio values in {name!r}")
             return {
                 "numerator_sum": float(np.sum(num)),
                 "numerator_sum_squares": float(num @ num),
@@ -1764,7 +1764,7 @@ def _build_payload_from_row_level(
                 }
             )
             if primary_metric != "quantile" and arr.size:
-                arm_ss[name] = row_centred_ss(arr)
+                arm_ss[name] = row_centred_ss(arr, f"Outcomes in variant {name!r}")
             variant_obj = {
                 "name": name,
                 "is_control": is_control_by_name[name],
@@ -1801,7 +1801,9 @@ def _build_payload_from_row_level(
                     if sel.size == 0:
                         continue
                     arr = y_all[sel]
-                    strata_ss.setdefault(s_name, {})[v_name] = row_centred_ss(arr)
+                    strata_ss.setdefault(s_name, {})[v_name] = row_centred_ss(
+                        arr, f"Outcomes in variant {v_name!r}, stratum {s_name!r}"
+                    )
                     s_variants.append(
                         {
                             "name": v_name,
