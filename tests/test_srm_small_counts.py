@@ -4,8 +4,9 @@ The chi-square tail is an approximation that runs well above the nominal rate wh
 count is small: a correctly split 99/1 canary of 50 users was flagged 14 times as often as
 ``p < 0.001`` promises. Below ``SRM_SMALL_EXPECTED`` expected visitors in some arm, two arms use
 the exact binomial test (``scipy.stats.binomtest``) and three or more a Monte Carlo test of the
-chi-square statistic under the expected split, both of which hold their false-alarm rate at or
-below the cutoff at any count.
+chi-square statistic under the expected split. The exact test holds its false-alarm rate at or
+below the cutoff at any count; the seeded Monte Carlo test holds it at the cutoff up to Monte
+Carlo error.
 """
 
 from __future__ import annotations

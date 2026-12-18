@@ -1641,8 +1641,11 @@ def monte_carlo_chi_square_p(
     Draws splits from the expected proportions until ``exceedances`` of them have a statistic at
     least the observed one, or ``max_draws`` were drawn: ``h / l`` after ``l`` draws in the
     first case, ``(g + 1) / (max_draws + 1)`` with ``g`` exceedances in the second (Besag and
-    Clifford 1991). Either is a valid p-value: ``P(p <= a) <= a`` under the null for every
-    ``a``. The fixed ``seed`` makes the same counts give the same p-value.
+    Clifford 1991). Over fresh draws either is a valid p-value, ``P(p <= a) <= a`` under the
+    null for every ``a``, and ``1 / (max_draws + 1)`` is its floor. The fixed ``seed`` makes the
+    same counts give the same p-value, but it also reuses one set of draws for every split of
+    the same ``n`` and ``proportions``, so the test's size is ``a`` only up to Monte Carlo error,
+    about ``1 / sqrt(a * max_draws)`` relative, and may sit slightly above ``a``.
     """
     n = int(sum(observed))
     if n == 0:
