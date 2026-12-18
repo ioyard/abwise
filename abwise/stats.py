@@ -721,10 +721,11 @@ class CupedArm(NamedTuple):
     treatment's ``var`` and ``ss`` already include its share of the difference from the
     control's loading, ``|a_j - a_c|^2 n_j``; joint posterior draws need the loadings.
     ``var`` and ``ss`` also include ``var_scale``, the degrees-of-freedom correction for the
-    arm's own slope (1 for none, and for cross-fitting); ``theta_x_se`` is the standard error
-    of the adjustment ``theta_k' X_bar_k``. For a treatment, ``control_cov`` and
-    ``control_spread`` are what the relative interval needs from the control's own rows (0 for
-    the control; see :func:`_control_terms`).
+    arm's own slope (1 for none; for cross-fitting, the correction of the out-of-fold residual
+    variance for slopes shared across folds, see :func:`_cross_fit_residual_ss`);
+    ``theta_x_se`` is the standard error of the adjustment ``theta_k' X_bar_k``. For a
+    treatment, ``control_cov`` and ``control_spread`` are what the relative interval needs
+    from the control's own rows (0 for the control; see :func:`_control_terms`).
     """
 
     mean: float
@@ -1925,32 +1926,54 @@ def _solve_scaled_ols(
     """Scale-invariant pseudoinverse OLS solve ``S_XX theta = S_XY`` via standardized eigendecomposition."""
     p = pooled_s_xy.size
     theta = np.zeros(p, dtype=float)
-    y_has_var = pooled_s_yy > y_tol
-    active = np.flatnonzero(np.diag(pooled_s_xx) > x_tol)
-    if not y_has_var or active.size == 0:
+    basis = _scaled_eigenbasis(pooled_s_xx, x_tol) if pooled_s_yy > y_tol else None
+    if basis is None:
         return theta, 0
+    active, inv_d, v_k, eigvals = basis
+    r_xy = pooled_s_xy[active] * inv_d
+    theta_scaled = v_k @ ((v_k.T @ r_xy) / eigvals)
+    theta[active] = theta_scaled * inv_d
+    return theta, int(eigvals.size)
 
-    s_xx_act = pooled_s_xx[np.ix_(active, active)]
-    s_xy_act = pooled_s_xy[active]
-    d = np.sqrt(np.diag(s_xx_act))
-    inv_d = 1.0 / d
+
+def _scaled_eigenbasis(
+    s_xx: np.ndarray, x_tol: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """The kept eigenpairs of the standardized active block of ``S_XX``.
+
+    Returns ``(active, inv_d, vectors, values)``: the covariates above their rounding bound,
+    the inverse square roots of their diagonal, and the eigenpairs above ``1e-10`` of the
+    largest. ``None`` when none is kept.
+    """
+    active = np.flatnonzero(np.diag(s_xx) > x_tol)
+    if active.size == 0:
+        return None
+    s_xx_act = s_xx[np.ix_(active, active)]
+    inv_d = 1.0 / np.sqrt(np.diag(s_xx_act))
     r_xx = (s_xx_act * inv_d[:, None]) * inv_d[None, :]
     r_xx = 0.5 * (r_xx + r_xx.T)
-    r_xy = s_xy_act * inv_d
 
     eigvals, eigvecs = np.linalg.eigh(r_xx)
     max_eig = float(eigvals[-1])
     if max_eig <= 0.0:
-        return theta, 0
+        return None
     keep = eigvals > 1e-10 * max_eig
-    effective_rank = int(np.count_nonzero(keep))
-    if effective_rank == 0:
-        return theta, 0
+    if not keep.any():
+        return None
+    return active, inv_d, eigvecs[:, keep], eigvals[keep]
 
-    v_k = eigvecs[:, keep]
-    theta_scaled = v_k @ ((v_k.T @ r_xy) / eigvals[keep])
-    theta[active] = theta_scaled * inv_d
-    return theta, effective_rank
+
+def _scaled_pinv(s_xx: np.ndarray, x_tol: np.ndarray) -> np.ndarray:
+    """The pseudoinverse :func:`_solve_scaled_ols` applies to ``S_XY``, as a ``p x p`` matrix."""
+    p = s_xx.shape[0]
+    pinv = np.zeros((p, p), dtype=float)
+    basis = _scaled_eigenbasis(s_xx, x_tol)
+    if basis is None:
+        return pinv
+    active, inv_d, vectors, values = basis
+    scaled = vectors * inv_d[:, None]
+    pinv[np.ix_(active, active)] = (scaled / values) @ scaled.T
+    return pinv
 
 
 def _krishnamoorthy_yu_df(parts: list[tuple[np.ndarray, int]]) -> float:
@@ -2281,6 +2304,28 @@ def _adjust_multivariate(
     return arm_stats, diagnostics
 
 
+def _cross_fit_residual_ss(oof_ss: float, influence: np.ndarray, loading_ss: float) -> float:
+    """An arm's out-of-fold residual sum of squares, rescaled so that ``ss / (n - 1) / n`` is
+    the variance of its cross-fitted adjusted mean (issue #536).
+
+    For fixed covariates the adjusted outcomes are ``B y`` and their mean is ``v' y``, with
+    ``v = influence / n``: each outcome enters its own adjusted value and every slope fitted
+    on it for the other folds. With noise of variance ``sigma^2`` the mean has variance
+    ``sigma^2 |v|^2``, and ``oof_ss``, the centred ``|C B y|^2``, has expectation
+    ``sigma^2 trace(B' C B) = sigma^2 (n + loading_ss - n |v|^2)``, where ``loading_ss`` sums
+    ``z_i' P z_i`` over the out-of-fold rows. Treating the adjusted outcomes as independent
+    takes ``v = 1 / n`` and a trace of ``n - 1``; with few rows per fold and many covariates
+    that misstates the variance in either direction. Without a fitted slope ``B = I`` and
+    ``oof_ss`` is returned as it is.
+    """
+    n = influence.size
+    if loading_ss == 0.0:
+        return oof_ss
+    n_v_sq = float(influence @ influence) / n
+    trace = n + loading_ss - n_v_sq
+    return oof_ss * n_v_sq * (n - 1) / trace
+
+
 # Overflow shows up as inf or NaN moments, which the engine rejects by name.
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
 def compute_cross_fitted_cuped(
@@ -2295,8 +2340,8 @@ def compute_cross_fitted_cuped(
     Stratifies fold assignment by arm using ``np.random.default_rng(seed)``, fits each arm's
     own OLS slope ``theta_k^{(-f)}`` (see :func:`compute_cuped_adjustment`) and the pooled
     mean ``x_pool^{(-f)}`` strictly on the ``K - 1`` training folds, and evaluates adjusted
-    outcomes out-of-fold. Prevents in-sample variance-reduction optimism and preserves Type I
-    error even with many noisy covariates.
+    outcomes out-of-fold. Prevents in-sample variance-reduction optimism; the variance counts
+    each outcome's part in the slopes fitted on it (see :func:`_cross_fit_residual_ss`).
     """
     if isinstance(n_folds, bool) or not isinstance(n_folds, int) or n_folds < 2:
         raise ValueError(f"cuped_folds must be an integer >= 2, got {n_folds!r}.")
@@ -2360,6 +2405,10 @@ def compute_cross_fitted_cuped(
 
     fold_thetas: list[list[np.ndarray]] = []
     fold_ranks: list[int] = []
+    # How much each outcome moves its arm's adjusted mean, times n, and the summed squared
+    # out-of-fold slope loadings (see :func:`_cross_fit_residual_ss`).
+    influence_by_arm = {name: np.ones(y_arr.size) for name, _, y_arr, _ in parsed_arms}
+    loading_ss_by_arm = dict.fromkeys(fold_ids, 0.0)
 
     for f in range(n_folds):
         # Centre about the training-fold origin, so large covariate offsets lose no precision.
@@ -2379,20 +2428,31 @@ def compute_cross_fitted_cuped(
         ]
         train = _pool_arms(train_arms)
         thetas_f: list[np.ndarray] = []
-        rank_f = 0
+        ranks_f: list[int] = []
         for arm in train_arms:
             theta_k, rank_k = _solve_scaled_ols(arm.s_xx, arm.s_xy, arm.s_yy, arm.y_tol, arm.x_tol)
             _check_slope_dof(arm, rank_k, f"the training folds of {n_folds}-fold cross-fitting")
             thetas_f.append(theta_k)
-            rank_f = max(rank_f, rank_k)
+            ranks_f.append(rank_k)
         fold_thetas.append(thetas_f)
-        fold_ranks.append(rank_f)
+        fold_ranks.append(max(ranks_f))
 
-        for (name, _, y_arr, x_arr), theta_f in zip(parsed_arms, thetas_f, strict=True):
+        for (name, _, y_arr, x_arr), arm, theta_f, rank_k in zip(
+            parsed_arms, train_arms, thetas_f, ranks_f, strict=True
+        ):
             val_mask = fold_ids[name] == f
-            g_val = ((x_arr[val_mask] - x_origin_f) - train.x_offset) @ theta_f
+            z_val = (x_arr[val_mask] - x_origin_f) - train.x_offset
+            g_val = z_val @ theta_f
             g_hat_by_arm[name][val_mask] = g_val
             y_adj_by_arm[name][val_mask] = y_arr[val_mask] - g_val
+            if rank_k:
+                # theta_f = P X_c' y over the training rows, so the validation rows' adjustment
+                # sum z' theta_f moves with training outcome j by x_c,j' P z.
+                pinv = _scaled_pinv(arm.s_xx, arm.x_tol)
+                train_mask = ~val_mask
+                moved = (x_arr[train_mask] - x_origin_f) @ (pinv @ z_val.sum(axis=0))
+                influence_by_arm[name][train_mask] -= moved - np.mean(moved)
+                loading_ss_by_arm[name] += float(np.sum((z_val @ pinv) * z_val))
 
     # Full-sample moments for diagnostics and balance test, plus out-of-fold CupedArm summaries.
     x_origin_all = np.mean(np.vstack([x_arr for _, _, _, x_arr in parsed_arms]), axis=0)
@@ -2424,7 +2484,10 @@ def compute_cross_fitted_cuped(
         # Centred like the outcomes, so an unadjusted arm's two sums of squares agree.
         adj_mean, adj_c = _centre_values(y_adj)
         oof_ss = float(adj_c @ adj_c)
-        adj_ss = oof_ss + extra * (n_k - 1)
+        resid_ss = _cross_fit_residual_ss(
+            oof_ss, influence_by_arm[arm.name], loading_ss_by_arm[arm.name]
+        )
+        adj_ss = resid_ss + extra * (n_k - 1)
         adj_var = adj_ss / (n_k - 1)
         _, g_c = _centre_values(g_hat)
         var_g = float(g_c @ g_c) / (n_k * (n_k - 1))
@@ -2436,6 +2499,7 @@ def compute_cross_fitted_cuped(
             n_k,
             theta_x_se,
             tuple(float(a) for a in loading),
+            var_scale=resid_ss / oof_ss if oof_ss > 0.0 else 1.0,
             control_cov=c_cov,
             control_spread=c_spread,
         )

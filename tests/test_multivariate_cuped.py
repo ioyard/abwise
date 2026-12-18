@@ -867,6 +867,81 @@ class TestCrossFittedCuped:
         assert reject_ols / reps <= 0.11
         assert reject_cf / reps <= 0.11
 
+    @pytest.mark.parametrize(
+        ("n", "p", "folds", "seed"),
+        [(40, 15, 2, 11), (40, 15, 2, 15), (40, 15, 5, 0), (200, 1, 2, 0)],
+    )
+    def test_reported_variance_is_unbiased_for_the_adjusted_mean(
+        self, n: int, p: int, folds: int, seed: int
+    ) -> None:
+        """Issue #536: with fixed covariates and unit noise, the control's reported variance
+        of its adjusted mean must average to that mean's exact variance.
+
+        Out of fold, an outcome moves its own adjusted value and the slopes fitted on it for
+        the other folds, so the adjusted mean is ``v' y`` and its variance is ``|v|^2``. The
+        reported ``var / n`` is a quadratic form ``y' Q y`` whose average is ``trace(Q)``.
+        Both come from the public function by polarization about a generic outcome vector.
+        """
+        rng = np.random.default_rng(seed)
+        x_c = rng.standard_normal((n, p))
+        x_t = rng.standard_normal((n, p))
+        y_t = rng.standard_normal(n)
+        base = rng.standard_normal(n)
+
+        def control(y_c: np.ndarray) -> Any:
+            arms, _ = compute_cross_fitted_cuped(
+                [("control", True, y_c, x_c), ("treatment", False, y_t, x_t)],
+                n_folds=folds,
+                seed=3,
+            )
+            return arms["control"]
+
+        q_base = control(base).var / n
+        exact_var = 0.0
+        mean_reported_var = 0.0
+        for j in range(n):
+            step = np.zeros(n)
+            step[j] = 1.0
+            up, down = control(base + step), control(base - step)
+            exact_var += ((up.mean - down.mean) / 2.0) ** 2
+            mean_reported_var += (up.var / n + down.var / n - 2.0 * q_base) / 2.0
+
+        assert mean_reported_var == pytest.approx(exact_var, rel=1e-6)
+
+    def test_variance_correction_keeps_the_relative_interval(self, tmp_path: Path) -> None:
+        """The relative interval's control covariance comes from the out-of-fold sample
+        moments, so a design whose variance correction is large must still get one."""
+        rng = np.random.default_rng(7)
+        n, p = 40, 15
+        csv_path = tmp_path / "few_rows_many_covariates.csv"
+        with csv_path.open("w", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["variant", "revenue", *(f"x{j}" for j in range(p))])
+            for arm in ("control", "treatment"):
+                x = rng.normal(10.0, 3.0, size=(n, p))
+                y = 5.0 + rng.normal(0.0, 2.0, size=n)
+                writer.writerows([arm, y[i], *x[i]] for i in range(n))
+        res = CliRunner().invoke(
+            cli,
+            [
+                "analyze",
+                str(csv_path),
+                "--no-config",
+                "--method",
+                "fixed",
+                "--primary-metric",
+                "arpu",
+                "--covariate-column",
+                ",".join(f"x{j}" for j in range(p)),
+                "--cuped-folds",
+                "2",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        row = json.loads(res.stdout)["comparisons"][0]
+        assert row["relative_ci_low"] is not None
+        assert row["relative_ci_low"] < row["relative_lift"] < row["relative_ci_high"]
+
 
 class TestCupedAdjustedPlanningAndPower:
     def test_zero_cuped_r_squared_is_bit_for_bit_identical(self) -> None:
