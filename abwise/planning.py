@@ -460,6 +460,13 @@ def _validate_bayesian_targets(
     for name, value in (("prob_threshold", prob_threshold), ("assurance_target", assurance_target)):
         if isinstance(value, bool) or not math.isfinite(value) or not 0 < value < 1:
             raise ValueError(f"{name} must be in (0, 1).")
+    ceiling = _max_assurance_target(sims)
+    if assurance_target > ceiling:
+        raise ValueError(
+            f"assurance_target must be in (0, {ceiling:g}], got {assurance_target:g}: "
+            f"the plan simulates at most {_MAX_ASSURANCE_BATCHES * sims:,} experiments per day, "
+            "too few to show a higher assurance."
+        )
     if isinstance(max_days, bool) or max_days < 1:
         raise ValueError("max_days must be at least 1.")
     if max_days > MAX_PLAN_DAYS:
@@ -834,6 +841,18 @@ def sequential_duration_conversion(
 
 _ASSURANCE_Z = 3.0
 _MAX_ASSURANCE_BATCHES = 16
+
+
+def _max_assurance_target(sims: int) -> float:
+    """Highest assurance target a day can clear, rounded down to three decimals.
+
+    Even a day on which all n simulated experiments ship clears a target t only when
+    1 - t >= z * sqrt(t * (1 - t) / n), that is t <= n / (n + z**2): 0.99813 at the 4,800
+    experiments the default 300 sims reach, so the limit there is 0.998. A higher target could
+    never yield a plan.
+    """
+    n = _MAX_ASSURANCE_BATCHES * sims
+    return math.floor(1000 * n / (n + _ASSURANCE_Z**2)) / 1000
 
 
 @dataclass(frozen=True)

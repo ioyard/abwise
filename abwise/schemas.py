@@ -3089,11 +3089,12 @@ def build_duration_input_schema() -> dict[str, Any]:
             "assurance_target": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "exclusiveMaximum": 1,
+                "maximum": 0.998,
                 "default": 0.8,
                 "description": (
                     "Bayesian probability of reaching a decision within max_days "
-                    "(bayesian method only)."
+                    "(bayesian method only; at most 0.998, the highest assurance 4,800 "
+                    "simulated experiments per day can show)."
                 ),
             },
             "max_days": {

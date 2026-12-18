@@ -559,3 +559,31 @@ def test_group_sequential_duration_direct_rejects_power_at_or_below_alpha():
         group_sequential_duration(
             fake_fixed, looks=5, spending="obrien-fleming", daily_total_traffic=1000
         )
+
+
+# The issue #523 scenario: day 1 really ships with assurance far above 0.999.
+SURE_WIN = {
+    "conversion": [
+        *("duration", "--method", "bayesian", "--baseline-rate", ".1"),
+        *("--absolute-mde", ".8", "--daily-traffic", "1000", "--max-days", "1", "--no-config"),
+    ],
+    "arpu": [
+        *("duration", "--method", "bayesian", "--metric", "arpu"),
+        *("--baseline-mean", "10", "--baseline-sd", "1", "--relative-mde", "1"),
+        *("--daily-traffic", "1000", "--max-days", "1", "--no-config"),
+    ],
+}
+
+
+@pytest.mark.parametrize("metric", ["conversion", "arpu"])
+def test_bayesian_duration_rejects_assurance_target_simulation_cannot_show(metric):
+    result = _run([*SURE_WIN[metric], "--assurance-target", ".999"])
+    _assert_clean_failure(result, "assurance_target must be in (0, 0.998]")
+    assert result.exit_code == 1
+
+
+@pytest.mark.parametrize("metric", ["conversion", "arpu"])
+def test_bayesian_duration_plans_at_the_highest_accepted_assurance_target(metric):
+    result = _run([*SURE_WIN[metric], "--assurance-target", ".998"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["estimated_days"] == 1
