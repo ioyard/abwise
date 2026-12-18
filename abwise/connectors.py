@@ -1500,6 +1500,7 @@ def _attach_row_cuped(
                 "pool_loading": list(arm.pool_loading),
                 "control_cov": arm.control_cov,
                 "control_spread": arm.control_spread,
+                "var_scale": arm.var_scale,
             }
             for arm_name, arm in cf_arms.items()
         },

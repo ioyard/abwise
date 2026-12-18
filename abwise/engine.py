@@ -142,6 +142,13 @@ def _load_cross_fit_cuped(
                 f"Cross-fitted CUPED control_spread must be non-negative for variant "
                 f"{variant.name!r}."
             )
+        var_scale = _require_finite_float(
+            entry.get("var_scale", 1.0), f"cuped[{variant.name}].var_scale"
+        )
+        if var_scale <= 0.0:
+            raise ValueError(
+                f"Cross-fitted CUPED var_scale must be positive for variant {variant.name!r}."
+            )
         arms[variant.name] = CupedArm(
             mean,
             var,
@@ -149,6 +156,7 @@ def _load_cross_fit_cuped(
             n_val,
             theta_x_se,
             loading,
+            var_scale=var_scale,
             control_cov=control_cov,
             control_spread=control_spread,
         )
