@@ -199,3 +199,11 @@ def test_monte_carlo_p_above_the_floor_is_reported_as_a_value() -> None:
     assert result.p_value > 1e-5
     assert "p = " in result.reason
     assert "p <=" not in result.reason
+
+
+@pytest.mark.parametrize("visitors", [(0, 0), (0, 0, 0), (0, 0, 0, 0)])
+def test_all_zero_counts_pass_with_p_one(visitors: tuple[int, ...]) -> None:
+    """No visitors is no evidence of a mismatch, with two arms or more."""
+    result = evaluate_srm(_arms(*visitors))
+    assert result.p_value == 1.0
+    assert result.passed is True

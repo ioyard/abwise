@@ -1645,6 +1645,8 @@ def monte_carlo_chi_square_p(
     ``a``. The fixed ``seed`` makes the same counts give the same p-value.
     """
     n = int(sum(observed))
+    if n == 0:
+        return 1.0
     probs = np.asarray(proportions, dtype=float)
     expected = n * probs
 
