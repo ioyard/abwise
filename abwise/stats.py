@@ -968,6 +968,68 @@ def _constant_shift_threshold(
 # rounding (0.3 beside 0.1 + 0.2).
 _ROW_CONSTANT_ULPS = 4
 
+# Smallest supported spread of row-level outcome values about their mean. abwise carries
+# variances, so a spread whose square underflows would read as zero variance (issue #537).
+MIN_ROW_SPREAD = 1e-140
+
+# A covariate spreading less than this about its origin is divided by a power of two before
+# its squares and cross products are formed, which would otherwise underflow (issue #537).
+_SMALL_COVARIATE_SPREAD = 2.0**-400
+
+
+def _check_row_spread(residuals: np.ndarray, what: str) -> None:
+    """Reject row values whose nonzero spread about their mean is too small to square."""
+    spread = float(np.max(np.abs(residuals))) if residuals.size else 0.0
+    if 0.0 < spread < MIN_ROW_SPREAD:
+        raise ValueError(
+            f"{what} vary by at most {spread!r} about their mean, below the smallest supported "
+            f"spread of {MIN_ROW_SPREAD:.0e}, so their variance underflows. Rescale the values "
+            "(for example to millionths of the unit); statistical results do not depend on the "
+            "unit."
+        )
+
+
+def _covariate_units(x: np.ndarray, origin: np.ndarray) -> np.ndarray:
+    """Per covariate, a power of two that brings a tiny spread near 1, else 1.
+
+    Dividing by a power of two is exact, so the CUPED adjustment in these units is the one in
+    the caller's units; :func:`_unscale_cuped_diagnostics` restores the slopes and means.
+    """
+    spread = np.max(np.abs(x - origin), axis=0)
+    small = (spread > 0.0) & (spread < _SMALL_COVARIATE_SPREAD)
+    return np.where(small, np.ldexp(1.0, np.frexp(spread)[1]), 1.0)
+
+
+def _unscale_cuped_diagnostics(diagnostics: dict[str, Any], units: np.ndarray) -> dict[str, Any]:
+    """CUPED diagnostics computed on covariates divided by ``units``, in the caller's units."""
+    if bool(np.all(units == 1.0)):
+        return diagnostics
+
+    def rescale(value: Any, factors: np.ndarray) -> Any:
+        if isinstance(value, list):
+            return [float(v * f) for v, f in zip(value, factors, strict=True)]
+        return float(value * factors[0])
+
+    out = dict(diagnostics)
+    out["theta"] = rescale(out["theta"], 1.0 / units)
+    out["theta_by_arm"] = {k: rescale(v, 1.0 / units) for k, v in out["theta_by_arm"].items()}
+    out["pooled_covariate_mean"] = rescale(out["pooled_covariate_mean"], units)
+    if "covariates" in out:
+        out["covariates"] = [
+            {**cov, "theta": cov["theta"] / u, "pooled_mean": cov["pooled_mean"] * u}
+            for cov, u in zip(out["covariates"], units, strict=True)
+        ]
+    slopes = np.concatenate(
+        [np.atleast_1d(out["theta"]), *(np.atleast_1d(v) for v in out["theta_by_arm"].values())]
+    )
+    if not bool(np.all(np.isfinite(slopes))):
+        raise ValueError(
+            "A CUPED slope is beyond the float range: a covariate's unit is too small next to "
+            "the outcome's. Rescale the covariate (for example to millions of the unit); "
+            "statistical results do not depend on the unit."
+        )
+    return out
+
 
 class _CentredArm(NamedTuple):
     """One arm's centred CUPED moments, from uncentred aggregates or from raw rows.
@@ -1218,16 +1280,21 @@ def _centre_values(values: np.ndarray) -> tuple[float, np.ndarray]:
     return mean, residuals[:, 0]
 
 
-def row_centred_ss(values: np.ndarray) -> float:
+def row_centred_ss(values: np.ndarray, what: str = "Outcome values") -> float:
     """Centred sum of squares of raw values, exact on a large constant offset (0 if constant)."""
     _, residuals = _centre_values(values)
+    _check_row_spread(residuals, what)
     return float(residuals @ residuals)
 
 
-def row_ratio_centred_sums(num: np.ndarray, den: np.ndarray) -> tuple[float, float, float]:
+def row_ratio_centred_sums(
+    num: np.ndarray, den: np.ndarray, what: str = "Ratio"
+) -> tuple[float, float, float]:
     """Centred ``(s_yy, s_xx, s_xy)`` of raw numerators and denominators, exact on an offset."""
     _, yc = _centre_values(num)
     _, xc = _centre_values(den)
+    _check_row_spread(yc, f"{what} numerators")
+    _check_row_spread(xc, f"{what} denominators")
     return float(yc @ yc), float(xc @ xc), float(yc @ xc)
 
 
@@ -1261,10 +1328,13 @@ def row_level_cuped_moments(
     constant offset (a timestamp, a high account balance), so rows are centred directly.
     """
     with np.errstate(over="ignore", invalid="ignore"):
-        origin = np.mean(np.vstack([x for _, _, x in arms]), axis=0)
+        x_all = np.vstack([x for _, _, x in arms])
+        origin = np.mean(x_all, axis=0)
+        # A tiny covariate unit is divided out first; the moments are then in those units.
+        units = _covariate_units(x_all, origin)
         moments: dict[str, dict[str, Any]] = {}
         for name, y, x in arms:
-            arm = _centre_rows(name, False, y, x, origin)
+            arm = _centre_rows(name, False, y, x / units, origin / units)
             moments[name] = {
                 "n": arm.n,
                 "s_yy": arm.s_yy,
@@ -1272,6 +1342,8 @@ def row_level_cuped_moments(
                 "s_xx": arm.s_xx.tolist(),
                 "s_xy": arm.s_xy.tolist(),
             }
+            if not bool(np.all(units == 1.0)):
+                moments[name]["x_units"] = units.tolist()
     return origin.tolist(), moments
 
 
@@ -1289,6 +1361,9 @@ def compute_row_level_cuped(
     """
     origin = np.asarray(covariate_origin, dtype=float)
     p = origin.size
+    first = next(iter(arm_moments.values()), {})
+    units = np.asarray(first.get("x_units", np.ones(p)), dtype=float)
+    origin = origin / units
     multi = False
     arms: list[_CentredArm] = []
     for entry in variants:
@@ -1340,8 +1415,12 @@ def compute_row_level_cuped(
             )
         )
     if multi:
-        return _adjust_multivariate(arms, origin, validate_covariate_names(covariate_names, p))
-    return _adjust_univariate(arms, origin)
+        stats, diag = _adjust_multivariate(
+            arms, origin, validate_covariate_names(covariate_names, p)
+        )
+    else:
+        stats, diag = _adjust_univariate(arms, origin)
+    return stats, _unscale_cuped_diagnostics(diag, units)
 
 
 def compute_cuped_adjustment(
@@ -2258,6 +2337,10 @@ def compute_cross_fitted_cuped(
     assert p is not None
     names = validate_covariate_names(covariate_names, p)
     n_arms = len(parsed_arms)
+    # Divide a tiny covariate unit out before any squares are formed (issue #537).
+    x_stack = np.vstack([x_arr for _, _, _, x_arr in parsed_arms])
+    units = _covariate_units(x_stack, np.mean(x_stack, axis=0))
+    parsed_arms = [(name, is_ctrl, y, x / units) for name, is_ctrl, y, x in parsed_arms]
 
     rng = np.random.default_rng(seed)
     fold_ids: dict[str, np.ndarray] = {}
@@ -2423,7 +2506,7 @@ def compute_cross_fitted_cuped(
         "covariate_leakage_suspected": leakage,
         "covariates": per_cov_diag,
     }
-    return arm_stats, diagnostics
+    return arm_stats, _unscale_cuped_diagnostics(diagnostics, units)
 
 
 CORRECTIONS = ("none", "bonferroni", "holm", "bh", "ebh")

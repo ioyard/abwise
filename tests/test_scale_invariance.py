@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 
 from abwise.engine import analyze, parse_payload
@@ -655,3 +656,68 @@ def test_bayesian_duration_arpu_never_plans_single_visitor_arms() -> None:
     assert plan.estimated_days >= 2.0
     assert plan.n_per_variant is not None
     assert plan.n_per_variant >= 2
+
+
+# Row-level CUPED in tiny units (issue #537): squares of a covariate spread near 1e-200
+# underflow, so covariates are rescaled by a power of two before their moments are formed,
+# and an outcome spread too small to square is rejected instead of collapsing the interval.
+def _row_csv(sx: float, sy: float, *, two_covariates: bool = False, covariate: bool = True) -> str:
+    rows = ["variant,outcome,x,z" if two_covariates else "variant,outcome,x"]
+    if not covariate:
+        rows = ["variant,outcome"]
+    for j, arm in enumerate(("control", "treatment")):
+        for i in range(40):
+            y = 5 + 0.5 * i + 2 * ((i % 3) - 1) + j
+            cells = [arm, f"{sy * y:.17g}"] + ([f"{sx * i:.17g}"] if covariate else [])
+            if two_covariates:
+                cells.append(f"{sx * ((i * 7) % 11):.17g}")
+            rows.append(",".join(cells))
+    return "\n".join(rows) + "\n"
+
+
+def _row_cuped(method: str, csv: str, covariates: tuple[str, ...], *extra: str) -> tuple:
+    import json
+
+    from click.testing import CliRunner
+
+    from abwise.cli import cli
+
+    args = ["analyze", "-", "--method", method, "--primary-metric", "arpu", "--no-config"]
+    if covariates:
+        args += ["--covariate-column", ",".join(covariates)]
+    result = CliRunner().invoke(cli, [*args, *extra], input=csv)
+    if result.exit_code != 0:
+        return result, None
+    out = json.loads(result.output)
+    return result, {**out, "cuped": out["analysis_settings"]["input_interpretation"].get("cuped")}
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("covariates", [("x",), ("x", "z")])
+@pytest.mark.parametrize("folds", [(), ("--cuped-folds", "2")])
+@pytest.mark.parametrize("sx", (1e-200, 2.0**-1000))
+def test_row_cuped_is_unchanged_by_a_tiny_covariate_unit(
+    method: str, covariates: tuple[str, ...], folds: tuple[str, ...], sx: float
+) -> None:
+    two = len(covariates) == 2
+    base_res, base = _row_cuped(method, _row_csv(1, 1, two_covariates=two), covariates, *folds)
+    res, scaled = _row_cuped(method, _row_csv(sx, 1, two_covariates=two), covariates, *folds)
+    assert base_res.exit_code == 0, base_res.output
+    assert res.exit_code == 0, res.output
+    assert base["cuped"]["r_squared"] > 0.5
+    b, s = base["comparisons"][0], scaled["comparisons"][0]
+    for key in ("p_value", "ci_low", "ci_high"):
+        assert s[key] == pytest.approx(b[key], rel=1e-9), key
+    assert scaled["cuped"]["r_squared"] == pytest.approx(base["cuped"]["r_squared"], rel=1e-9)
+    theta, base_theta = scaled["cuped"]["theta"], base["cuped"]["theta"]
+    for t, bt in zip(np.atleast_1d(theta), np.atleast_1d(base_theta), strict=True):
+        assert t * sx == pytest.approx(bt, rel=1e-9)
+
+
+@pytest.mark.parametrize("covariates", [("x",), ()])
+def test_row_outcome_spread_too_small_to_square_is_rejected(covariates: tuple[str, ...]) -> None:
+    csv = _row_csv(1, 1e-200, covariate=bool(covariates))
+    result, _ = _row_cuped("fixed", csv, covariates)
+    assert result.exit_code == 1, result.output
+    assert "Rescale the values" in result.output
+    assert "Traceback" not in result.output
