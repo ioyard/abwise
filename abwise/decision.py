@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Any
 
@@ -368,6 +369,9 @@ def _agresti_caffo(v: VariantInput) -> tuple[float, float]:
     return rate, rate * (1.0 - rate) / (v.visitors + 2)
 
 
+Moments = tuple[float, float]
+
+
 def _arm_mean_and_variance(
     v: VariantInput, metric: str, quantile: float | None = None
 ) -> tuple[float, float] | None:
@@ -436,8 +440,12 @@ def _relative_contrast_interval(
     level: float,
     tau: float | None,
     quantile: float | None = None,
+    moments: tuple[Moments | None, Moments | None] | None = None,
 ) -> tuple[float, float] | None:
     """Interval for ``treatment - k * control`` whose bounds are one-sided at ``level``.
+
+    ``moments``: the control's and the treatment's ``_arm_mean_and_variance``, when the caller
+    evaluates many ``k`` and has computed them once (a quantile's sorts them each time).
 
     A relative margin ``r * |control|`` is a margin on this contrast at 0, with ``k = 1 + r``
     or ``1 - r``. Testing the contrast counts the control's noise ``k`` times over; comparing
@@ -466,8 +474,10 @@ def _relative_contrast_interval(
             se = _risk_ratio_score_se(control, treatment, k)
         df = None
     else:
-        c = _arm_mean_and_variance(control, metric, quantile)
-        t = _arm_mean_and_variance(treatment, metric, quantile)
+        c, t = moments or (
+            _arm_mean_and_variance(control, metric, quantile),
+            _arm_mean_and_variance(treatment, metric, quantile),
+        )
         if c is None or t is None:
             return None
         (c_mean, c_var), (t_mean, t_var) = c, t
@@ -490,6 +500,42 @@ def _relative_contrast_interval(
     else:
         half = NormalDist().inv_cdf(1.0 - level) * se
     return estimate - half, estimate + half
+
+
+def _largest_over(
+    f: Callable[[float], float | None], lo: float, hi: float
+) -> tuple[float, float] | None:
+    """The largest value of ``f`` on ``[lo, hi]`` and where it is, or ``None`` when ``f`` is
+    ``None`` anywhere it was evaluated.
+
+    ``f`` need not be concave or monotone: a grid brackets each local maximum and golden-section
+    search refines it, so the result is exact up to a relative step of about 1e-10 in ``k``.
+    """
+    steps = 64
+    grid = [lo + (hi - lo) * i / steps for i in range(steps)] + [hi]
+    values = [f(x) for x in grid]
+    if any(v is None for v in values):
+        return None
+    vals = [v for v in values if v is not None]
+    best = max(zip(vals, grid, strict=True))
+    if hi <= lo:
+        return best
+    inv_phi = (math.sqrt(5.0) - 1.0) / 2.0
+    for i, v in enumerate(vals):
+        if (i > 0 and vals[i - 1] > v) or (i < steps and vals[i + 1] > v):
+            continue
+        a, b = grid[max(i - 1, 0)], grid[min(i + 1, steps)]
+        for _ in range(48):
+            c, d = b - inv_phi * (b - a), a + inv_phi * (b - a)
+            fc, fd = f(c), f(d)
+            if fc is None or fd is None:
+                return None
+            best = max(best, (fc, c), (fd, d))
+            if fc >= fd:
+                b = d
+            else:
+                a = c
+    return best
 
 
 def _fisher_one_sided_p(control: VariantInput, treatment: VariantInput, higher: bool) -> float:
@@ -675,31 +721,48 @@ def _evaluate_statistical_guardrail(
                 contrast = f"treatment - {' or '.join(f'{kk:.6g}' for kk in ks)} x control"
                 regressed, harm_detail = _interval_beyond(*harm_side, 0.0, contrast)
                 safe, safe_detail = _interval_beyond(*safe_side, 0.0, contrast)
-                if regressed and zero_regressed and not min(ks) <= 1.0 <= max(ks):
+                blocker = None
+                if regressed and not zero_regressed:
+                    blocker = f"{zero_detail} at a margin of 0"
+                elif regressed:
                     # The contrast's bound need not fall as k moves away from 1: with few
                     # control users its variance shrinks with k faster than the estimate moves.
-                    # So the contrast at k = 1, the margin's limit at 0, must show harm too. The
-                    # bound is close to convex in k, so the two ends cover the margins between
-                    # them unless the control's variance dwarfs the treatment's (docs/methods.md).
-                    at_one = _relative_contrast_interval(
-                        inp,
-                        item.metric,
-                        control,
-                        treatment,
-                        1.0,
-                        level,
-                        comp.sequential_tau,
-                        item.quantile,
-                    )
-                    one_bound = None
-                    if at_one is not None:
-                        one_bound = at_one[0] if direction == "decrease" else at_one[1]
-                    zero_regressed, zero_detail = _interval_beyond(
-                        one_bound, *harm_side[1:], 0.0, "treatment - control"
-                    )
-                if regressed and not zero_regressed:
+                    # So every k between the margin's and 1, the margin's limit at 0, must show
+                    # harm too, which keeps the verdict monotone in the margin (#513).
+                    moments = None
+                    if item.metric != "conversion_rate":
+                        moments = (
+                            _arm_mean_and_variance(control, item.metric, item.quantile),
+                            _arm_mean_and_variance(treatment, item.metric, item.quantile),
+                        )
+
+                    def harm_bound(
+                        kk: float,
+                        metric: str = item.metric,
+                        arm: VariantInput = treatment,
+                        tau: float | None = comp.sequential_tau,
+                        arm_moments: tuple[Moments | None, Moments | None] | None = moments,
+                    ) -> float | None:
+                        interval = _relative_contrast_interval(
+                            inp, metric, control, arm, kk, level, tau, item.quantile, arm_moments
+                        )
+                        if interval is None:
+                            return None
+                        return -interval[0] if direction == "decrease" else interval[1]
+
+                    worst = _largest_over(harm_bound, min(*ks, 1.0), max(*ks, 1.0))
+                    if worst is None:
+                        blocker = "no interval at a smaller margin"
+                    elif worst[0] >= 0.0:
+                        worst_bound, worst_k = worst
+                        bound = -worst_bound if direction == "decrease" else worst_bound
+                        _, shown = _interval_beyond(
+                            bound, *harm_side[1:], 0.0, f"treatment - {worst_k:.6g} x control"
+                        )
+                        blocker = f"{shown} at a margin of {abs(worst_k - 1.0) * 100:.2f}%"
+                if blocker is not None:
                     regressed = False
-                    harm_detail += f", but {zero_detail} at a margin of 0"
+                    harm_detail += f", but {blocker}"
             if (
                 safe
                 and item.metric == "conversion_rate"

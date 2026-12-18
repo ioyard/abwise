@@ -686,6 +686,36 @@ def test_sequential_harm_verdict_does_not_return_at_a_larger_positive_margin() -
     assert regressed == sorted(regressed, reverse=True), regressed
 
 
+def test_sequential_harm_verdict_needs_every_margin_between_zero_and_the_limit() -> None:
+    """A control of 10 users with sd 10 against 1,000,000 with sd 0.1: the contrast's upper bound
+    is below 0 at k = 1 and at k = 0.05 but above 0 at k = 0.1, so checking only the two ends
+    showed a regression beyond 95% that it did not show beyond 90%."""
+
+    def outcome(margin: float) -> str | None:
+        arms = [
+            {
+                "name": name,
+                "visitors": n,
+                "revenue_sum": n * mean,
+                "revenue_sum_squares": (n - 1) * sd**2 + n * mean**2,
+            }
+            for name, n, mean, sd in (("control", 10, 10.0, 10.0), ("treatment", 10**6, -0.08, 0.1))
+        ]
+        payload = issue_172_payload(
+            "sequential",
+            metric="arpu",
+            direction="increase",
+            max_relative_change=margin,
+            sequential_tau=11.6,
+        )
+        payload["guardrails"][0]["variants"] = arms
+        (g,) = run(payload).guardrails
+        return g.outcome
+
+    regressed = [outcome(m) == "regressed" for m in [0.0, 0.5, 0.9, 0.92, 0.95, 0.97]]
+    assert regressed == sorted(regressed, reverse=True), regressed
+
+
 @pytest.mark.parametrize(("control", "treatment"), [((27, 30), (76, 100))])
 def test_fixed_non_inferiority_does_not_jump_as_the_margin_leaves_zero(
     control: tuple[int, int], treatment: tuple[int, int]
