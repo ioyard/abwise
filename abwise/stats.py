@@ -1604,6 +1604,70 @@ def chi2_survival(x: float, df: int) -> float:
     return min(1.0, tail + sum(math.exp(t - half) for t in terms))
 
 
+def binomial_two_sided_p(k: int, n: int, p: float) -> float:
+    """Exact two-sided binomial test p-value, ``scipy.stats.binomtest(k, n, p).pvalue``.
+
+    Sums the probability of every count no more likely than ``k`` under ``Binomial(n, p)``,
+    with scipy's ``1 + 1e-7`` relative tolerance for ties. Meant for a small mean ``n * p``:
+    the probabilities are built up from 0 in log space, a step per count, which stays exact for
+    ``n`` far beyond what ``math.lgamma`` can difference and ends where the remaining upper tail
+    is below double precision.
+    """
+    if n == 0 or k * 1.0 == n * p:
+        return 1.0
+    log_odds = math.log(p) - math.log1p(-p)
+    mean = n * p
+    # Past this the upper tail is under exp(-700) of the mode however small p is.
+    last = min(n, math.ceil(mean + 40.0 * math.sqrt(mean) + 700.0))
+    log_pmf = [n * math.log1p(-p)]
+    for y in range(1, last + 1):
+        log_pmf.append(log_pmf[-1] + math.log((n - y + 1) / y) + log_odds)
+    if k > last:
+        return 0.0
+    cutoff = log_pmf[k] + math.log1p(1e-7)
+    return min(1.0, math.fsum(math.exp(lp) for lp in log_pmf if lp <= cutoff))
+
+
+def monte_carlo_chi_square_p(
+    observed: Sequence[int],
+    proportions: Sequence[float],
+    *,
+    exceedances: int,
+    max_draws: int,
+    seed: int,
+) -> float:
+    """Monte Carlo p-value of the Pearson chi-square statistic under ``Multinomial(n, p)``.
+
+    Draws splits from the expected proportions until ``exceedances`` of them have a statistic at
+    least the observed one, or ``max_draws`` were drawn: ``h / l`` after ``l`` draws in the
+    first case, ``(g + 1) / (max_draws + 1)`` with ``g`` exceedances in the second (Besag and
+    Clifford 1991). Either is a valid p-value: ``P(p <= a) <= a`` under the null for every
+    ``a``. The fixed ``seed`` makes the same counts give the same p-value.
+    """
+    n = int(sum(observed))
+    probs = np.asarray(proportions, dtype=float)
+    expected = n * probs
+
+    def statistic(counts: np.ndarray) -> np.ndarray:
+        return (((counts - expected) ** 2) / expected).sum(axis=-1)
+
+    # Relative slack so a draw equal to the observed split always counts as at least as extreme.
+    observed_stat = float(statistic(np.asarray(observed, dtype=float))) * (1.0 - 1e-9)
+    rng = np.random.default_rng(seed)
+    drawn = 0
+    found = 0
+    chunk = 1_000
+    while drawn < max_draws:
+        size = min(chunk, max_draws - drawn)
+        hits = np.flatnonzero(statistic(rng.multinomial(n, probs, size=size)) >= observed_stat)
+        if found + hits.size >= exceedances:
+            return exceedances / (drawn + int(hits[exceedances - found - 1]) + 1)
+        found += int(hits.size)
+        drawn += size
+        chunk = min(chunk * 4, 100_000)
+    return (found + 1) / (max_draws + 1)
+
+
 def chi2_contingency_2xk(row_a: Sequence[int], row_b: Sequence[int]) -> tuple[float, float]:
     """2xK Pearson chi-square test of independence (no Yates correction).
 
