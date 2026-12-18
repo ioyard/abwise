@@ -185,3 +185,17 @@ def test_multi_arm_large_expected_counts_keep_the_chi_square_test() -> None:
     result = evaluate_srm(_arms(*observed))
     assert result.test == "chi_square"
     assert result.p_value == pytest.approx(chisquare(observed).pvalue, rel=1e-9)
+
+
+def test_monte_carlo_floor_is_reported_as_a_bound() -> None:
+    """No draw was as extreme as the split, so p is only known to be at most 1 / (M + 1)."""
+    result = evaluate_srm(_arms(80, 20, 0), [0.98, 0.01, 0.01])
+    assert result.p_value == pytest.approx(1 / 1_000_001)
+    assert result.reason.startswith("Potential sample ratio mismatch: p <= 1e-06 < 0.001")
+
+
+def test_monte_carlo_p_above_the_floor_is_reported_as_a_value() -> None:
+    result = evaluate_srm(_arms(94, 5, 1), [0.98, 0.01, 0.01])
+    assert result.p_value > 1e-5
+    assert "p = " in result.reason
+    assert "p <=" not in result.reason
