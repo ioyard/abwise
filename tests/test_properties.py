@@ -301,10 +301,12 @@ def test_bayesian_arpu_verdict_does_not_depend_on_currency_unit(payload: dict, c
         assert math.isclose(
             a.probability_beats_control, b.probability_beats_control, rel_tol=1e-6, abs_tol=1e-6
         ), (a, b)
-        assert a.expected_loss is not None and b.expected_loss is not None
-        assert math.isclose(
-            b.expected_loss, a.expected_loss * c, rel_tol=1e-5, abs_tol=1e-12 * c
-        ), (a, b)
+        # A 2-visitor arm's Cauchy posterior has no expected loss in any unit (#549).
+        assert (a.expected_loss is None) == (b.expected_loss is None), (a, b)
+        if a.expected_loss is not None and b.expected_loss is not None:
+            assert math.isclose(
+                b.expected_loss, a.expected_loss * c, rel_tol=1e-5, abs_tol=1e-12 * c
+            ), (a, b)
 
 
 FINITE = st.floats(min_value=-1e100, max_value=1e100)

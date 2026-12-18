@@ -15,7 +15,15 @@ from .comparison import (
     _relative,
     _unadjusted_control_mean,
 )
-from .models import AnalysisInput, BayesianArmSummary, ComparisonResult, NigPrior, VariantInput
+from .models import (
+    AnalysisInput,
+    BayesianArmSummary,
+    ComparisonResult,
+    NigPrior,
+    SecondaryMetricResult,
+    StratifiedResult,
+    VariantInput,
+)
 from .stats import CupedArm, arpu_mean_and_var
 
 # Location- and scale-invariant Jeffreys / reference prior on Normal(mu, sigma^2) for
@@ -28,6 +36,35 @@ _NIG_REF_BETA0 = 0.0
 # Unit-information variance weight (1 pseudo-observation) for single-visitor ARPU arms
 # (n < 2) that have no within-arm degrees of freedom to estimate variance.
 _NIG_SINGLE_VISITOR_ALPHA0 = 0.5
+
+
+def _nig_mean_undefined(n: int, alpha0: float, draw: np.ndarray) -> bool:
+    """Whether a Normal-Inverse-Gamma arm-mean posterior has no expected value.
+
+    The marginal posterior of the mean is Student t with ``2 * alpha_n = 2 * alpha0 + n``
+    degrees of freedom, whose mean exists only above 1 degree of freedom. At or below it (the
+    reference prior at ``n = 2``: a Cauchy), every expected loss involving the arm diverges,
+    though averaging finitely many draws still gives a finite number (#549). A point-mass
+    posterior (zero spread, constant draws) has its mean.
+    """
+    return 2.0 * alpha0 + n <= 1.0 and _constant_value(draw) is None
+
+
+def expected_loss_undefined(
+    bayesian_arms: list[BayesianArmSummary] | None,
+    secondary: list[SecondaryMetricResult],
+    stratified: StratifiedResult | None,
+) -> bool:
+    """Whether any Bayesian arm summary in the result reports its expected loss as unavailable.
+
+    An arm without a posterior mean nulls every multi-arm loss beside it, so the arm summaries
+    of the primary metric, each secondary metric, each stratum and the stratified overall
+    cover every null loss.
+    """
+    arm_lists = [bayesian_arms, *(s.bayesian_arms for s in secondary)]
+    if stratified is not None:
+        arm_lists += [stratified.bayesian_arms, *(s.bayesian_arms for s in stratified.strata)]
+    return any(arm.multi_arm_expected_loss is None for arms in arm_lists if arms for arm in arms)
 
 
 def _finite_or_none(values: np.ndarray) -> list[float | None]:
@@ -145,6 +182,7 @@ def _summarize_bayesian_draws(
     use_rates_for_relative: bool = False,
     control_is_zero: bool | None = None,
     snapped_draws_out: dict[str, np.ndarray] | None = None,
+    undefined_mean: list[bool] | None = None,
 ) -> tuple[list[ComparisonResult], list[BayesianArmSummary]]:
     """Pairwise and joint multi-arm Bayesian summaries from posterior draws.
 
@@ -152,6 +190,11 @@ def _summarize_bayesian_draws(
     stacked into a (arms x samples) matrix: everything runs arm by arm in three reused
     sample-length buffers, which the quantiles may then partition in place. Credible
     intervals are equal-tailed at level ``1 - alpha``.
+
+    ``undefined_mean`` marks, in the same order, arms whose posterior mean has no expected
+    value. An expected loss over such an arm diverges, so it is reported as ``None``: the
+    pairwise loss of each comparison involving it and, since the best of all arms then has no
+    mean either, every multi-arm loss.
     """
     ordered_variants = [control, *treatments]
     rates, draws = _snap_zero_variance_ties(ordered_variants, rates, draws)
@@ -194,7 +237,12 @@ def _summarize_bayesian_draws(
             np.logical_or(claimed, mask, out=claimed)
         del claimed
     buf = np.empty(n)
-    losses = [float(np.mean(np.subtract(best, arm, out=buf))) for arm in draws]
+    no_mean = undefined_mean if undefined_mean is not None else [False] * len(draws)
+    losses: list[float | None] = (
+        [None] * len(draws)
+        if any(no_mean)
+        else [float(np.mean(np.subtract(best, arm, out=buf))) for arm in draws]
+    )
 
     arm_index = {id(v): i for i, v in enumerate([control, *treatments])}
     bayesian_arms = [
@@ -244,7 +292,11 @@ def _summarize_bayesian_draws(
         n_win = int(np.count_nonzero(np.greater(t, c, out=mask)))
         n_tied = int(np.count_nonzero(np.equal(t, c, out=mask))) if split_ties else 0
         p_win = float((n_win + 0.5 * n_tied) / n)
-        expected_loss = float(np.mean(np.maximum(np.subtract(c, t, out=diff), 0.0, out=diff)))
+        expected_loss = (
+            None
+            if no_mean[0] or no_mean[i]
+            else float(np.mean(np.maximum(np.subtract(c, t, out=diff), 0.0, out=diff)))
+        )
         np.subtract(t, c, out=diff)
         p_in_rope: float | None = None
         p_above_rope: float | None = None
@@ -337,6 +389,7 @@ def _draw_bayesian_samples(
     *,
     cuped_arms: dict[str, CupedArm] | None = None,
     rng: np.random.Generator | None = None,
+    undefined_mean_out: list[bool] | None = None,
 ) -> tuple[list[float], list[np.ndarray], np.ndarray | None]:
     """Point estimate and ``inp.samples`` posterior draws of the metric for each arm, in order.
 
@@ -347,6 +400,9 @@ def _draw_bayesian_samples(
 
     The draws for a given ``random_seed`` are part of the output contract: keep the order and
     kind of every RNG call.
+
+    ``undefined_mean_out``, when given, receives one flag per arm: whether its posterior mean
+    has no expected value (see ``_nig_mean_undefined``).
     """
     if rng is None:
         rng = np.random.default_rng(inp.random_seed)
@@ -380,9 +436,13 @@ def _draw_bayesian_samples(
                     s2_single = 0.0
             single_visitor_beta0 = _NIG_SINGLE_VISITOR_ALPHA0 * s2_single
 
+    ref_alpha0 = custom_nig.alpha0 if custom_nig is not None else _NIG_REF_ALPHA0
     for idx, v in enumerate(arms):
+        # (n, alpha0) of a Normal-Inverse-Gamma arm posterior; None for Beta and Normal draws.
+        nig_shape: tuple[int, float] | None = None
         if cuped_arms is not None:
             arm = cuped_arms[v.name]
+            nig_shape = (arm.n, ref_alpha0)
             rate = arm.mean
             # A treatment's share of the pooled covariate mean's shift is drawn jointly below.
             gap = _loading_gap(arm, cuped_arms[arms[0].name])
@@ -420,6 +480,11 @@ def _draw_bayesian_samples(
         else:
             assert arpu_moments is not None
             rate, ss = arpu_moments[idx]
+            nig_shape = (
+                (v.visitors, _NIG_SINGLE_VISITOR_ALPHA0)
+                if custom_nig is None and v.visitors < 2
+                else (v.visitors, ref_alpha0)
+            )
             if custom_nig is not None:
                 draw = sample_mean_posterior_from_moments(
                     v.visitors,
@@ -447,6 +512,10 @@ def _draw_bayesian_samples(
                 draw = sample_mean_posterior_from_moments(v.visitors, rate, ss, size, rng)
         rates.append(rate)
         draws.append(draw)
+        if undefined_mean_out is not None:
+            undefined_mean_out.append(
+                nig_shape is not None and _nig_mean_undefined(*nig_shape, draw)
+            )
 
     control_denom_draws: np.ndarray | None = None
     if cuped_arms is not None:

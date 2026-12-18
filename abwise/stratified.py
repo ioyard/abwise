@@ -218,6 +218,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
     # For Bayesian mode: weighted overall draws (non-ratio) and per-stratum lift draws
     overall_rates_bayes: list[float] = [0.0] * (1 + n_treatments)
     overall_draws_bayes: list[np.ndarray] | None = None
+    overall_undefined_mean: list[bool] = [False] * (1 + n_treatments)
     stratum_lift_draws: list[list[np.ndarray]] = []
 
     bayesian_rngs: list[np.random.Generator] = []
@@ -265,8 +266,12 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         )
 
         if inp.method == "bayesian":
+            s_undefined: list[bool] = []
             s_rates, s_draws, _ = _draw_bayesian_samples(
-                s_inp, [s_control, *s_treatments], rng=bayesian_rngs[s_idx]
+                s_inp,
+                [s_control, *s_treatments],
+                rng=bayesian_rngs[s_idx],
+                undefined_mean_out=s_undefined,
             )
             s_comparisons, s_bayes_arms = _summarize_bayesian_draws(
                 s_vars,
@@ -278,7 +283,12 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 alpha=inp.alpha,
                 rope=inp.rope,
                 relative_rope=inp.relative_rope,
+                undefined_mean=s_undefined,
             )
+            # A weighted sum of arm means has no expected value when any stratum's has none.
+            overall_undefined_mean = [
+                a or b for a, b in zip(overall_undefined_mean, s_undefined, strict=True)
+            ]
             attach_rope_status(s_comparisons, rope=inp.rope, relative_rope=inp.relative_rope)
             if metric != "ratio":
                 if overall_draws_bayes is None:
@@ -362,6 +372,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             relative_rope=inp.relative_rope,
             use_rates_for_relative=True,
             control_is_zero=strat_ctrl_zero,
+            undefined_mean=overall_undefined_mean,
         )
     elif inp.method == "fixed":
         z_crit = NormalDist().inv_cdf(1.0 - alpha_comp / 2.0)

@@ -1143,7 +1143,14 @@ def _bayesian_arm_summary_schema() -> dict[str, Any]:
             "variant": {"type": "string"},
             "is_control": {"type": "boolean"},
             "probability_best": {"type": "number", "minimum": 0, "maximum": 1},
-            "multi_arm_expected_loss": {"type": "number", "minimum": 0},
+            "multi_arm_expected_loss": {
+                "type": ["number", "null"],
+                "minimum": 0,
+                "description": (
+                    "E[max_j(theta_j) - theta_i]; null when an arm's posterior mean has no "
+                    "expected value (risk flag expected_loss_undefined)."
+                ),
+            },
         },
         "required": ["variant", "is_control", "probability_best", "multi_arm_expected_loss"],
         "additionalProperties": False,

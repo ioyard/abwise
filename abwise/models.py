@@ -348,7 +348,8 @@ class BayesianArmSummary:
     variant: str
     is_control: bool
     probability_best: float
-    multi_arm_expected_loss: float
+    # None when an arm's posterior mean has no expected value, so the loss diverges (#549).
+    multi_arm_expected_loss: float | None
 
 
 @dataclass

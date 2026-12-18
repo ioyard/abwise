@@ -309,7 +309,9 @@ class BayesianOutputTests(unittest.TestCase):
                 )
                 arm_map = {arm.variant: arm for arm in result.bayesian_arms}
                 self.assertTrue(arm_map["control"].is_control)
-                self.assertGreaterEqual(arm_map["control"].multi_arm_expected_loss, 0.0)
+                control_loss = arm_map["control"].multi_arm_expected_loss
+                assert control_loss is not None
+                self.assertGreaterEqual(control_loss, 0.0)
                 for comp in result.comparisons:
                     assert comp.probability_best is not None
                     assert comp.probability_beats_control is not None
@@ -324,11 +326,9 @@ class BayesianOutputTests(unittest.TestCase):
                     self.assertAlmostEqual(
                         comp.probability_best, arm_map[comp.treatment].probability_best, places=12
                     )
-                    self.assertAlmostEqual(
-                        comp.multi_arm_expected_loss,
-                        arm_map[comp.treatment].multi_arm_expected_loss,
-                        places=12,
-                    )
+                    arm_loss = arm_map[comp.treatment].multi_arm_expected_loss
+                    assert arm_loss is not None
+                    self.assertAlmostEqual(comp.multi_arm_expected_loss, arm_loss, places=12)
 
     def test_noisy_higher_lift_arm_does_not_mask_qualifying_winner(self):
         payload = {
