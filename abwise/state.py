@@ -40,11 +40,20 @@ STATE_SCHEMA_VERSION = "1"
 # there is one treatment: they then reject exactly when bonferroni does (see stopping_rule).
 STICKY_CORRECTIONS = frozenset({"none", "bonferroni", "holm"})
 
-# The cumulative counts per arm that may never go down between looks, by primary metric.
+# Per-arm totals recorded in each look's ``arms`` snapshot, by metric.
 COUNT_FIELDS: dict[str, tuple[str, ...]] = {
     "conversion_rate": ("visitors", "conversions"),
     "arpu": ("visitors", "revenue_sum"),
     "ratio": ("visitors", "numerator_sum", "denominator_sum"),
+}
+
+# Per-arm counts that may never go down between looks, by metric. Signed or restatable sums
+# (revenue_sum, numerator_sum, denominator_sum) are still recorded in ``arms``, but can
+# legitimately decrease when refunds or negative observations arrive (issue #542).
+MONOTONE_COUNT_FIELDS: dict[str, tuple[str, ...]] = {
+    "conversion_rate": ("visitors", "conversions"),
+    "arpu": ("visitors",),
+    "ratio": ("visitors",),
 }
 
 _CONFIG_FIELDS = (
@@ -426,7 +435,7 @@ class LookHistory:
         """
         out = []
         for variant in inp.variants:
-            for field in COUNT_FIELDS.get(inp.primary_metric, ("visitors",)):
+            for field in MONOTONE_COUNT_FIELDS.get(inp.primary_metric, ("visitors",)):
                 earlier = [
                     look["arms"][variant.name][field]
                     for look in self.looks
@@ -475,7 +484,7 @@ class LookHistory:
         for item in _statistical_guardrails(inp):
             assert item.variants is not None and item.metric is not None
             for variant in item.variants:
-                for field in COUNT_FIELDS.get(item.metric, ("visitors",)):
+                for field in MONOTONE_COUNT_FIELDS.get(item.metric, ("visitors",)):
                     earlier = [
                         look["guardrails"][item.name]["arms"][variant.name][field]
                         for look in self.looks

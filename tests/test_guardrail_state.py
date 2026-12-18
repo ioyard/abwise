@@ -191,6 +191,83 @@ class TestMismatches:
             result, "guardrail 'error_rate': conversions for control decreased from 200 to 150"
         )
 
+    def test_a_decreasing_arpu_guardrail_revenue_sum_is_accepted(self, tmp_path):
+        def arpu_guardrail(n: int, rev_c: float, rev_t: float) -> dict:
+            return {
+                "name": "net_revenue",
+                "metric": "arpu",
+                "direction": "increase",
+                "max_relative_change": 0.05,
+                "variants": [
+                    {
+                        "name": "control",
+                        "visitors": n,
+                        "revenue_sum": rev_c,
+                        "revenue_sum_squares": 1_000_000.0,
+                    },
+                    {
+                        "name": "treatment",
+                        "visitors": n,
+                        "revenue_sum": rev_t,
+                        "revenue_sum_squares": 1_000_000.0,
+                    },
+                ],
+            }
+
+        ok(run(tmp_path, payload(LOOK_1, arpu_guardrail(20000, 50000.0, 51000.0))))
+        # Refunds reduce revenue_sum while visitors increase.
+        out = ok(run(tmp_path, payload(LOOK_2, arpu_guardrail(40000, 48000.0, 49000.0))))
+        assert "state_mismatch" not in out["risk_flags"]
+        assert read_state(tmp_path)["looks"][1]["guardrails"]["net_revenue"]["arms"]["control"] == {
+            "visitors": 40000,
+            "revenue_sum": 48000.0,
+        }
+        # Dropping guardrail visitors is still rejected.
+        result = run(tmp_path, payload(LOOK_3, arpu_guardrail(30000, 60000.0, 61000.0)))
+        self.assert_rejected(
+            result, "guardrail 'net_revenue': visitors for control decreased from 40000 to 30000"
+        )
+
+    def test_a_decreasing_ratio_guardrail_sums_are_accepted(self, tmp_path):
+        def ratio_guardrail(n: int, num_c: float, den_c: float) -> dict:
+            return {
+                "name": "margin_ratio",
+                "metric": "ratio",
+                "direction": "increase",
+                "max_relative_change": 0.05,
+                "variants": [
+                    {
+                        "name": "control",
+                        "visitors": n,
+                        "numerator_sum": num_c,
+                        "numerator_sum_squares": num_c * num_c / n + 5000.0,
+                        "denominator_sum": den_c,
+                        "denominator_sum_squares": den_c * den_c / n + 200.0,
+                        "numerator_denominator_sum": num_c * den_c / n,
+                    },
+                    {
+                        "name": "treatment",
+                        "visitors": n,
+                        "numerator_sum": num_c + 10.0,
+                        "numerator_sum_squares": (num_c + 10.0) ** 2 / n + 5000.0,
+                        "denominator_sum": den_c,
+                        "denominator_sum_squares": den_c * den_c / n + 200.0,
+                        "numerator_denominator_sum": (num_c + 10.0) * den_c / n,
+                    },
+                ],
+            }
+
+        ok(run(tmp_path, payload(LOOK_1, ratio_guardrail(20000, 5000.0, 1200.0))))
+        out = ok(run(tmp_path, payload(LOOK_2, ratio_guardrail(40000, -500.0, 1150.0))))
+        assert "state_mismatch" not in out["risk_flags"]
+        assert read_state(tmp_path)["looks"][1]["guardrails"]["margin_ratio"]["arms"][
+            "control"
+        ] == {
+            "visitors": 40000,
+            "numerator_sum": -500.0,
+            "denominator_sum": 1150.0,
+        }
+
     def test_a_dropped_guardrail_is_rejected(self, tmp_path):
         self.start(tmp_path)
         data = payload(LOOK_2)

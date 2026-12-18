@@ -93,10 +93,10 @@ def _sequential_look_guardrails_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "description": (
-            "Per statistical guardrail: its cumulative counts per arm (checked like the "
-            "primary metric's), and per treatment this look's tau, e-value and estimate, its "
-            "own verdicts and the outcome decided across looks. Absent in looks recorded "
-            "before guardrails were tracked."
+            "Per statistical guardrail: its cumulative totals per arm (visitors, and conversions "
+            "for conversion_rate, are checked for decreases like the primary metric's), and per "
+            "treatment this look's tau, e-value and estimate, its own verdicts and the outcome "
+            "decided across looks. Absent in looks recorded before guardrails were tracked."
         ),
         "additionalProperties": {
             "type": "object",
@@ -178,8 +178,9 @@ def _sequential_look_schema() -> dict[str, Any]:
             "arms": {
                 "type": "object",
                 "description": (
-                    "Cumulative counts per arm: visitors plus conversions (conversion_rate), "
-                    "revenue_sum (arpu), or numerator_sum and denominator_sum (ratio)."
+                    "Cumulative totals per arm: visitors plus conversions (conversion_rate), "
+                    "revenue_sum (arpu), or numerator_sum and denominator_sum (ratio). "
+                    "Monotonicity is checked on visitors (and conversions)."
                 ),
                 "additionalProperties": _ARM_COUNTS,
             },
@@ -492,7 +493,10 @@ def _group_sequential_look_schema() -> dict[str, Any]:
             },
             "arms": {
                 "type": "object",
-                "description": "Each arm's cumulative counts at this look.",
+                "description": (
+                    "Each arm's cumulative totals at this look (monotonicity is checked on "
+                    "visitors, and conversions for conversion_rate)."
+                ),
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
