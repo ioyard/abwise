@@ -521,6 +521,26 @@ def _arm_means_cuped_adjusted(result: AnalysisResult) -> bool:
     return isinstance(cuped, dict) and bool(cuped.get("enabled"))
 
 
+def _custom_prior_name(result: AnalysisResult) -> str | None:
+    """The user's primary-metric prior, such as ``Beta(20500, 479500)``; None for a default prior.
+
+    Under a custom prior the lift is still the observed difference while the interval is the
+    posterior's, so the report labels the two apart (#559).
+    """
+    if result.method != "bayesian":
+        return None
+    priors = result.analysis_settings.priors
+    family = priors.get("family")
+    if family == "beta_binomial":
+        a, b = priors["alpha_prior"], priors["beta_prior"]
+        return None if (a, b) == (1.0, 1.0) else f"Beta({a:.6g}, {b:.6g})"
+    if family in {"normal_inverse_gamma", "cuped_normal_inverse_gamma"}:
+        if priors.get("beta0_scale") == "reference":
+            return None
+        return f"Normal-Inverse-Gamma({_nig_params(priors)})"
+    return None
+
+
 def _exec_lift_bullet(
     result: AnalysisResult, focal: ComparisonResult | None, is_winner: bool
 ) -> str:
@@ -535,6 +555,9 @@ def _exec_lift_bullet(
     trt_disp = _fmt_exec_rate(focal.treatment_rate, metric)
     ctrl_disp = _fmt_exec_rate(focal.control_rate, metric)
     abs_disp = _fmt_exec_delta(focal.absolute_lift, metric)
+    custom_prior = _custom_prior_name(result)
+    if custom_prior is not None:
+        abs_disp = f"observed {abs_disp}"
 
     if focal.relative_lift is None:
         lift_part = f"{abs_disp}; relative lift undefined because control is 0"
@@ -552,7 +575,9 @@ def _exec_lift_bullet(
             rel_hi = _fmt_exec_rel(focal.relative_ci_high)
             span += f", {rel_lo} to {rel_hi} relative"
         level = _interval_level(result)
-        if result.method == "bayesian":
+        if custom_prior is not None:
+            ci_part = f"{level} credible interval under the custom prior {custom_prior}: {span}"
+        elif result.method == "bayesian":
             ci_part = f"{level} range: {span}"
         elif result.method == "fixed":
             ci_part = f"{level} confidence interval: {span}"
@@ -928,8 +953,18 @@ def _executive_summary_lines(result: AnalysisResult) -> list[str]:
 
 
 def _comparison_lines(
-    comp: ComparisonResult, method: str, level: str, *, cuped: bool = False
+    comp: ComparisonResult,
+    method: str,
+    level: str,
+    *,
+    cuped: bool = False,
+    custom_prior: bool = False,
 ) -> list[str]:
+    """One comparison's report lines.
+
+    ``custom_prior`` marks a primary-metric comparison under a user prior: the lift is then the
+    observed difference and the interval the posterior's, so both say which they are.
+    """
     if comp.metric == "conversion_rate":
         metric_label = "CR"
         control_display = _fmt_pct(comp.control_rate)
@@ -957,8 +992,8 @@ def _comparison_lines(
         f"  - Metric: `{comp.metric}`",
         f"  - Control {metric_label}: {control_display}",
         f"  - Treatment {metric_label}: {treatment_display}",
-        f"  - Absolute lift: {abs_lift_display}",
-        f"  - Relative lift: {relative_display}",
+        f"  - {'Observed absolute' if custom_prior else 'Absolute'} lift: {abs_lift_display}",
+        f"  - {'Observed relative' if custom_prior else 'Relative'} lift: {relative_display}",
     ]
     if comp.ratio_components is not None:
         for name, side in (
@@ -972,12 +1007,13 @@ def _comparison_lines(
                 f"{_fmt_pct(side.relative_lift)} relative)"
             )
     if method == "bayesian":
-        lines.append(
-            f"  - {level} credible interval (absolute lift): [{ci_low_display}, {ci_high_display}]"
+        credible = f"{level} credible interval" + (
+            " under the custom prior" if custom_prior else ""
         )
+        lines.append(f"  - {credible} (absolute lift): [{ci_low_display}, {ci_high_display}]")
         if comp.relative_ci_low is not None and comp.relative_ci_high is not None:
             lines.append(
-                f"  - {level} credible interval (relative lift): "
+                f"  - {credible} (relative lift): "
                 f"[{_fmt_pct(comp.relative_ci_low)}, {_fmt_pct(comp.relative_ci_high)}]"
             )
     elif method == "fixed":
@@ -1292,6 +1328,10 @@ def _stale_tau_text(name: str, seq: dict) -> str:
     return f"`{name}` pinned {pinned:.6g}, this look's default {default:.6g} ({ratio:.3g}x)"
 
 
+def _nig_params(priors: dict[str, Any]) -> str:
+    return ", ".join(f"{k}={priors[k]:.6g}" for k in ("mu0", "kappa0", "alpha0", "beta0"))
+
+
 def _prior_line(priors: dict[str, Any]) -> str:
     """The prior in words, e.g. ``Beta(1, 1) on each arm's conversion rate (default)``."""
     family = priors.get("family")
@@ -1306,8 +1346,7 @@ def _prior_line(priors: dict[str, Any]) -> str:
                 "- Prior: location- and scale-invariant reference prior "
                 f"(kappa0=0, alpha0=-0.5, beta0=0) on each arm's {target} (default)"
             )
-        params = ", ".join(f"{k}={priors[k]:.6g}" for k in ("mu0", "kappa0", "alpha0", "beta0"))
-        return f"- Prior: Normal-Inverse-Gamma({params}) on each arm's {target}"
+        return f"- Prior: Normal-Inverse-Gamma({_nig_params(priors)}) on each arm's {target}"
     if family == "delta_normal_asymptotic":
         return (
             "- Prior: none; posterior approximated by a normal on the delta-method ratio estimate"
@@ -1578,7 +1617,15 @@ def build_markdown_report(result: AnalysisResult) -> str:
     interval_level = _interval_level(result)
     adjusted = _arm_means_cuped_adjusted(result)
     for comp in result.comparisons:
-        lines.extend(_comparison_lines(comp, result.method, interval_level, cuped=adjusted))
+        lines.extend(
+            _comparison_lines(
+                comp,
+                result.method,
+                interval_level,
+                cuped=adjusted,
+                custom_prior=_custom_prior_name(result) is not None,
+            )
+        )
         lines.extend(_sequential_comparison_lines(result, comp))
         if isinstance(bootstrap_ci, dict) and isinstance(bootstrap_ci.get(comp.treatment), dict):
             bci = bootstrap_ci[comp.treatment]
@@ -1662,12 +1709,16 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
     rate_label = "CR" if metric == "conversion_rate" else ("Ratio" if metric == "ratio" else "ARPU")
     lines: list[str] = ["", "## Stratified Analysis", "", "### Stratum-Weighted Overall"]
     level = _fmt_level(1.0 - result.analysis_settings.alpha)
+    # Under a custom prior, lifts stay observed while intervals are the posterior's (#559).
+    custom = _custom_prior_name(result) is not None
+    obs = "Observed " if custom else ""
+    prior_tag = " (custom prior)" if custom else ""
 
     if method == "bayesian":
         lines.extend(
             [
                 f"| Treatment | Control | Control {rate_label} | Treatment {rate_label} "
-                f"| Absolute Lift | Relative Lift | {level} Credible Interval "
+                f"| {obs}Absolute Lift | {obs}Relative Lift | {level} Credible Interval{prior_tag} "
                 "| P(beats control) | Expected Loss |",
                 "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
@@ -1726,7 +1777,8 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
     lines.extend(["", "### Per-Stratum Summary"])
     lines.extend(
         [
-            "| Stratum | Weight | Visitors | SRM | Treatment | Absolute Lift | Interval | Evidence |",
+            f"| Stratum | Weight | Visitors | SRM | Treatment | {obs}Absolute Lift "
+            f"| Interval{prior_tag} | Evidence |",
             "| --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
@@ -1762,8 +1814,9 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
     if method == "bayesian":
         lines.extend(
             [
-                "| Treatment | Stratum A | Stratum B | Lift A | Lift B | Contrast (B - A) "
-                f"| {level} Credible Interval | P(Lift B > Lift A) |",
+                f"| Treatment | Stratum A | Stratum B | {obs}Lift A | {obs}Lift B "
+                f"| {obs}Contrast (B - A) | {level} Credible Interval{prior_tag} "
+                "| P(Lift B > Lift A) |",
                 "| --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
