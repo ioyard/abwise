@@ -1661,6 +1661,15 @@ def _srm_result_schema() -> dict[str, Any]:
         "properties": {
             "passed": {"type": "boolean"},
             "p_value": {"type": "number", "minimum": 0, "maximum": 1},
+            "test": {
+                "enum": ["chi_square", "exact_binomial", "monte_carlo"],
+                "description": (
+                    "The test behind p_value: the chi-square goodness-of-fit test when every arm "
+                    "expects at least 1000 visitors; otherwise the exact binomial test for two "
+                    "arms, or for more a Monte Carlo test of the chi-square statistic (seeded, "
+                    "so the same counts give the same p-value)."
+                ),
+            },
             "variants": {
                 "type": ["array", "null"],
                 "minItems": 2,
@@ -1691,6 +1700,7 @@ def _srm_result_schema() -> dict[str, Any]:
         "required": [
             "passed",
             "p_value",
+            "test",
             "variants",
             "observed",
             "expected",

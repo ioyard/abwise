@@ -409,6 +409,8 @@ class Recommendation:
 class SrmResult:
     passed: bool
     p_value: float
+    # The test behind p_value: "chi_square", "exact_binomial" or "monte_carlo".
+    test: str
     # The arm behind each count; None only from ``abwise srm`` given counts without names.
     variants: list[str] | None
     observed: list[int]

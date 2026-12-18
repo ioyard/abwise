@@ -86,7 +86,7 @@ Look identity fields in `analysis_settings`:
 
 `analysis_settings.config_source` is the absolute path of the `pyproject.toml` whose `[tool.abwise]` table was applied, or `null` when there was none (no `pyproject.toml` in the current directory, no `[tool.abwise]` table, or `--no-config`). `abwise analyze` reads that file from the directory it runs in, so pass `--no-config` when you want results that depend only on the input and flags.
 
-`srm` includes `passed`, `p_value`, `variants` (the arm behind each entry of the arrays that follow, in their order), `observed`, `expected`, `expected_proportions` (normalized to sum to `1.0`), and `reason`.
+`srm` includes `passed`, `p_value`, `test` (the test behind `p_value`: `chi_square`, or `exact_binomial` for two arms and `monte_carlo` for more when an arm expects fewer than 1,000 visitors; see [SRM](methods.md#statistical-methods)), `variants` (the arm behind each entry of the arrays that follow, in their order), `observed`, `expected`, `expected_proportions` (normalized to sum to `1.0`), and `reason`.
 
 `risk_flags` is a top-level list of strings that is **always present** (empty when nothing was flagged), even when `recommendation` is `null`.
 
@@ -96,7 +96,7 @@ Flags fall into two main categories: **gating** flags (broken assignment, data i
 
 | Flag | Command | Category | Gates `--recommend`? | Fails `--aa`? | Meaning |
 |---|---|---|---|---|---|
-| `srm_detected` | `analyze` | Data-quality gate | Yes (`investigate_data_quality`) | Yes | Overall visitor split fails chi-square SRM check (`p < 0.001`). |
+| `srm_detected` | `analyze` | Data-quality gate | Yes (`investigate_data_quality`) | Yes | Overall visitor split fails the SRM check (`p < 0.001`). |
 | `stratum_srm_detected` | `analyze` | Data-quality gate | Yes (`investigate_data_quality`) | Yes | One or more strata fail within-stratum SRM (`p < 0.001 / S`). |
 | `duplicate_units` | `analyze` | Data-quality gate | Yes (`investigate_data_quality`) | Yes | Same `unit=` id appears in multiple rows within an arm. |
 | `cross_arm_units` | `analyze` | Data-quality gate | Yes (`investigate_data_quality`) | Yes | Same `unit=` id appears in more than one arm. |
@@ -189,7 +189,7 @@ By default each secondary metric is corrected only across its own treatments, so
   - `p_value`: the adjusted fixed-horizon p-value from `comparisons`.
   - `always_valid_p_value`: the adjusted always-valid (mSPRT) p-value from `comparisons`; it follows the running max e-value under `--state`.
   - `repeated_p_value`: the adjusted repeated p-value from the group-sequential alpha-spending boundary, valid at the planned looks but not always valid. Reserved for now: `--method group-sequential` does not support `--recommend` yet.
-  - `srm_p_value`: the SRM chi-square p-value (`srm.p_value`).
+  - `srm_p_value`: the SRM p-value (`srm.p_value`, from the test in `srm.test`).
   - `relative_ci_low`: with `--non-inferiority-margin`, the deciding bound of the non-inferiority test, a relative lift (not a probability): the shipped treatment's `relative_ci_low`, or the highest one when no treatment clears `-margin`.
   - `rule`: a failed guardrail, unit check, balance check (stratum SRM, covariate imbalance/leakage, differential blank outcomes), compromised `--state` history (`state_mismatch`), or no decidable treatment (`insufficient_arpu_variance`) decided the action, not one statistic; `value` is `null`, and the details are in `rationale`, `guardrails` and `risk_flags`.
 

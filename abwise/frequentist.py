@@ -23,6 +23,7 @@ from .stats import (
     CupedArm,
     adjust_p_values,
     arpu_mean_and_var,
+    binomial_two_sided_p,
     check_count_magnitude,
     chi2_survival,
     default_sequential_tau,
@@ -32,6 +33,7 @@ from .stats import (
     e_value_threshold,
     fieller_interval,
     mean_and_var_from_aggregates,
+    monte_carlo_chi_square_p,
     normal_two_sided_p,
     quantile_and_variance,
     welch_fieller_df,
@@ -43,6 +45,15 @@ if TYPE_CHECKING:
 
 # An SRM check fails below this p-value.
 SRM_THRESHOLD = 0.001
+# Below this many expected visitors in some arm the chi-square tail runs above the cutoff (#570),
+# so the check uses an exact binomial test (two arms) or a Monte Carlo test (three or more).
+SRM_SMALL_EXPECTED = 1000
+# The Monte Carlo test stops after this many draws at least as extreme as the observed split
+# (about 3% relative error), or this many draws in all (p-values down to 1e-6).
+_SRM_MC_EXCEEDANCES = 1000
+_SRM_MC_MAX_DRAWS = 1_000_000
+# numpy's multinomial sampler takes a 64-bit count.
+_SRM_MC_MAX_VISITORS = 2**62
 
 
 def stratum_srm_threshold(n_strata: int) -> float:
@@ -50,9 +61,9 @@ def stratum_srm_threshold(n_strata: int) -> float:
 
     Any failing stratum gates the recommendation and ``--aa``, so the gate is one test of
     "no stratum is mismatched" across the whole family. Bonferroni keeps the chance that a
-    correctly split experiment trips it near ``SRM_THRESHOLD`` for any number of strata (at or
-    below it where the chi-square p-values are exact; small strata on an unequal split run
-    above it), where an uncorrected cutoff gives ``1 - (1 - SRM_THRESHOLD) ** n_strata``.
+    correctly split experiment trips it at or near ``SRM_THRESHOLD`` for any number of strata
+    (strata with small arms get the exact or Monte Carlo test), where an uncorrected cutoff
+    gives ``1 - (1 - SRM_THRESHOLD) ** n_strata``.
     """
     return SRM_THRESHOLD / max(n_strata, 1)
 
@@ -67,13 +78,49 @@ def _format_p_and_cutoff(p_value: float, threshold: float) -> tuple[str, str]:
     return p_text, cutoff_text
 
 
+_SRM_TEST_NOTES = {
+    "exact_binomial": "exact binomial test",
+    "monte_carlo": "Monte Carlo test of the chi-square statistic",
+}
+
+
+def _srm_p_value(
+    observed: list[int], expected: list[float], proportions: list[float]
+) -> tuple[str, float]:
+    """The SRM test for these counts and its p-value: ``(test, p_value)``.
+
+    Chi-square when every arm expects at least ``SRM_SMALL_EXPECTED`` visitors; otherwise exact
+    for two arms and Monte Carlo for more, since the chi-square tail flags a correct split far
+    more often than the cutoff there (#570).
+    """
+    n = sum(observed)
+    if min(expected) < SRM_SMALL_EXPECTED:
+        if len(observed) == 2:
+            small = 0 if proportions[0] <= proportions[1] else 1
+            return "exact_binomial", binomial_two_sided_p(observed[small], n, proportions[small])
+        if n < _SRM_MC_MAX_VISITORS:
+            p_value = monte_carlo_chi_square_p(
+                observed,
+                proportions,
+                exceedances=_SRM_MC_EXCEEDANCES,
+                max_draws=_SRM_MC_MAX_DRAWS,
+                seed=0,
+            )
+            return "monte_carlo", p_value
+    chi2 = 0.0
+    for obs, exp in zip(observed, expected, strict=True):
+        if exp > 0:
+            chi2 += ((obs - exp) ** 2) / exp
+    return "chi_square", chi2_survival(chi2, max(len(observed) - 1, 1))  # already in [0, 1]
+
+
 def evaluate_srm(
     variants: list[VariantInput],
     expected_split: list[float] | dict[str, float] | None = None,
     *,
     n_strata: int = 1,
 ) -> SrmResult:
-    """Chi-square SRM check of ``variants`` against the expected split.
+    """SRM check of ``variants`` against the expected split (see ``_srm_p_value``).
 
     ``n_strata`` is the number of strata this check is one of (1 for the pooled check); it
     sets the cutoff to ``stratum_srm_threshold(n_strata)``.
@@ -84,11 +131,7 @@ def evaluate_srm(
     observed = [v.visitors for v in variants]
     total = float(sum(observed))
     expected = [total * p for p in proportions]
-    chi2 = 0.0
-    for obs, exp in zip(observed, expected, strict=True):
-        if exp > 0:
-            chi2 += ((obs - exp) ** 2) / exp
-    p_value = chi2_survival(chi2, max(len(observed) - 1, 1))  # already in [0, 1]
+    test, p_value = _srm_p_value(observed, expected, proportions)
     threshold = stratum_srm_threshold(n_strata)
     passed = p_value >= threshold
     p_text, cutoff_text = _format_p_and_cutoff(p_value, threshold)
@@ -98,9 +141,14 @@ def evaluate_srm(
         else f"{cutoff_text}, the SRM threshold for each of {n_strata} strata "
         f"({SRM_THRESHOLD:.3g} / {n_strata})"
     )
+    if test != "chi_square":
+        cutoff += (
+            f" ({_SRM_TEST_NOTES[test]}, as an arm expects under {SRM_SMALL_EXPECTED:,} visitors)"
+        )
     return SrmResult(
         passed=passed,
         p_value=p_value,
+        test=test,
         variants=[v.name for v in variants],
         observed=observed,
         expected=expected,
