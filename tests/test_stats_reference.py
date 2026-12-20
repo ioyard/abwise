@@ -29,7 +29,7 @@ from abwise.engine import (
     student_t_two_sided_p,
     welch_t_test_from_moments,
 )
-from abwise.frequentist import fisher_one_sided_p_value
+from abwise.frequentist import fisher_one_sided_p_value, noncentral_t_two_sided_power
 from abwise.planning import fixed_horizon_duration_conversion
 
 
@@ -458,3 +458,48 @@ def test_student_t_two_sided_p_handles_huge_t(t: float, df: float) -> None:
 def test_student_t_two_sided_p_handles_vanishing_t() -> None:
     # t**2 = 1e-320 is a nonzero subnormal, but dividing by df = 1e5 underflows to 0.0.
     assert student_t_two_sided_p(1e-160, 1e5) == 1.0
+
+
+def _nct_power_by_quadrature(crit: float, df: float, ncp: float) -> float:
+    """``P(|T| > crit)`` as ``E_Z[P(chi2_df < df (Z + ncp)^2 / crit^2)]``, by adaptive quadrature.
+
+    The reference where ``scipy.stats.nct`` returns NaN (large ``ncp`` or critical values). At
+    large ``df`` the chi-square step is too sharp for it, but there ``nct`` is finite.
+    """
+
+    def integrand(z: float) -> float:
+        return float(stats.norm.pdf(z) * stats.chi2.cdf(df * (z + ncp) ** 2 / crit**2, df))
+
+    kinks = [k for k in (crit - ncp, -crit - ncp) if abs(k) < 12.0]
+    return integrate.quad(
+        integrand, -12.0, 12.0, limit=500, epsabs=1e-13, epsrel=1e-12, points=kinks or None
+    )[0]
+
+
+# Lenth's series (|ncp| <= 37.62, df <= 4e5), the large-df normal approximation, and the
+# expectation over Z beyond the series: ncp 40 at df 2 and critical value 31.6 is the 80%-power
+# lift of 2 users per arm at alpha 0.001.
+@pytest.mark.parametrize(
+    ("crit", "df", "ncp"),
+    [
+        *itertools.product(
+            [1.96, 2.145, 4.3, 31.6], [2.0, 3.7, 14.0, 333.3, 2e5], [0.0, 2.8, 37.0]
+        ),
+        *itertools.product([1.96, 12.7], [4.1e5, 1e8], [0.3, 2.8, 50.0]),
+        *itertools.product([4.3, 31.6, 1e4], [2.0, 7.3, 2e5], [37.7, 40.0, 3000.0, 5e5]),
+    ],
+)
+def test_noncentral_t_power_matches_scipy(crit: float, df: float, ncp: float) -> None:
+    expected = stats.nct.sf(crit, df, ncp) + stats.nct.cdf(-crit, df, ncp)
+    if not math.isfinite(expected):
+        expected = _nct_power_by_quadrature(crit, df, ncp)
+    assert noncentral_t_two_sided_power(crit, df, ncp) == pytest.approx(expected, abs=1e-9)
+
+
+def test_noncentral_t_power_matches_scipy_at_the_issue_sizes() -> None:
+    """#651: 8 users per arm (df 14) at the normal reference's 80% MDE, 0.4202 * 100 / 30."""
+    ncp = 0.42023726805203676 * 100 / 30 / math.sqrt(2 / 8)
+    crit = stats.t.ppf(0.975, 14)
+    expected = stats.nct.sf(crit, 14, ncp) + stats.nct.cdf(-crit, 14, ncp)
+    assert noncentral_t_two_sided_power(crit, 14.0, ncp) == pytest.approx(expected, abs=1e-12)
+    assert expected == pytest.approx(0.741, abs=1e-3)

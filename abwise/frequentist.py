@@ -868,6 +868,147 @@ def student_t_ppf(q: float, df: float) -> float:
     return t_val
 
 
+# Lenth's (1989) series for the noncentral t CDF, as in R's pnt, sums Poisson weights from 0,
+# which underflow past ncp**2 / 2 = 1021 log 2 (ncp 37.62); past df 4e5 the normal
+# approximation it switches to (Abramowitz & Stegun 26.7.10) is accurate to about 1e-11.
+_NCT_SERIES_MAX_NCP = 37.62
+_NCT_SERIES_MAX_DF = 4e5
+# Probabilists' Gauss-Hermite rule for the expectation over Z when ncp is beyond the series.
+_NCT_HERMITE_NODES = 96
+
+
+def _nct_cdf_series(t: float, df: float, ncp: float) -> float:
+    """``P(T <= t)`` for ``T`` noncentral t, ``t > 0``, ``|ncp| <= 37.62``, ``df <= 4e5``.
+
+    Lenth (1989), AS 243, as R's ``pnt``: a Poisson-weighted sum of incomplete beta values
+    ``I_x(j + 1/2, df/2)`` and ``I_x(j + 1, df/2)``, ``x = t^2 / (t^2 + df)``, built by
+    recurrence from ``j = 0``, plus ``Phi(-ncp)``. Accurate to about 1e-12.
+    """
+    r = 2.0 * math.log(t) - math.log(df)  # log(t^2 / df)
+    log_x = -_softplus(-r)
+    log_1mx = -_softplus(r)
+    x = math.exp(log_x)
+    lam = ncp * ncp
+    p = 0.5 * math.exp(-0.5 * lam)
+    q = math.sqrt(2.0 / math.pi) * p * ncp
+    s = 0.5 - p
+    if s < 1e-7:
+        s = -0.5 * math.expm1(-0.5 * lam)
+    a = 0.5
+    b = 0.5 * df
+    rxb = math.exp(b * log_1mx)  # (1 - x)^b
+    log_beta = 0.5 * math.log(math.pi) - _log_gamma_ratio_half(b)  # log B(1/2, b)
+    xodd = 1.0 - student_t_two_sided_p(t, df)  # I_x(1/2, b)
+    godd = 2.0 * rxb * math.exp(a * log_x - log_beta)
+    xeven = -math.expm1(b * log_1mx)  # I_x(1, b)
+    geven = b * x * rxb
+    total = p * xodd + q * xeven
+    for it in range(1, 1001):
+        a += 1.0
+        xodd -= godd
+        xeven -= geven
+        godd *= x * (a + b - 1.0) / a
+        geven *= x * (a + b - 0.5) / (a + 0.5)
+        p *= lam / (2 * it)
+        q *= lam / (2 * it + 1)
+        total += p * xodd + q * xeven
+        s -= p
+        if s <= 0.0 and it > 1:
+            break
+        if abs(2.0 * s * (xodd - godd)) < 1e-12:
+            break
+    return min(1.0, max(0.0, total + NormalDist().cdf(-ncp)))
+
+
+def _gamma_p(a: float, x: float) -> float:
+    """Regularized lower incomplete gamma ``P(a, x)`` (series, or Lentz's continued fraction)."""
+    if x <= 0.0:
+        return 0.0
+    if math.isinf(x):
+        return 1.0
+    log_front = a * math.log(x) - x - math.lgamma(a)
+    if x < a + 1.0:
+        term = total = 1.0 / a
+        ap = a
+        while term > total * 1e-17:
+            ap += 1.0
+            term *= x / ap
+            total += term
+        return min(1.0, math.exp(log_front + math.log(total)))
+    fpmin = 1e-300
+    b = x + 1.0 - a
+    c = 1.0 / fpmin
+    d = 1.0 / b
+    h = d
+    i = 0
+    while True:
+        i += 1
+        an = -i * (i - a)
+        b += 2.0
+        d = an * d + b
+        d = fpmin if abs(d) < fpmin else d
+        c = b + an / c
+        c = fpmin if abs(c) < fpmin else c
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 1e-16 or i > 100_000:
+            break
+    return max(0.0, 1.0 - math.exp(log_front) * h)
+
+
+def _nct_sf(t: float, df: float, ncp: float) -> float:
+    """``P(T > t)`` for ``T`` noncentral t with ``df`` degrees of freedom, ``t > 0``."""
+    if df > _NCT_SERIES_MAX_DF:
+        # Abramowitz & Stegun 26.7.10, as R's pnt for large df.
+        s = 1.0 / (4.0 * df)
+        return NormalDist().cdf((ncp - t * (1.0 - s)) / math.sqrt(1.0 + 2.0 * s * t * t))
+    if abs(ncp) <= _NCT_SERIES_MAX_NCP:
+        return 1.0 - _nct_cdf_series(t, df, ncp)
+    if ncp < 0.0:
+        return 0.0  # at most P(Z + ncp > 0) = Phi(ncp) < 1e-300
+    # T = (Z + ncp) / S with S^2 = chi2_df / df, so P(T > t) = E_Z[P(chi2_df < df (Z+ncp)^2 / t^2)]
+    # (Z + ncp > 0 but for a chance below 1e-300). When even S >= (ncp - 9) / t has a Chernoff
+    # bound below 1e-18 the answer is 1 to double precision.
+    y = (ncp - 9.0) / t
+    if y > 1.0 and 0.5 * df * (y * y - 1.0 - 2.0 * math.log(y)) > 42.0:
+        return 1.0
+    nodes, weights = _hermite_rule()
+    half_df = 0.5 * df
+    total = 0.0
+    for z, w in zip(nodes, weights, strict=True):
+        shifted = z + ncp
+        if shifted > 0.0:
+            total += w * _gamma_p(half_df, half_df * (shifted / t) ** 2)
+    return min(1.0, max(0.0, total))
+
+
+_HERMITE_RULE: tuple[list[float], list[float]] | None = None
+
+
+def _hermite_rule() -> tuple[list[float], list[float]]:
+    """Nodes and weights of ``E[f(Z)]`` for standard normal ``Z``."""
+    global _HERMITE_RULE
+    if _HERMITE_RULE is None:
+        nodes, weights = np.polynomial.hermite_e.hermegauss(_NCT_HERMITE_NODES)
+        _HERMITE_RULE = (
+            [float(z) for z in nodes],
+            [float(w) for w in weights / math.sqrt(2.0 * math.pi)],
+        )
+    return _HERMITE_RULE
+
+
+def noncentral_t_two_sided_power(crit: float, df: float, ncp: float) -> float:
+    """``P(|T| >= crit)`` for ``T`` noncentral t with ``df`` degrees of freedom and ``ncp``.
+
+    The power of a two-sided t-test with critical value ``crit`` (``crit > 0``).
+    """
+    if math.isinf(ncp):
+        return 1.0
+    d = abs(ncp)
+    return min(1.0, _nct_sf(crit, df, d) + _nct_sf(crit, df, -d))
+
+
 def welch_t_test_from_moments(
     n1: int,
     mean1: float,
