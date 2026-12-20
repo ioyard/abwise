@@ -851,6 +851,7 @@ class GroupSequentialHistory(LookHistory):
                 data["cuped_settings"] = cuped
         else:
             data = {**self._data, "looks": list(self.looks)}
+            self._record_missing_indicators(data, inp)
         fields = COUNT_FIELDS.get(inp.primary_metric, ("visitors",))
         intervals = gs["running_intervals"]
         data["looks"].append(
