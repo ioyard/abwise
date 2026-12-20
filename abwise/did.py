@@ -290,19 +290,39 @@ def _design(panel: Panel) -> str:
     if len(schedules) == 1 and not ever.all() and not schedules[0, 0]:
         return "common_timing"
     changes = d[:, 1:] != d[:, :-1]
-    if (changes.sum(axis=1) <= 1).all():
+    switches = changes.sum(axis=1)
+    once = switches == 1
+    always = d.all(axis=1)  # treated throughout: it adopted before the first period
+    if (switches <= 1).all():
         # Each unit switches at most once: on (adoption) or off (rollback), never back.
-        switched = changes.any(axis=1)
-        times = sorted({int(j) + 1 for j in np.argmax(changes[switched], axis=1)})
-        always = d.all(axis=1)  # treated throughout: it adopted before the first period
-        if len(times) > 1 or always.any():
-            raise ValueError(
-                "Staggered adoption or rollback is not supported: units switch treatment once, "
-                f"at different times ({', '.join(repr(panel.periods[j]) for j in times[:5])}"
-                f"{', or before the first period' if always.any() else ''}), "
-                "where two-way fixed effects can be badly biased. Analyse one cohort at a "
-                "time against units whose treatment never changes."
-            )
+        cohorts, before = once, always.any()
+    else:
+        # A rollout with an outage or a data glitch in a few cells is still a rollout: most
+        # ever-treated units switch once, all on or all off. A random switchback splits its
+        # single switches between on and off, so it rarely gets a majority either way.
+        on, off = once & ~d[:, 0], once & d[:, 0]
+        cohorts, before = (on if on.sum() >= off.sum() else off), False
+        if 2 * cohorts.sum() <= ever.sum():
+            return "switchback"
+    times = sorted({int(j) + 1 for j in np.argmax(changes[cohorts], axis=1)})
+    if len(times) > 1 or before:
+        extra = [repr(panel.units[i]) for i in np.flatnonzero(switches > 1)]
+        if len(extra) > 5:
+            extra[5:] = [f"{len(extra) - 5} more"]
+        glitch = (
+            f"{'Unit' if len(extra) == 1 else 'Units'} {_and_list(extra)} "
+            f"{'switches' if len(extra) == 1 else 'switch'} more than once, as an outage or a "
+            "data glitch would make it; check those cells. "
+            if extra
+            else ""
+        )
+        raise ValueError(
+            "Staggered adoption or rollback is not supported: units switch treatment once, "
+            f"at different times ({', '.join(repr(panel.periods[j]) for j in times[:5])}"
+            f"{', or before the first period' if before else ''}), "
+            f"where two-way fixed effects can be badly biased. {glitch}Analyse one cohort at a "
+            "time against units whose treatment never changes."
+        )
     return "switchback"
 
 
