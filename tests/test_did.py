@@ -1312,3 +1312,28 @@ def test_periods_one_apart_beyond_float_precision_stay_distinct(tmp_path, valida
     huge, ordinary = run(2**53), run(0)
     assert huge["panel"]["last_period"] == str(2**53 + 1)
     assert without_labels(huge) == without_labels(ordinary)
+
+
+def _alternating_switchback_rows(order: list[int], days: int) -> list[dict[str, str]]:
+    return [
+        {
+            "unit": f"c{i}",
+            "period": str(t + 1),
+            "outcome": str(100 + (i * 13 + t * 7) % 11),
+            "treated": str((t + i) % 2),
+        }
+        for i in order
+        for t in range(days)
+    ]
+
+
+@pytest.mark.parametrize("days", [14, 19, 27])
+def test_few_clusters_does_not_depend_on_row_order(days):
+    # 3 vs 3 cities alternating daily: the Bell-McCaffrey df is exactly 4, which rounding put on
+    # either side of the threshold depending on row order (#564).
+    results = [
+        analyze_panel(build_panel(_alternating_switchback_rows(order, days), HEADERS))
+        for order in ([0, 1, 2, 3, 4, 5], [0, 2, 4, 1, 3, 5])
+    ]
+    assert all(r["effect"]["df"] == pytest.approx(4.0) for r in results)
+    assert [r["risk_flags"] for r in results] == [[], []]

@@ -34,6 +34,9 @@ _EPS = float(np.finfo(float).eps)
 _MAX_MAGNITUDE = 1e150
 _FEW_UNITS = 5
 _FEW_DF = 4.0
+# Bell-McCaffrey df can land exactly on 4 (an alternating 3 vs 3 switchback does), so compare with
+# a relative tolerance, as stats.has_few_clusters does, or rounding in the weights decides the flag.
+_FEW_DF_TOLERANCE = 1e-9
 # Small randomized switchbacks often reach a few percent by chance; flag only more than that.
 _NEGATIVE_WEIGHT_SHARE = 0.05
 # Leave-one-out refits a (units - 1) x periods panel for every unit, so its work grows with
@@ -581,7 +584,7 @@ def _risk_flags(
         flags.append("pre_trend_violation")
     if pre_trend["status"] == "not_testable":
         flags.append("pre_trend_untested")
-    if df < _FEW_DF or few_in_a_group:
+    if df < _FEW_DF * (1 - _FEW_DF_TOLERANCE) or few_in_a_group:
         flags.append("few_clusters")
     if zero_variance:
         flags.append("zero_variance")
