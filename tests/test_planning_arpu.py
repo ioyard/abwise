@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 from click.testing import CliRunner
-from statsmodels.stats.power import NormalIndPower
+from statsmodels.stats.power import TTestIndPower
 
 from abwise import planning
 from abwise.cli import cli
@@ -24,14 +24,16 @@ from abwise.stats import default_sequential_tau
 
 
 class ArpuPlanningTests(unittest.TestCase):
-    def test_fixed_horizon_matches_statsmodels_and_textbook(self):
+    def test_fixed_horizon_matches_statsmodels_t_test_power(self):
+        # analyze runs Welch's t on means; with equal arms and a shared SD that is Student's t
+        # at 2n - 2 df, statsmodels' TTestIndPower (#651). The z-test size is one or two less.
         cases = [
             (10.0, 20.0, 0.05, 50_000, 2, 0.05, 0.8),
             (-15.0, 20.0, 0.10, 20_000, 2, 0.05, 0.8),
             (12.5, 30.0, -0.10, 40_000, 4, 0.01, 0.9),
+            (100.0, 30.0, 0.45, 16, 2, 0.05, 0.8),
         ]
         nd = NormalDist()
-        power_calc = NormalIndPower()
         for mean, sd, mde, traffic, n_variants, alpha, power in cases:
             with self.subTest(mean=mean, sd=sd, mde=mde, n_variants=n_variants):
                 plan = fixed_horizon_duration_arpu(
@@ -45,15 +47,9 @@ class ArpuPlanningTests(unittest.TestCase):
                 )
                 delta = abs(mean * mde)
                 alpha_adj = alpha / (n_variants - 1)
-                expected_textbook = math.ceil(
-                    2.0
-                    * (sd**2)
-                    * ((nd.inv_cdf(1 - alpha_adj / 2) + nd.inv_cdf(power)) ** 2)
-                    / (delta**2)
-                )
-                expected_statsmodels = math.ceil(
+                expected = math.ceil(
                     float(
-                        power_calc.solve_power(
+                        TTestIndPower().solve_power(
                             effect_size=delta / sd,
                             alpha=alpha_adj,
                             power=power,
@@ -62,9 +58,15 @@ class ArpuPlanningTests(unittest.TestCase):
                         )
                     )
                 )
+                z_size = math.ceil(
+                    2.0
+                    * (sd**2)
+                    * ((nd.inv_cdf(1 - alpha_adj / 2) + nd.inv_cdf(power)) ** 2)
+                    / (delta**2)
+                )
                 assert plan.n_per_variant is not None
-                self.assertEqual(plan.n_per_variant, expected_textbook)
-                self.assertAlmostEqual(plan.n_per_variant, expected_statsmodels, delta=1)
+                self.assertEqual(plan.n_per_variant, expected)
+                self.assertIn(plan.n_per_variant - z_size, (1, 2))
 
     def test_baseline_cv_matches_equivalent_sd(self):
         mean, cv, mde, traffic = 12.5, 2.0, 0.05, 50_000

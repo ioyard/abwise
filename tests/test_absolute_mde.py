@@ -8,7 +8,8 @@ from statistics import NormalDist
 
 import pytest
 from click.testing import CliRunner
-from statsmodels.stats.power import NormalIndPower
+from scipy import stats
+from statsmodels.stats.power import TTestIndPower
 from statsmodels.stats.proportion import samplesize_proportions_2indep_onetail
 
 from abwise.cli import cli
@@ -39,7 +40,7 @@ def test_issue_example_plans_a_zero_baseline_from_the_absolute_difference():
         "duration", "--method", "fixed", *ZERO_ARPU, "--absolute-mde", "0.25",
         "--daily-traffic", "1000",
     )  # fmt: skip
-    expected = NormalIndPower().solve_power(effect_size=0.25 / 5, alpha=0.05, power=0.8)
+    expected = TTestIndPower().solve_power(effect_size=0.25 / 5, alpha=0.05, power=0.8)
     assert out["n_per_variant"] == math.ceil(expected)
     assert out["assumptions"]["absolute_mde"] == 0.25
     assert out["assumptions"]["relative_mde"] is None
@@ -105,21 +106,23 @@ def test_fixed_arpu_absolute_mde_matches_statsmodels(mean, sd, absolute, split):
     )
     assert plan.n_by_variant is not None
     if split is None:
-        expected = NormalIndPower().solve_power(
+        expected = TTestIndPower().solve_power(
             effect_size=abs(absolute) / sd, alpha=0.05, power=0.8
         )
         assert plan.n_per_variant == pytest.approx(math.ceil(expected), abs=1)
     else:
-        # statsmodels sizes arm 1 with nobs2 = ratio * nobs1: the control arm and the treatment.
         n_c, n_t = plan.n_by_variant
-        achieved = NormalIndPower().power(
-            effect_size=abs(absolute) / sd, nobs1=n_c, alpha=0.05, ratio=n_t / n_c
-        )
-        assert achieved >= 0.8 - 1e-9
-        smaller = NormalIndPower().power(
-            effect_size=abs(absolute) / sd, nobs1=n_c * 0.995, alpha=0.05, ratio=n_t / n_c
-        )
-        assert smaller < 0.8
+
+        # Welch's t at the Welch-Satterthwaite df of the two arms, with one shared SD (#651).
+        def welch_power(n_c: float, n_t: float) -> float:
+            v_c, v_t = 1.0 / n_c, 1.0 / n_t
+            df = (v_c + v_t) ** 2 / (v_c**2 / (n_c - 1) + v_t**2 / (n_t - 1))
+            crit = stats.t.ppf(0.975, df)
+            ncp = abs(absolute) / sd / math.sqrt(v_c + v_t)
+            return float(stats.nct.sf(crit, df, ncp) + stats.nct.cdf(-crit, df, ncp))
+
+        assert welch_power(n_c, n_t) >= 0.8 - 1e-9
+        assert welch_power(n_c * 0.995, n_t * 0.995) < 0.8
     assert plan.diagnostics["mean_treatment"] == mean + absolute
 
 
@@ -265,7 +268,7 @@ def test_power_from_absolute_mde_matches_statsmodels(n: int, mean: float):
         baseline_mean=mean,
         baseline_sd=50.0,
     )
-    expected = NormalIndPower().power(effect_size=3.0 / 50.0, nobs1=n, alpha=0.05, ratio=1.0)
+    expected = TTestIndPower().power(effect_size=3.0 / 50.0, nobs1=n, alpha=0.05, ratio=1.0)
     assert res.power == pytest.approx(expected, abs=1e-9)
     assert res.solved_for == "power"
     assert res.absolute_mde == 3.0
@@ -278,11 +281,11 @@ def test_power_mde_at_a_zero_baseline_is_absolute():
     assert out["relative_mde"] is None
     assert out["power"] == pytest.approx(0.8, abs=1e-9)
     # statsmodels' solve_power stops at about 1e-5 relative, so check its power at our MDE.
-    achieved = NormalIndPower().power(
+    achieved = TTestIndPower().power(
         effect_size=out["absolute_mde"] / 5, nobs1=20_000, alpha=0.05, ratio=1.0
     )
     assert achieved == pytest.approx(0.8, abs=1e-9)
-    expected = NormalIndPower().solve_power(nobs1=20_000, alpha=0.05, power=0.8, ratio=1.0)
+    expected = TTestIndPower().solve_power(nobs1=20_000, alpha=0.05, power=0.8, ratio=1.0)
     assert out["absolute_mde"] == pytest.approx(expected * 5, rel=1e-4)
 
 

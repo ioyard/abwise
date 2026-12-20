@@ -1,16 +1,19 @@
 """`abwise power`: achieved power and minimum detectable effect for a fixed sample size."""
 
+import math
 from typing import Any
 
 import numpy as np
 import pytest
 from click.testing import CliRunner
+from scipy import stats
 from scipy.optimize import brentq
-from statsmodels.stats.power import NormalIndPower
+from statsmodels.stats.power import TTestIndPower
 from statsmodels.stats.proportion import power_proportions_2indep, proportions_ztest
 
 from abwise.cli import cli
 from abwise.planning import (
+    fixed_horizon_duration_arpu,
     fixed_horizon_duration_conversion,
     sequential_duration_arpu,
 )
@@ -34,8 +37,42 @@ def test_means_power_matches_statsmodels(n, d):
         baseline_mean=100.0,
         baseline_sd=100.0,
     )
-    expected = NormalIndPower().power(effect_size=d, nobs1=n, alpha=0.05, ratio=1.0)
+    expected = TTestIndPower().power(effect_size=d, nobs1=n, alpha=0.05, ratio=1.0)
     assert res.power == pytest.approx(expected, abs=1e-9)
+
+
+@pytest.mark.parametrize(("n", "mde"), [(8, 0.42023726805203676), (20, 0.2657813849462293)])
+def test_small_sample_means_power_is_welch_t_power(n, mde):
+    """#651: analyze runs Welch's t on means, so 8 per arm at the MDE the normal reference
+    called 0.80 has power 0.741 (noncentral t at df = 2n - 2), not 0.80."""
+    res = power_analysis(
+        metric="arpu", method="fixed", n_per_variant=n, relative_mde=mde,
+        baseline_mean=100.0, baseline_sd=30.0,
+    )  # fmt: skip
+    d = 100.0 * mde / 30.0
+    expected = TTestIndPower().power(effect_size=d, nobs1=n, alpha=0.05, ratio=1.0)
+    assert res.power == pytest.approx(expected, abs=1e-9)
+    if n == 8:
+        assert res.power == pytest.approx(0.741, abs=0.001)
+
+
+def test_small_sample_mean_mde_holds_its_power_under_simulated_welch():
+    """#651: the 8-per-arm MDE at 80% power, under analyze's Welch test of simulated arms."""
+    n = 8
+    res = power_analysis(
+        metric="arpu", method="fixed", n_per_variant=n, power=0.8,
+        baseline_mean=100.0, baseline_sd=30.0,
+    )  # fmt: skip
+    assert res.relative_mde is not None
+    rng = np.random.default_rng(651)
+    sims = 20_000
+    control = rng.normal(100.0, 30.0, (sims, n))
+    treatment = rng.normal(100.0 * (1 + res.relative_mde), 30.0, (sims, n))
+    p = stats.ttest_ind(treatment, control, axis=1, equal_var=False).pvalue
+    # Welch's df, estimated from the data, sits a little below 2n - 2, so it gives up about
+    # 0.008 of the 0.80 (0.792 in 200,000 runs); the normal reference's MDE gave 0.731.
+    # Seeded; the Monte Carlo SE is about 0.003.
+    assert float(np.mean(p <= 0.05)) == pytest.approx(0.792, abs=0.01)
 
 
 def test_conversion_power_matches_simulated_z_test():
@@ -63,6 +100,12 @@ def test_conversion_power_matches_simulated_z_test():
     [
         (fixed_horizon_duration_conversion, {"baseline_rate": 0.08}, "fixed", "conversion_rate"),
         (
+            fixed_horizon_duration_arpu,
+            {"baseline_mean": 12.5, "baseline_sd": 25.0},
+            "fixed",
+            "arpu",
+        ),
+        (
             sequential_duration_arpu,
             {"baseline_mean": 12.5, "baseline_sd": 25.0},
             "sequential",
@@ -82,6 +125,21 @@ def test_round_trips_with_duration(plan, kwargs, method, metric):
     assert mde.power == pytest.approx(0.8, abs=1e-6)
 
 
+def test_small_fixed_arpu_plan_is_the_smallest_reaching_welch_power():
+    """#651: 0.42 of a mean of 100 (sd 30) needed 9 per arm under the normal reference."""
+    n = fixed_horizon_duration_arpu(100.0, 0.42, 16, baseline_sd=30.0).n_per_variant
+    assert n == math.ceil(TTestIndPower().solve_power(effect_size=1.4, alpha=0.05, power=0.8))
+    assert n == 10
+
+    def achieved(size: int) -> float:
+        return power_analysis(
+            metric="arpu", method="fixed", n_per_variant=size, relative_mde=0.42,
+            baseline_mean=100.0, baseline_sd=30.0,
+        ).power  # fmt: skip
+
+    assert achieved(n) >= 0.8 > achieved(n - 1)
+
+
 def test_conversion_mde_near_a_rate_of_one_matches_statsmodels():
     baseline, n = 0.9999995, 10**9
     res = power_analysis(
@@ -99,14 +157,15 @@ def test_conversion_mde_near_a_rate_of_one_matches_statsmodels():
 @pytest.mark.parametrize("sd", [1e-100, 1e-20, 1e-3, 1.0, 1e3])
 def test_arpu_mde_is_minimal_at_any_scale(sd):
     """#524: the MDE search found no lift below 1e6 / 2**200 ~= 6e-55, so a tiny SD got one
-    ~5e46x too large at power 1.0. The reference is SciPy's brentq on the unit-SD power."""
+    ~5e46x too large at power 1.0. The reference is SciPy's brentq on the unit-SD Welch power
+    (#651), which at equal arms is Student's t at 2n - 2 df."""
     n = 1000
     res = power_analysis(
         metric="arpu", method="fixed", n_per_variant=n, power=0.8,
         baseline_mean=1.0, baseline_sd=sd,
     )  # fmt: skip
     d = brentq(
-        lambda d: NormalIndPower().power(effect_size=d, nobs1=n, alpha=0.05) - 0.8, 1e-6, 10.0,
+        lambda d: TTestIndPower().power(effect_size=d, nobs1=n, alpha=0.05) - 0.8, 1e-6, 10.0,
         xtol=1e-15,
     )  # fmt: skip
     # abs=0: pytest.approx's default abs=1e-12 would accept 6e-55 for 1e-101.
@@ -114,7 +173,7 @@ def test_arpu_mde_is_minimal_at_any_scale(sd):
     assert res.absolute_mde == pytest.approx(d * sd, rel=1e-6, abs=0)
     assert res.power == pytest.approx(0.8, abs=1e-6)
     if sd == 1e-100:
-        assert res.relative_mde == pytest.approx(1.25290546405776e-101, rel=1e-6, abs=0)
+        assert res.relative_mde == pytest.approx(1.25350808902017e-101, rel=1e-6, abs=0)
 
 
 @pytest.mark.parametrize("sd", [1e-100, 1e3])

@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from .bayesian import sample_mean_posterior_from_moments
+from .frequentist import noncentral_t_two_sided_power, student_t_ppf
 from .models import DEFAULT_MAX_EXPECTED_LOSS, DEFAULT_MAX_RELATIVE_EXPECTED_LOSS
 from .parsing import MAX_POSTERIOR_DRAWS
 from .stats import check_alpha_floor, default_sequential_tau, normal_sf
@@ -264,6 +265,51 @@ def _resolve_split(expected_split: Sequence[float] | None, n_variants: int) -> l
 
 def _z(p: float) -> float:
     return NormalDist().inv_cdf(p)
+
+
+def _welch_df_equal_sd(n_c: float, n_t: float) -> float:
+    """Welch-Satterthwaite df when both arms have the same SD: ``2n - 2`` for equal arms."""
+    v_c, v_t = 1.0 / n_c, 1.0 / n_t
+    w_c, w_t = v_c / (v_c + v_t), v_t / (v_c + v_t)
+    return 1.0 / (w_c * w_c / (n_c - 1.0) + w_t * w_t / (n_t - 1.0))
+
+
+def welch_power_means(n_c: float, n_t: float, z_delta: float, alpha_adj: float) -> float:
+    """Power of the two-sided Welch t-test ``analyze --method fixed`` runs on means.
+
+    ``z_delta`` is the difference in means in units of the SD both arms are assumed to share.
+    The statistic is noncentral t at the Welch-Satterthwaite df of those arm sizes (#651).
+    """
+    df = _welch_df_equal_sd(n_c, n_t)
+    crit = student_t_ppf(1.0 - alpha_adj / 2.0, df)
+    ncp = abs(z_delta) / math.sqrt(1.0 / n_c + 1.0 / n_t)
+    return noncentral_t_two_sided_power(crit, df, ncp)
+
+
+def _smallest_reaching(reaches: Callable[[float], bool], start: float, *, integer: bool) -> float:
+    """Smallest size from ``start`` up for which ``reaches`` holds; ``reaches`` rises with size.
+
+    ``start`` is the normal-reference size, which never reaches more power than Welch's t, so
+    the search only goes up: it gallops by doubling steps, then bisects.
+    """
+    if reaches(start):
+        return start
+    lo, step = start, 1.0
+    hi = start + step
+    while not reaches(hi):
+        lo, step = hi, 2.0 * step
+        hi = start + step
+    if integer:
+        while hi - lo > 1:
+            mid = math.floor((lo + hi) / 2)
+            lo, hi = (lo, mid) if reaches(mid) else (mid, hi)
+        return hi
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if not lo < mid < hi:
+            break
+        lo, hi = (lo, mid) if reaches(mid) else (mid, hi)
+    return hi
 
 
 def _validate_baseline_rate(baseline_rate: float) -> None:
@@ -1148,10 +1194,15 @@ def fixed_horizon_duration_arpu(
     cuped_r_squared: float = 0.0,
     absolute_mde: float | None = None,
     cluster_design: ClusterDesign | None = None,
+    *,
+    welch: bool = True,
 ) -> DurationPlan:
-    """Two-sided two-sample z sample size for ARPU, Bonferroni-adjusted for A/B/n.
+    """Two-sided two-sample sample size for ARPU, Bonferroni-adjusted for A/B/n.
 
-    Only valid if you look at the data once, at the planned end date.
+    Only valid if you look at the data once, at the planned end date. The size is for
+    Welch's t-test, which ``analyze --method fixed`` runs on means, with both arms assumed to
+    share the baseline SD. ``welch=False``, and a cluster design (analysed as a ratio metric),
+    plan the z-test instead; group-sequential looks use z.
     """
     _validate_common(daily_total_traffic, n_variants, alpha, power)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
@@ -1165,9 +1216,19 @@ def fixed_horizon_duration_arpu(
 
     z_alpha = _z(1 - alpha_adj / 2)
     z_beta = _z(power)
+    use_t = welch and cluster_design is None
+    z_delta = delta / sd_eff
     if proportions is None:
         # At least 2 users, like the sequential search: a huge standardised effect gave 0.
         n_per_variant = max(2, int(math.ceil(2.0 * ((z_alpha + z_beta) * sd_eff / delta) ** 2)))
+        if use_t:
+            n_per_variant = int(
+                _smallest_reaching(
+                    lambda n: welch_power_means(n, n, z_delta, alpha_adj) >= power,
+                    n_per_variant,
+                    integer=True,
+                )
+            )
         n_by_variant = [n_per_variant] * n_variants
         n_total = n_per_variant * n_variants
         estimated_days = n_per_variant / (daily_total_traffic / n_variants)
@@ -1175,7 +1236,23 @@ def fixed_horizon_duration_arpu(
         p_c = proportions[0]
         base = ((z_alpha + z_beta) * sd_eff / delta) ** 2
         n_total_required = max(base * (1.0 / p_c + 1.0 / p_j) for p_j in proportions[1:])
+        if use_t:
+
+            def reaches(n_total: float) -> bool:
+                n_c = max(2.0, n_total * p_c)
+                return all(
+                    welch_power_means(n_c, max(2.0, n_total * p_j), z_delta, alpha_adj) >= power
+                    for p_j in proportions[1:]
+                )
+
+            n_total_required = _smallest_reaching(reaches, n_total_required, integer=False)
         n_by_variant = allocate_split(n_total_required, proportions)
+        while use_t and not all(
+            welch_power_means(n_by_variant[0], n_j, z_delta, alpha_adj) >= power
+            for n_j in n_by_variant[1:]
+        ):
+            # Welch's df can fall as one arm grows, so rounding an arm up may not add power.
+            n_by_variant = allocate_split(sum(n_by_variant) + 1, proportions)
         n_total = sum(n_by_variant)
         n_per_variant = n_by_variant[0]
         estimated_days = n_total / daily_total_traffic
@@ -1301,6 +1378,8 @@ def sequential_duration_arpu(
         cuped_r_squared=r2,
         absolute_mde=absolute_mde,
         cluster_design=cluster_design,
+        # The mSPRT is a z-type test; its inflation is quoted against the fixed z-test.
+        welch=False,
     )
     inflation = (
         n_per_variant / max(fixed.n_per_variant or 1, 1)
