@@ -1704,6 +1704,14 @@ def _fmt_lift_interval(lo: float | None, hi: float | None, metric: str) -> str:
     return f"[{_fmt_float(lo)}, {_fmt_float(hi)}]"
 
 
+def _excluded_strata_note(names: list[str]) -> str:
+    """Suffix naming the strata Cochran's Q left out, or nothing when it used them all."""
+    if not names:
+        return ""
+    quoted = ", ".join(f"`{n}`" for n in names)
+    return f" (leaves out {quoted}: zero or non-estimable effect variance)"
+
+
 def _stratified_lines(result: AnalysisResult) -> list[str]:
     strat = result.stratified
     if strat is None:
@@ -1812,8 +1820,14 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
                 f"- Omnibus heterogeneity (Cochran's Q) for `{inter.treatment}` vs `{inter.control}`: "
                 f"Q={_fmt_float(inter.omnibus_q, 4)}, df={inter.omnibus_df}, "
                 f"p={_fmt_float(inter.omnibus_p_value, 6)}, significant=`{inter.omnibus_significant}`"
+                + _excluded_strata_note(inter.omnibus_excluded_strata)
             )
-    if any(inter.omnibus_q is not None for inter in strat.interactions):
+        elif inter.null_reason:
+            lines.append(
+                f"- Omnibus heterogeneity (Cochran's Q) for `{inter.treatment}` vs `{inter.control}`: "
+                f"not tested: {inter.null_reason}"
+            )
+    if any(inter.omnibus_q is not None or inter.null_reason for inter in strat.interactions):
         lines.append("")
 
     if method == "bayesian":

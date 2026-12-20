@@ -139,12 +139,19 @@ def _stratified_control_is_zero(
     return abs(control_rate) <= weighted_bound
 
 
+def _untestable_subject(names: list[str]) -> str:
+    """``stratum 'a' has`` / ``strata 'a' and 'b' have`` / ``strata 'a', 'b' and 'c' have``."""
+    quoted = [repr(n) for n in names]
+    if len(quoted) == 1:
+        return f"stratum {quoted[0]} has"
+    return f"strata {', '.join(quoted[:-1])} and {quoted[-1]} have"
+
+
 def _untested_contrast(
     strata: list[StratumInput], lifts: list[float], untestable: set[int], a: int, b: int
 ) -> InteractionContrast:
     """A contrast left untested because a stratum's effect variance is zero or not estimable."""
-    names = [repr(strata[s].name) for s in (a, b) if s in untestable]
-    subject = f"stratum {names[0]} has" if len(names) == 1 else f"strata {' and '.join(names)} have"
+    subject = _untestable_subject([strata[s].name for s in (a, b) if s in untestable])
     return InteractionContrast(
         stratum_a=strata[a].name,
         stratum_b=strata[b].name,
@@ -630,7 +637,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         variances = [c_moments[s][1] + t_moments[s][t_idx][1] for s in range(n_strata)]
         # A zero plug-in effect variance, or an ARPU arm under two units, leaves a stratum's
         # lift with no usable SE: a contrast against it would carry only the other stratum's
-        # SE. Such contrasts go untested, as omnibus_q does. Some lifts never collapse:
+        # SE. Such contrasts go untested, and omnibus_q leaves the stratum out. Some never collapse:
         # sequential conversion SEs are smoothed, Bayesian conversion uses Beta posteriors,
         # and a custom NIG prior has beta0 > 0, so the posterior of an ARPU mean stays spread
         # even when the data are constant. The default NIG prior scales beta0 by the sample
@@ -660,12 +667,20 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         omnibus_p: float | None = None
         omnibus_sig: bool | None = None
 
+        omnibus_excluded: list[str] = []
+        omnibus_reason: str | None = None
+
         if inp.method == "fixed":
-            if metric != "arpu" or all(
-                c_moments[s][2] >= 2 and t_moments[s][t_idx][2] >= 2 for s in range(n_strata)
-            ):
-                omnibus_q, omnibus_df, omnibus_p, omnibus_sig = _cochran_q_test(
-                    lifts, variances, alpha_comp
+            # Q runs over the strata the pairwise contrasts can test, with df = testable - 1.
+            testable = [s for s in range(n_strata) if s not in untestable]
+            omnibus_excluded = [inp.strata[s].name for s in sorted(untestable)]
+            omnibus_q, omnibus_df, omnibus_p, omnibus_sig = _cochran_q_test(
+                [lifts[s] for s in testable], [variances[s] for s in testable], alpha_comp
+            )
+            if len(testable) < 2:
+                omnibus_reason = (
+                    f"{_untestable_subject(omnibus_excluded)} zero or non-estimable effect "
+                    "variance, leaving fewer than 2 testable strata, so omnibus_q is not tested"
                 )
             z_pair = NormalDist().inv_cdf(1.0 - alpha_pair / 2.0)
             raw_ps: list[float] = []
@@ -835,6 +850,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 omnibus_p_value=omnibus_p,
                 omnibus_significant=omnibus_sig,
                 contrasts=contrasts,
+                omnibus_excluded_strata=omnibus_excluded,
+                null_reason=omnibus_reason,
             )
         )
 

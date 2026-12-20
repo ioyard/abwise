@@ -470,6 +470,10 @@ class InteractionResult:
     omnibus_p_value: float | None = None
     omnibus_significant: bool | None = None
     contrasts: list[InteractionContrast] = field(default_factory=list)
+    # Strata the fixed-mode omnibus Q leaves out because their effect variance is zero or
+    # not estimable, the rule InteractionContrast.null_reason uses.
+    omnibus_excluded_strata: list[str] = field(default_factory=list)
+    null_reason: str | None = None
 
 
 @dataclass
