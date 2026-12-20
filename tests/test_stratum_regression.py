@@ -158,3 +158,123 @@ def test_report_counts_the_per_stratum_tests(tmp_path: Path) -> None:
     assert "across treatments only" in tests_line
     assert f"`{LEVEL:g}`" in tests_line
     assert "`ios` for `treatment`" in report
+
+
+# --- decision_policy.must_not_break_strata: the opt-in gate --------------------------------
+
+
+def _payload(strata: dict[str, dict[str, tuple[int, int]]], policy: dict | None) -> dict:
+    """``strata`` maps stratum -> arm -> (visitors, conversions); the first arm is control."""
+    payload: dict = {
+        "strata": [
+            {
+                "name": name,
+                "variants": [
+                    {"name": arm, "visitors": n, "conversions": x, "is_control": i == 0}
+                    for i, (arm, (n, x)) in enumerate(arms.items())
+                ],
+            }
+            for name, arms in strata.items()
+        ]
+    }
+    if policy is not None:
+        payload["decision_policy"] = policy
+    return payload
+
+
+def _repro_payload(policy: dict | None) -> dict:
+    return _payload(
+        {
+            "android": {"control": ANDROID[:2], "treatment": ANDROID[2:]},
+            "ios": {"control": IOS_HARMED[:2], "treatment": IOS_HARMED[2:]},
+        },
+        policy,
+    )
+
+
+def _analyze_json(tmp_path: Path, payload: dict, method: str = "fixed", exit_code: int = 0):
+    path = tmp_path / "in.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return _analyze(str(path), "--method", method, exit_code=exit_code)
+
+
+@pytest.mark.parametrize("method", ["fixed", "bayesian"])
+def test_gate_on_the_harmed_stratum_blocks_shipping(tmp_path: Path, method: str) -> None:
+    out = _analyze_json(tmp_path, _repro_payload({"must_not_break_strata": ["ios"]}), method)
+    validate_json_schema(out, get_schema("analyze-output"))
+
+    rec = out["recommendation"]
+    assert rec["action"] == "do_not_ship"
+    assert "must_not_break_strata" in rec["rationale"]
+    assert "'ios'" in rec["rationale"]
+    assert "guardrail" not in rec["rationale"]
+    assert "guardrail_failure" not in rec["risk_flags"]
+    assert out["analysis_settings"]["decision_policy"]["must_not_break_strata"] == ["ios"]
+
+
+def test_gate_on_an_unharmed_stratum_still_ships(tmp_path: Path) -> None:
+    out = _analyze_json(tmp_path, _repro_payload({"must_not_break_strata": ["android"]}))
+
+    assert out["recommendation"]["action"] == "ship_treatment"
+    assert "Excluded" not in out["recommendation"]["rationale"]
+
+
+def test_gate_excludes_only_the_treatment_that_broke_the_stratum(tmp_path: Path) -> None:
+    """B wins pooled but harms ios; A helps everywhere. The gate ships A instead."""
+    strata = {
+        "android": {"control": (60000, 3000), "A": (60000, 3420), "B": (60000, 3700)},
+        "ios": {"control": (20000, 1400), "A": (20000, 1460), "B": (20000, 1240)},
+    }
+    ungated = _analyze_json(tmp_path, _payload(strata, {"enabled": True}))
+    assert ungated["recommendation"]["action"] == "ship_B"
+
+    out = _analyze_json(tmp_path, _payload(strata, {"must_not_break_strata": ["ios"]}))
+    assert out["stratified"]["regressions"] == [{"stratum": "ios", "treatment": "B"}]
+    rec = out["recommendation"]
+    assert rec["action"] == "ship_A"
+    assert "Excluded due to a stratum regression" in rec["rationale"]
+    assert "guardrail" not in rec["rationale"]
+    assert "'ios' regressed significantly for B" in rec["rationale"]
+
+
+def test_gate_from_project_config_applies_to_fixed(tmp_path: Path, monkeypatch) -> None:
+    """[tool.abwise.decision_policy] keeps must_not_break_strata for non-Bayesian methods."""
+    _csv(tmp_path / "in.csv", ANDROID, IOS_HARMED)
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.abwise.decision_policy]\nmust_not_break_strata = ["ios"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    out = _stratified(Path("in.csv"), "fixed")
+
+    assert out["recommendation"]["action"] == "do_not_ship"
+    assert out["analysis_settings"]["decision_policy"]["must_not_break_strata"] == ["ios"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["ios", ["ios", "ios"], [""], ["  "], [1], {"ios": True}],
+    ids=["string", "duplicate", "empty", "blank", "not-a-string", "object"],
+)
+def test_malformed_must_not_break_strata_is_rejected(tmp_path: Path, value) -> None:
+    sibling = _analyze_json(tmp_path, _repro_payload({"enabled": "yes"}), exit_code=1)
+    assert "decision_policy" in sibling["stderr"]
+
+    out = _analyze_json(tmp_path, _repro_payload({"must_not_break_strata": value}), exit_code=1)
+    assert "must_not_break_strata" in out["stderr"]
+
+
+def test_unknown_stratum_is_rejected(tmp_path: Path) -> None:
+    out = _analyze_json(tmp_path, _repro_payload({"must_not_break_strata": ["web"]}), exit_code=1)
+    assert "'web'" in out["stderr"]
+
+
+def test_must_not_break_strata_needs_strata(tmp_path: Path) -> None:
+    payload = {
+        "variants": [
+            {"name": "control", "visitors": 1000, "conversions": 50, "is_control": True},
+            {"name": "treatment", "visitors": 1000, "conversions": 60},
+        ],
+        "decision_policy": {"must_not_break_strata": ["ios"]},
+    }
+    out = _analyze_json(tmp_path, payload, exit_code=1)
+    assert "must_not_break_strata" in out["stderr"]

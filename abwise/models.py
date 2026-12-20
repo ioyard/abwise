@@ -103,6 +103,8 @@ class DecisionPolicy:
     enabled: bool = False
     thresholds: DecisionThresholds | None = None
     source: str = "none"
+    # Strata where a significant regression excludes the treatment from shipping.
+    must_not_break_strata: tuple[str, ...] = ()
 
 
 @dataclass

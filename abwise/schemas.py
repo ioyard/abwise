@@ -1330,6 +1330,16 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 ),
                 "properties": {
                     "enabled": {"type": "boolean", "default": True},
+                    "must_not_break_strata": {
+                        "type": ["array", "null"],
+                        "items": {"type": "string", "minLength": 1},
+                        "uniqueItems": True,
+                        "description": (
+                            "Strata of the input that must not regress: a treatment whose lift "
+                            "is significantly negative in one of them (stratified.regressions) "
+                            "is excluded from shipping. Needs stratified input; any method."
+                        ),
+                    },
                     "bayes_prob_beats_control": {
                         "type": ["number", "null"],
                         "exclusiveMinimum": 0,
@@ -1919,6 +1929,14 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "properties": {
                             "enabled": {"type": "boolean"},
                             "source": {"type": "string", "enum": ["none", "decision_policy"]},
+                            "must_not_break_strata": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": (
+                                    "Strata whose significant regression excludes a treatment "
+                                    "from shipping ([] when none are named)."
+                                ),
+                            },
                             "thresholds": {
                                 "anyOf": [
                                     {
@@ -1962,7 +1980,12 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 ]
                             },
                         },
-                        "required": ["enabled", "source", "thresholds"],
+                        "required": [
+                            "enabled",
+                            "source",
+                            "thresholds",
+                            "must_not_break_strata",
+                        ],
                     },
                     "input_interpretation": {
                         "type": "object",

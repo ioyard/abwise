@@ -1360,9 +1360,44 @@ def _recommend(
             risk_flags=["guardrail_failure"],
         )
 
-    eligible = [c for c in comparisons if c.treatment not in blocked_variants]
+    # A significant regression in a stratum the caller named blocks the treatment, as a
+    # failed per-variant guardrail does; _stratum_regression_note names the strata.
+    guarded = set(inp.decision_policy.must_not_break_strata)
+    broke = {
+        r.treatment for r in (stratified.regressions if stratified else []) if r.stratum in guarded
+    }
+    eligible = [
+        c for c in comparisons if c.treatment not in blocked_variants and c.treatment not in broke
+    ]
     excluded = [c.treatment for c in comparisons if c.treatment in blocked_variants]
+    broke_note = (
+        " Excluded due to a stratum regression (decision_policy.must_not_break_strata): "
+        f"{', '.join(c.treatment for c in comparisons if c.treatment in broke)}."
+        if broke
+        else ""
+    )
 
+    if not eligible and broke:
+        # With guardrail failures too, say which treatment was blocked by which.
+        mixed = (
+            f" or failed a guardrail.{broke_note} Excluded due to guardrail failure: "
+            f"{', '.join(excluded)}."
+            if excluded
+            else "."
+        )
+        return Recommendation(
+            action="do_not_ship",
+            rationale=(
+                "No treatment can ship: each regressed in a stratum named in "
+                f"decision_policy.must_not_break_strata{mixed}"
+            ),
+            evidence=DecisionEvidence("rule", None),
+            next_best_action=(
+                "Keep the test running or roll back; find why the treatment harms the named "
+                "strata before re-testing."
+            ),
+            risk_flags=["guardrail_failure"] if excluded else [],
+        )
     if not eligible:
         return Recommendation(
             action="do_not_ship",
@@ -1377,7 +1412,7 @@ def _recommend(
 
     excluded_note = (
         f" Excluded due to guardrail failure: {', '.join(excluded)}." if excluded else ""
-    )
+    ) + broke_note
 
     # An ARPU arm with fewer than 2 visitors (or facing such a control) has no variance
     # estimate, so it neither decides nor blocks a decision in any method (issue #243).
