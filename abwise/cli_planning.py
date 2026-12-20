@@ -717,8 +717,12 @@ def duration(
                     sequential_tau=req.get("sequential_tau"),
                 )
             elif req["method"] in {"fixed", "group-sequential"}:
+                # Group-sequential looks use z, so the plan they scale is the z-test's.
                 plan = fixed_horizon_duration_arpu(
-                    **arpu_common, alpha=req["alpha"], power=req["power"]
+                    **arpu_common,
+                    alpha=req["alpha"],
+                    power=req["power"],
+                    welch=req["method"] == "fixed",
                 )
             else:
                 plan = bayesian_duration_arpu(

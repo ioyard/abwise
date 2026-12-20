@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 from click.testing import CliRunner
-from statsmodels.stats.power import NormalIndPower
+from scipy import stats
 
 from abwise.cli import cli
 from abwise.engine import msprt_statistic, sequential_conversion_se
@@ -25,6 +25,15 @@ from abwise.planning import (
     sequential_duration_conversion,
 )
 from abwise.power import power_analysis
+
+
+def _welch_power(d: float, n_c: float, n_t: float, alpha: float) -> float:
+    """SciPy's noncentral t power of Welch's test when both arms share one SD (#651)."""
+    v_c, v_t = 1.0 / n_c, 1.0 / n_t
+    df = (v_c + v_t) ** 2 / (v_c**2 / (n_c - 1) + v_t**2 / (n_t - 1))
+    crit = stats.t.ppf(1 - alpha / 2, df)
+    ncp = d / math.sqrt(v_c + v_t)
+    return float(stats.nct.sf(crit, df, ncp) + stats.nct.cdf(-crit, df, ncp))
 
 
 def _independent_fixed_two_proportion_n(
@@ -99,10 +108,11 @@ def test_fixed_conversion_90_10_ratio_and_independent_formula() -> None:
         (10.0, 20.0, 0.10, [0.6, 0.3, 0.1], 0.05, 0.85),
     ],
 )
-def test_arpu_fixed_matches_statsmodels_normal_ind_power(
+def test_arpu_fixed_split_is_the_smallest_reaching_welch_power(
     mean: float, sd: float, mde: float, split: list[float], alpha: float, power: float
 ) -> None:
-    """statsmodels NormalIndPower().solve_power(..., ratio=...) agrees with ARPU fixed n per arm."""
+    """Every treatment arm reaches the target under Welch's t at the arm sizes' df, and 1%
+    fewer users in every arm would not."""
     plan = fixed_horizon_duration_arpu(
         baseline_mean=mean,
         baseline_sd=sd,
@@ -119,28 +129,15 @@ def test_arpu_fixed_matches_statsmodels_normal_ind_power(
     assert plan.n_total == sum(plan.n_by_variant)
     assert plan.estimated_days == pytest.approx(plan.n_total / 50_000)
 
-    total_w = sum(split)
-    props = [w / total_w for w in split]
-    ratio_worst = min(props[1:]) / props[0]
-    delta = abs(mean * mde)
+    d = abs(mean * mde) / sd
     alpha_adj = alpha / (len(split) - 1)
-    n_control_sm = float(
-        NormalIndPower().solve_power(
-            effect_size=delta / sd,
-            alpha=alpha_adj,
-            power=power,
-            ratio=ratio_worst,
-            alternative="two-sided",
-        )
+    n_c = plan.n_by_variant[0]
+    achieved = min(_welch_power(d, n_c, n_t, alpha_adj) for n_t in plan.n_by_variant[1:])
+    assert achieved >= power - 1e-9
+    shrunk = min(
+        _welch_power(d, 0.99 * n_c, 0.99 * n_t, alpha_adj) for n_t in plan.n_by_variant[1:]
     )
-    n_worst_sm = n_control_sm * ratio_worst
-
-    # Every arm gets at least the statsmodels requirement; topping up the total so the
-    # smallest arm is covered can add a few users per arm, never more than one per variant.
-    slack = len(split) + 1
-    assert math.floor(n_control_sm) <= plan.n_by_variant[0] <= math.ceil(n_control_sm) + slack
-    worst = min(plan.n_by_variant[1:])
-    assert math.floor(n_worst_sm) <= worst <= math.ceil(n_worst_sm) + slack
+    assert shrunk < power
 
     # Check exact 25/9 = 2.778x scaling for 90/10 vs 50/50.
     if split == [0.9, 0.1]:
@@ -247,8 +244,8 @@ def test_no_split_output_is_unchanged() -> None:
     assert pwr_per.n_total == 20_000
 
 
-def test_power_with_split_matches_statsmodels() -> None:
-    """Power with an unequal split matches statsmodels for ARPU."""
+def test_power_with_split_matches_scipy_welch() -> None:
+    """Power with an unequal split is Welch's at the Welch-Satterthwaite df, for ARPU."""
     res_arpu = power_analysis(
         metric="arpu",
         method="fixed",
@@ -259,8 +256,7 @@ def test_power_with_split_matches_statsmodels() -> None:
         baseline_sd=100.0,
     )
     assert res_arpu.n_by_variant == [9_000, 1_000]
-    expected = NormalIndPower().power(effect_size=0.1, nobs1=9_000, alpha=0.05, ratio=1 / 9)
-    assert res_arpu.power == pytest.approx(expected, abs=1e-9)
+    assert res_arpu.power == pytest.approx(_welch_power(0.1, 9_000, 1_000, 0.05), abs=1e-9)
 
 
 # Three arms, so every planner's per-comparison (Bonferroni) alpha is exercised too.

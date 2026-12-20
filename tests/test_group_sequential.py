@@ -729,11 +729,16 @@ def test_duration_inflates_the_fixed_horizon_size(spending: str, inflation: floa
 
 def test_arpu_duration_is_r_times_the_fixed_one() -> None:
     args = ["--metric", "arpu", "--baseline-mean", "12.5", "--baseline-sd", "25"]
-    fixed = plan_arpu(*args, "--method", "fixed")
     out = plan_arpu(*args, "--method", "group-sequential")
+    z = NormalDist().inv_cdf(0.975) + NormalDist().inv_cdf(0.8)
     drift = drift_for_power(EQUAL_5, boundaries(EQUAL_5, 0.05, "obrien-fleming")[0], 0.8)
-    r = (drift / (NormalDist().inv_cdf(0.975) + NormalDist().inv_cdf(0.8))) ** 2
-    assert out["n_per_variant"] == math.ceil(r * fixed["n_per_variant"])
+    r = (drift / z) ** 2
+    # The looks use z, so the fixed size R scales is the z-test's, not the Welch t plan
+    # `duration --method fixed` gives (#651).
+    z_fixed = math.ceil(2.0 * (z * 25.0 / (12.5 * 0.05)) ** 2)
+    assert out["diagnostics"]["fixed_horizon_n_per_variant"] == z_fixed
+    assert plan_arpu(*args, "--method", "fixed")["n_per_variant"] == z_fixed + 1
+    assert out["n_per_variant"] == math.ceil(r * z_fixed)
 
 
 def plan_arpu(*extra: str) -> dict:

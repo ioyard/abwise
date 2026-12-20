@@ -38,6 +38,7 @@ from .planning import (
     implied_relative_mde,
     reject_zero_baseline_default_tau,
     validate_sequential_tau,
+    welch_power_means,
 )
 from .stats import check_alpha_floor, default_sequential_tau
 
@@ -281,8 +282,12 @@ def power_analysis(
             # overflow (#160: a mean of 1e160 used to give power NaN).
             z_delta = delta / sd_eff
             if method == "fixed":
+                # analyze runs Welch's t on means; a clustered test is a ratio metric (z).
                 achieved = min(
-                    _fixed_power_means(n_c, n_t, z_delta, 1.0, alpha_adj) for n_t in treatment_ns
+                    _fixed_power_means(n_c, n_t, z_delta, 1.0, alpha_adj)
+                    if cluster_design is not None
+                    else welch_power_means(n_c, n_t, z_delta, alpha_adj)
+                    for n_t in treatment_ns
                 )
                 return achieved, delta
             achieved = min(

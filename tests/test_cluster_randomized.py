@@ -279,9 +279,19 @@ def test_sequential_duration_round_trips_through_power_with_clusters() -> None:
 
 def test_no_design_effect_leaves_arpu_plans_unchanged() -> None:
     unit = ClusterDesign(0.0, 1.0)
-    for planner in (fixed_horizon_duration_arpu, sequential_duration_arpu):
-        base = planner(10.0, 0.05, 50_000, baseline_sd=20.0)
-        same = planner(10.0, 0.05, 50_000, baseline_sd=20.0, cluster_design=unit)
+    # A clustered test is analysed as a ratio metric with a z-test, so the fixed plan it
+    # matches is the z-test's (welch=False), not the Welch t plan of unclustered means (#651).
+    args = (10.0, 0.05, 50_000)
+    for base, same in (
+        (
+            fixed_horizon_duration_arpu(*args, baseline_sd=20.0, welch=False),
+            fixed_horizon_duration_arpu(*args, baseline_sd=20.0, cluster_design=unit),
+        ),
+        (
+            sequential_duration_arpu(*args, baseline_sd=20.0),
+            sequential_duration_arpu(*args, baseline_sd=20.0, cluster_design=unit),
+        ),
+    ):
         assert (same.n_by_variant, same.diagnostics) == (base.n_by_variant, base.diagnostics)
         assert base.clustering is None and same.clustering is not None
 
