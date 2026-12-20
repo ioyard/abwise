@@ -129,15 +129,21 @@ def wilson_interval(successes: int, trials: int) -> tuple[float, float]:
 def ks_below_uniform(p_values: np.ndarray) -> tuple[float, float]:
     """One-sided Kolmogorov-Smirnov test that p-values are no smaller than Uniform(0, 1).
 
-    Returns ``D+ = max(F_n(u) - u)`` and its p-value by the Maag & Dicaire (1971)
+    Returns ``D+ = max(r_i / n - p_(i))`` and its p-value by the Maag & Dicaire (1971)
     approximation ``exp(-(6 n D+ + 1)^2 / (18 n))``. One-sided, because only p-values that
-    are too small produce false positives. Valid but discrete or conservative p-values (exact
-    conversion counts, always-valid p-values) have ``P(p <= u) <= u``, so the test keeps its
-    false-rejection probability at or below its level for them.
+    are too small produce false positives. ``r_i`` is the rank of ``p_(i)``, with tied values
+    sharing their mid-rank, so for distinct p-values this is ``max(F_n(u) - u)``. A test on
+    counts (conversions) has p-values on a grid of atoms, and a calibrated one without a
+    continuity correction puts ``P(p <= u)`` about half an atom above ``u`` at each atom and
+    its mid-distribution ``P(p < u) + P(p = u) / 2`` on ``u``. With ``F_n(u)`` in place of
+    mid-ranks, enough resamples would flag it every time (#574). Conservative p-values
+    (always-valid ones) sit above uniform and are not flagged.
     """
     x = np.sort(np.asarray(p_values, dtype=float))
     n = x.size
-    d = max(0.0, float(np.max(np.arange(1, n + 1) / n - x)))
+    values, first, counts = np.unique(x, return_index=True, return_counts=True)
+    mid_ranks = first + (counts + 1) / 2
+    d = max(0.0, float(np.max(mid_ranks / n - values)))
     return d, min(1.0, math.exp(-((6.0 * n * d + 1.0) ** 2) / (18.0 * n)))
 
 
