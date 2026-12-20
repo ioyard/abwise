@@ -2073,7 +2073,7 @@ def render_did_report(result: dict[str, Any]) -> str:
         "## Pre-Trend Check",
         f"- Status: `{pre_trend['status']}`",
         f"- Pre-periods: {'n/a' if n_pre is None else n_pre}",
-        f"- Slope difference (per period): {_fmt_did(pre_trend['slope_difference'])}",
+        f"- Slope difference (per average pre-period step): {_fmt_did(pre_trend['slope_difference'])}",
         f"- Slope p-value: {_fmt_did(pre_trend['slope_p_value'])}",
         f"- Joint p-value: {_fmt_did(pre_trend['joint_p_value'])}",
         f"- Adjusted p-value: {_fmt_did(pre_trend['p_value'])}",

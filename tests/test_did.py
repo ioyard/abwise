@@ -220,6 +220,58 @@ def test_pre_trend_slope_uses_the_spacing_of_uneven_pre_periods(labels):
     assert report["slope_p_value"] == pytest.approx(expected, rel=1e-9)
 
 
+def _days(first: str, n: int, fmt: str) -> list[str]:
+    from datetime import date, timedelta
+
+    start = date.fromisoformat(first)
+    return [(start + timedelta(days=k)).strftime(fmt) for k in range(n)]
+
+
+@pytest.mark.parametrize(
+    "first", ["2026-01-27", "2024-02-25", "2026-12-27"], ids=["month-end", "leap-day", "year-end"]
+)
+def test_yyyymmdd_labels_are_read_as_dates(first):
+    """#589: 20260131 -> 20260201 is one day, as 2026-01-31 -> 2026-02-01 is, not 70."""
+    panel = _geo(np.random.default_rng(2), trend=1.0)
+    iso = analyze_panel(_relabel(panel, _days(first, 10, "%Y-%m-%d")))
+    compact = analyze_panel(_relabel(panel, _days(first, 10, "%Y%m%d")))
+    assert compact["pre_trend"] == iso["pre_trend"] == analyze_panel(panel)["pre_trend"]
+    assert compact["panel"]["first_period"] == first.replace("-", "")
+
+
+@pytest.mark.parametrize(
+    "spell",
+    [
+        lambda labels: [labels[0][:6] + "00", *labels[1:]],  # 20260100 is no date
+        lambda labels: ["0" + labels[0], *labels[1:]],  # one label has 9 digits
+        lambda labels: [f"{label}.0" for label in labels],  # not 8 digits as written
+    ],
+    ids=["invalid-date", "nine-digits", "decimal-point"],
+)
+def test_numeric_labels_that_are_not_all_yyyymmdd_dates_stay_numbers(spell):
+    """#754 keys numeric periods on their exact value; that holds unless all are dates."""
+    panel = _geo(np.random.default_rng(2), trend=1.0)
+    days = _days("2026-01-27", 10, "%Y%m%d")  # 20260131 -> 20260201 crosses a month end
+    labels = spell(days)
+    # The same numbers less 20,000,000: six digits, so certainly read as plain numbers.
+    numbers = [str(int(float(label)) - 20_000_000) for label in labels]
+    assert (
+        analyze_panel(_relabel(panel, labels))["pre_trend"]
+        == (analyze_panel(_relabel(panel, numbers))["pre_trend"])
+    )
+    assert (
+        analyze_panel(_relabel(panel, numbers))["pre_trend"]
+        != (analyze_panel(_relabel(panel, days))["pre_trend"])
+    )
+
+
+def test_report_names_the_slope_unit_as_the_average_pre_period_step():
+    """#589: the slope is per average pre-period step, which is per period only when even."""
+    report = render_did_report(analyze_panel(_geo(np.random.default_rng(2), trend=1.0)))
+    assert "Slope difference (per average pre-period step):" in report
+    assert "(per period)" not in report
+
+
 @pytest.mark.parametrize(
     "scaled",
     [lambda v: f"{v}e-320", lambda v: f"{v - 6}e307"],
