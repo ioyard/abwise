@@ -1236,6 +1236,14 @@ def render(data: dict[str, Any]) -> str:
         "is called non-inferior at most 2.5% of the time (`alpha / 2`, one treatment). It "
         "rests on the same large-sample interval as the fixed rows above.",
         "",
+        "`abwise did` is not simulated on this page, but its p-value and interval hold for one "
+        "analysis at an end date fixed in advance, so decide that date before launch and treat "
+        "interim runs as descriptive. In a separate one-off simulation of 1,000 geo tests with "
+        "no true effect ([#607](https://github.com/ioyard/abwise/issues/607)), which this page "
+        "does not regenerate, one planned analysis gave 4.7% false positives at alpha 0.05 "
+        "(Monte Carlo SE 0.7%) and stopping at the first significant of 6 weekly runs gave "
+        "12.7% (SE 1.1%).",
+        "",
     ]
     if approximate:
         lines += [
