@@ -279,9 +279,18 @@ class RatioComponentLift:
 
 
 @dataclass
+class RatioDenominatorLift(RatioComponentLift):
+    """The denominator side, with each arm's Kish effective number of rows (clusters)."""
+
+    # (sum d)^2 / sum d^2 over the arm's row denominators d; few_clusters below 20.
+    control_effective_clusters: float
+    treatment_effective_clusters: float
+
+
+@dataclass
 class RatioComponents:
     numerator: RatioComponentLift
-    denominator: RatioComponentLift
+    denominator: RatioDenominatorLift
 
 
 @dataclass

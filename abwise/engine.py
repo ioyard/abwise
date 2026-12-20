@@ -83,6 +83,7 @@ from .stats import (
     compute_cuped_adjustment,
     compute_multivariate_cuped_adjustment,
     compute_row_level_cuped,
+    has_few_clusters,
     interval_level,
     validate_covariate_names,
 )
@@ -368,6 +369,8 @@ def _validate_analysis_input(
         and any(v.visitors < 2 for v in (control, *treatments))
     ):
         risk_flags.append("insufficient_arpu_variance")
+    if inp.primary_metric == "ratio" and has_few_clusters(inp.variants):
+        risk_flags.append("few_clusters")
     if inp.method == "fixed" and inp.look_id is not None:
         risk_flags.append("fixed_horizon_peeking")
     if _is_repeated_bayesian_look(inp, history):
@@ -618,6 +621,9 @@ def _analyze(
         and any(v.visitors < 2 for v in (control, *treatments))
     ):
         data_risk_flags.append("insufficient_arpu_variance")
+
+    if inp.primary_metric == "ratio" and has_few_clusters(inp.variants):
+        data_risk_flags.append("few_clusters")
 
     if inp.method == "fixed" and inp.look_id is not None:
         data_risk_flags.append("fixed_horizon_peeking")

@@ -1006,6 +1006,11 @@ def _comparison_lines(
                 f"{_fmt_float(side.absolute_lift)}, SE {_fmt_float(side.standard_error)}; "
                 f"{_fmt_pct(side.relative_lift)} relative)"
             )
+        den = comp.ratio_components.denominator
+        lines.append(
+            f"  - Effective clusters: {_fmt_float(den.control_effective_clusters, 1)} control, "
+            f"{_fmt_float(den.treatment_effective_clusters, 1)} treatment"
+        )
     if method == "bayesian":
         credible = f"{level} credible interval" + (
             " under the custom prior" if custom_prior else ""
