@@ -155,7 +155,7 @@ def test_report_counts_the_per_stratum_tests(tmp_path: Path) -> None:
     assert "none needed (1 comparison)" not in report
     tests_line = next(line for line in report.splitlines() if "Per-stratum tests" in line)
     assert "2 (2 strata × 1 treatment)" in tests_line
-    assert "across treatments only" in tests_line
+    assert "not corrected across strata" in tests_line
     assert f"`{LEVEL:g}`" in tests_line
     assert "`ios` for `treatment`" in report
 
@@ -278,3 +278,67 @@ def test_must_not_break_strata_needs_strata(tmp_path: Path) -> None:
     }
     out = _analyze_json(tmp_path, payload, exit_code=1)
     assert "must_not_break_strata" in out["stderr"]
+
+
+# --- review follow-ups: treatments in the Bayesian rule, and the report's wording ----------
+
+IOS_BETWEEN = (20000, 1400, 20000, 1280)  # P(beats) between alpha / (2S * 3) and alpha / (2S)
+
+
+def _three_arm_payload(ios_harmed_arm: tuple[int, int]) -> dict:
+    return _payload(
+        {
+            "android": {
+                "control": (60000, 3000),
+                "a": (60000, 3000),
+                "b": (60000, 3000),
+                "c": (60000, 3000),
+            },
+            "ios": {
+                "control": (20000, 1400),
+                "a": ios_harmed_arm,
+                "b": (20000, 1400),
+                "c": (20000, 1400),
+            },
+        },
+        None,
+    )
+
+
+def test_bayesian_rule_is_corrected_across_treatments(tmp_path: Path) -> None:
+    """With 3 treatments the cutoff is alpha / (2S * 3), so a P that one treatment would flag does not."""
+    prob = _prob_beats_control(*IOS_BETWEEN)
+    assert LEVEL / (2 * 3) < prob < LEVEL / 2
+    three = _analyze_json(tmp_path, _three_arm_payload(IOS_BETWEEN[2:]), "bayesian")
+    assert three["stratified"]["regressions"] == []
+
+    one = _stratified(_csv(tmp_path / "in.csv", ANDROID, IOS_BETWEEN), "bayesian")
+    assert one["stratified"]["regressions"] == [{"stratum": "ios", "treatment": "treatment"}]
+
+
+def _report(tmp_path: Path, payload: dict, *args: str) -> str:
+    path = tmp_path / "in.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    run = CliRunner().invoke(cli, ["analyze", str(path), *args, "--text"])
+    assert run.exit_code == 0, run.output
+    return run.stdout
+
+
+def test_report_does_not_claim_a_correction_that_did_not_run(tmp_path: Path) -> None:
+    report = _report(
+        tmp_path, _three_arm_payload((20000, 1240)), "--method", "fixed", "--correction", "none"
+    )
+    line = next(x for x in report.splitlines() if "Per-stratum tests" in x)
+    assert "6 (2 strata × 3 treatments)" in line
+    assert "not corrected" in line
+    assert "across treatments only" not in line
+
+
+def test_bayesian_report_states_one_cutoff(tmp_path: Path) -> None:
+    report = _report(tmp_path, _three_arm_payload((20000, 1150)), "--method", "bayesian")
+    cutoff = f"`{LEVEL / (2 * 3):g}`"
+    settings = next(x for x in report.splitlines() if "Per-stratum tests" in x)
+    section = next(x for x in report.splitlines() if x.startswith("Significant regressions"))
+    assert cutoff in settings
+    assert cutoff in section
+    assert f"`{LEVEL:g}`" not in section

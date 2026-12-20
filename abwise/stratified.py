@@ -201,18 +201,19 @@ def _cochran_q_test(
     return float(q_stat), df, float(p_val), bool(p_val <= alpha)
 
 
-def _regressed(comp: ComparisonResult, method: str, level: float) -> bool:
+def _regressed(comp: ComparisonResult, method: str, level: float, n_treatments: int) -> bool:
     """A significantly negative per-stratum lift at ``level`` (two-sided).
 
     Negative means harm: the primary metric has no direction, so higher is taken as better.
-    Frequentist p-values are already adjusted across treatments; the Bayesian rule is the
-    two-sided analogue of a p-value, as in the A/A check.
+    Frequentist p-values are already adjusted across treatments. Bayesian probabilities are
+    not, so the rule is Bonferroni over treatments on the two-sided analogue of a p-value
+    used by the A/A check.
     """
     if comp.absolute_lift >= 0.0:
         return False
     if method == "bayesian":
         prob = comp.probability_beats_control
-        return prob is not None and prob <= level / 2.0
+        return prob is not None and prob <= level / (2.0 * n_treatments)
     return comp.p_value is not None and comp.p_value <= level
 
 
@@ -355,7 +356,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         StratumRegression(stratum=s.name, treatment=c.treatment)
         for s in stratum_results
         for c in s.comparisons
-        if _regressed(c, inp.method, regression_test_level)
+        if _regressed(c, inp.method, regression_test_level, n_treatments)
     ]
     if regressions:
         risk_flags.append("stratum_regression_detected")

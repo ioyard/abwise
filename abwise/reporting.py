@@ -1191,6 +1191,19 @@ def _multiple_comparisons_line(mc: dict, *, stratified: bool = False) -> str:
     )
 
 
+def _stratum_regression_rule(result: AnalysisResult) -> str:
+    """The cutoff a stratum regression needs, in the method's own evidence."""
+    strat = result.stratified
+    assert strat is not None
+    n_strata = len(strat.strata)
+    n_treatments = len(strat.overall)
+    level = strat.regression_test_level
+    if result.method == "bayesian":
+        cutoff = level / (2 * n_treatments)
+        return f"P(beats control) <= alpha / (2 × {n_strata} × {n_treatments}) = `{cutoff:g}`"
+    return f"adjusted p <= alpha / {n_strata} = `{level:g}`"
+
+
 def _per_stratum_tests_line(result: AnalysisResult) -> str | None:
     """How many per-stratum tests ran, what corrects them, and the regression check's level."""
     strat = result.stratified
@@ -1202,17 +1215,16 @@ def _per_stratum_tests_line(result: AnalysisResult) -> str | None:
         f"{n_strata * n_treatments} ({n_strata} strata × {n_treatments} "
         f"treatment{'s' if n_treatments != 1 else ''})"
     )
-    level = strat.regression_test_level
-    if result.method == "bayesian":
-        return (
-            f"- Per-stratum comparisons: {count}, not corrected; a stratum regression "
-            f"(`stratum_regression_detected`) needs P(beats control) <= alpha / (2 × {n_strata}) "
-            f"= `{level / 2:g}`"
-        )
+    correction = result.analysis_settings.multiple_comparisons.get("correction")
+    if n_treatments == 1:
+        corrected = "not corrected across strata"
+    elif result.method == "bayesian" or correction == "none":
+        corrected = "not corrected across treatments or strata"
+    else:
+        corrected = f"`{correction}` across treatments only, not across strata"
     return (
-        f"- Per-stratum tests: {count}, corrected across treatments only, not across strata; "
-        f"a stratum regression (`stratum_regression_detected`) needs adjusted p <= "
-        f"alpha / {n_strata} = `{level:g}`"
+        f"- Per-stratum tests: {count}, {corrected}; a stratum regression "
+        f"(`stratum_regression_detected`) needs {_stratum_regression_rule(result)}"
     )
 
 
@@ -1839,14 +1851,14 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
                 f"| `{comp.treatment}` | {_fmt_lift(comp.absolute_lift, comp.metric)} "
                 f"| {_fmt_lift_interval(comp.ci_low, comp.ci_high, comp.metric)} | {evidence} |"
             )
-    level = f"two-sided level `{strat.regression_test_level:g}`"
+    rule = _stratum_regression_rule(result)
     if strat.regressions:
         harmed = "; ".join(f"`{r.stratum}` for `{r.treatment}`" for r in strat.regressions)
         lines.extend(
-            ["", f"Significant regressions (`stratum_regression_detected`, {level}): {harmed}."]
+            ["", f"Significant regressions (`stratum_regression_detected`, {rule}): {harmed}."]
         )
     else:
-        lines.extend(["", f"No stratum regressed significantly ({level})."])
+        lines.extend(["", f"No stratum regressed significantly ({rule})."])
 
     lines.extend(["", "### Subgroup Interaction Test & Contrasts"])
     for inter in strat.interactions:
