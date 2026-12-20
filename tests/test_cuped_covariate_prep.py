@@ -188,7 +188,7 @@ def test_cuped_missing_indicator_without_blanks_changes_nothing(tmp_path: Path) 
     assert _interpretation(auto)["cuped_missing"]["covariates"]["pre"]["indicator"] is None
 
 
-def _sequential_look(path: Path, state: Path, *args: str, method: str = "sequential") -> Any:
+def _state_look(path: Path, state: Path, *args: str, method: str = "sequential") -> Any:
     plan = ["--max-n-total", "1000"] if method == "group-sequential" else []
     return CliRunner().invoke(
         cli,
@@ -226,7 +226,7 @@ def test_first_blank_keeps_a_sequential_look_valid(tmp_path: Path) -> None:
     state = tmp_path / "state.json"
     names = []
     for path in (look1, look2, look2):
-        result = _sequential_look(
+        result = _state_look(
             path, state, "--covariate-column", "pre", "--cuped-missing", "indicator"
         )
         assert result.exit_code == 0, result.output
@@ -258,13 +258,13 @@ def test_dropping_an_indicator_a_later_look_added_is_a_mismatch(
     state = tmp_path / "state.json"
     cuped = ("--covariate-column", "pre", "--cuped-missing", "indicator")
     for path in (look1, look2):
-        result = _sequential_look(path, state, *cuped, method=method)
+        result = _state_look(path, state, *cuped, method=method)
         assert result.exit_code == 0, result.output
     recorded = json.loads(state.read_text(encoding="utf-8"))["cuped_settings"]
     assert recorded["covariates"] == ["pre", "pre_missing"]
-    third = _sequential_look(look3, state, *cuped, method=method)
+    third = _state_look(look3, state, *cuped, method=method)
     assert third.exit_code == 1, third.output
-    assert "cuped_settings" in third.output
+    assert "cuped_settings: {'covariates': ['pre', 'pre_missing']" in third.output
 
 
 def test_a_covariate_the_user_adds_between_looks_is_still_a_mismatch(tmp_path: Path) -> None:
@@ -272,9 +272,9 @@ def test_a_covariate_the_user_adds_between_looks_is_still_a_mismatch(tmp_path: P
     rows = _filled(ISSUE_179_ROWS, 0.0)
     path = _write_csv(tmp_path / "look.csv", ["arm", "revenue", "pre", "pre_missing"], rows)
     state = tmp_path / "state.json"
-    first = _sequential_look(path, state, "--covariate-column", "pre")
+    first = _state_look(path, state, "--covariate-column", "pre")
     assert first.exit_code == 0, first.output
-    second = _sequential_look(path, state, "--covariate-column", "pre,pre_missing")
+    second = _state_look(path, state, "--covariate-column", "pre,pre_missing")
     assert second.exit_code == 1
     assert "cuped_settings" in second.output
 
