@@ -165,7 +165,8 @@ def test_arpu_mde_is_minimal_at_any_scale(sd):
         baseline_mean=1.0, baseline_sd=sd,
     )  # fmt: skip
     d = brentq(
-        lambda d: TTestIndPower().power(effect_size=d, nobs1=n, alpha=0.05) - 0.8, 1e-6, 10.0,
+        # Bracketed below 0.3: SciPy 1.16.0's noncentral t is NaN past ncp ~10 at df 1998.
+        lambda d: TTestIndPower().power(effect_size=d, nobs1=n, alpha=0.05) - 0.8, 1e-6, 0.3,
         xtol=1e-15,
     )  # fmt: skip
     # abs=0: pytest.approx's default abs=1e-12 would accept 6e-55 for 1e-101.
