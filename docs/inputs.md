@@ -10,10 +10,12 @@ Use `primary_metric: "conversion_rate"` when each row represents:
 - successes that cannot exceed the denominator
 
 Examples that fit this model:
-- sessions and click-through sessions
+- sessions and click-through sessions, when sessions were the unit randomized
 - users and purchasers
 - emails delivered and openers
-- visits and visits with at least one signup
+- visits and visits with at least one signup, when visits were the unit randomized
+
+When users were randomized and the denominator is sessions, visits, impressions or orders, use `ratio` (described below) on one row per user instead. A user's sessions are correlated, so session totals analysed as `conversion_rate` give intervals that are too narrow. In A/A simulations with about six sessions per user, 15% to 23% of tests came out significant at an `alpha` of 0.05. abwise cannot detect the problem from totals.
 
 Use `primary_metric: "arpu"` (average revenue per visitor) when you have row-level per-visitor revenue or aggregate revenue statistics per variant:
 - `visitors`
