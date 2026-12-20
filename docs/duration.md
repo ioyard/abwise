@@ -46,7 +46,7 @@ cat examples/duration_inputs.csv | abwise duration - --input-format csv
 ```
 
 Methods (there is no default: pass `--method` or a `method` input field, otherwise `duration` exits 2, or 1 with an input file; see [Exit codes](#exit-codes)):
-- `sequential`: smallest sample size at which the always-valid mSPRT test reaches the target power for every treatment arm. This is a conservative upper bound, since the test may stop earlier if the true effect exceeds the MDE. Diagnostics include `fixed_horizon_n_per_variant` (the fixed z-test's size; see [Mean plans](#mean-plans)) and `sequential_inflation` (typically about 2x).
+- `sequential`: smallest sample size at which the always-valid mSPRT test reaches the target power for every treatment arm, so at least that share of tests whose true effect is the MDE have crossed by then. It is not a limit on how long the test runs ([When a sequential test ends](#when-a-sequential-test-ends)). Diagnostics include `fixed_horizon_n_per_variant` (the fixed z-test's size; see [Mean plans](#mean-plans)), `sequential_inflation` (typically about 2x) and, when `--power` is above 0.5, `n_per_variant_at_50_power` and `estimated_days_at_50_power`, the same point for half the tests.
 - `fixed`: classic fixed-horizon sample size (two-proportion z test for `conversion_rate`, Welch's t-test for `arpu`, the tests `analyze --method fixed` runs; see [Mean plans](#mean-plans)). Only valid if you analyze once.
 - `group-sequential`: the maximum sample size of a group-sequential test with `--looks` equally spaced looks (default 5) and a `--spending` function (`obrien-fleming`, the default, or `pocock`): solved for the power of the statistic `analyze` uses. For `arpu` that is the fixed-horizon z-test size (the looks use z statistics) times the inflation factor `R` of Jennison & Turnbull (2000, chapter 2), the ratio of the squared drifts at which the boundaries and a single look reach the target power. For `conversion_rate` the analysis standard error is the larger of the pooled null and the unpooled one, so the size is solved for that statistic directly (as the `sequential` plan is): with a skewed split or a large lift, the two-proportion plan scaled by `R` would fall short of the power asked for. Pass the plan's `n_total` to `analyze --method group-sequential --max-n-total`. Diagnostics include `fixed_horizon_n_per_variant`, `fixed_horizon_n_total`, `group_sequential_inflation` (`n_total` over the fixed-horizon `n_total`: 1.025 for five O'Brien-Fleming looks, 1.21 for Pocock, at `alpha` 0.05 and 80% power with an equal split), the `critical_values` of the equally spaced looks, and `expected_n_total_at_mde`, the visitors used on average when the true effect is the MDE, since the test stops at the first crossing. See [Group-sequential tests](methods.md#group-sequential-tests).
 - `bayesian`: simulation-based assurance, the probability of reaching the Bayesian decision thresholds within `--max-days`. Simulations are vectorised and the earliest qualifying day is found by doubling then bisecting, so a plan takes from under a second to about 15 seconds even over a 365-day horizon; see [Monte Carlo error](#monte-carlo-error-of-bayesian-assurance) (Beta-Binomial for unadjusted `conversion_rate`, Normal-Inverse-Gamma for `arpu` and for `conversion_rate` when `--cuped-r-squared > 0` or the plan is [cluster-randomized](#cluster-randomized-plans)).
@@ -121,7 +121,23 @@ abwise duration --method fixed --baseline-rate 0.04 --relative-mde 0.05 --daily-
 # "estimated_days": 30.8608, "recommended_weeks": 5, "recommended_days": 35
 ```
 
-For `--method sequential`, `estimated_days` is an upper bound because the test may stop earlier, and `recommended_days` is the whole-week horizon to schedule. When day-of-week effects matter, also take early stopping decisions at week boundaries (day 7, 14, ...): the mSPRT stays valid at any look, but a stop on day 10 carries the same weekday imbalance.
+For `--method sequential`, `estimated_days` is when at least `--power` of tests at the MDE have crossed, not a latest end date, and `recommended_days` rounds it up to whole weeks. When day-of-week effects matter, also take early stopping decisions at week boundaries (day 7, 14, ...): the mSPRT stays valid at any look, but a stop on day 10 carries the same weekday imbalance.
+
+### When a sequential test ends
+
+`n_per_variant` of a `sequential` plan is not a maximum. With a 4% baseline, a +5% MDE and 50,000 visitors a day, at least 80% of tests with a true +5% lift have crossed by 324,953 visitors per arm (day 13), and at least half by 196,283 (day 8):
+
+```bash
+abwise duration --method sequential --baseline-rate 0.04 --relative-mde 0.05 --daily-traffic 50000
+# "n_per_variant": 324953, "n_per_variant_at_50_power": 196283
+```
+
+The rest are still running, a smaller lift takes longer, and with no lift the test usually never crosses: `analyze --recommend` keeps returning `continue_collecting_data`. Decide before the test starts how it ends:
+
+- **A ROPE at the planned MDE** stops a flat test. `analyze --method sequential --recommend --relative-rope 0.05` returns `do_not_ship`, with `rope_status: "equivalent"`, once the interval lies inside ±5% (use `--rope` for a plan made with `--absolute-mde`). It also raises the bar to ship: the estimate must reach +5%, so a smaller lift is not shipped even when significant ([Minimum meaningful lift](methods.md#minimum-meaningful-lift-rope-gating)).
+- **A last day fixed in advance** covers what the ROPE has not settled by then, which it may not have at the planned size: a test still undecided on that day ends as inconclusive.
+
+The plan assumes its `assumptions.sequential_tau`. Pass the same value to `analyze` as `--sequential-tau`, so the test you run is the one you planned.
 
 ### Mean plans
 

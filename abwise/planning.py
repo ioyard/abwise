@@ -612,7 +612,7 @@ def _msprt_power_for_variance(
     ``v_true`` is the true variance of the difference estimator under the alternative (equal
     to ``v`` when omitted). ``tau / tau_scale`` is the mixing sd in the units of ``v`` and
     ``delta``. Evaluated at the final sample size only, which lower-bounds the probability of
-    having crossed at any earlier look, so the resulting duration is slightly conservative.
+    having crossed at any look up to it, so at least that share of tests has crossed by then.
     """
     c = _msprt_boundary(v, tau, alpha_adj, tau_scale=tau_scale)
     sd = math.sqrt(v if v_true is None else v_true)
@@ -752,6 +752,54 @@ def fixed_horizon_duration_conversion(
     )
 
 
+def _sequential_days(
+    n_by_variant: list[int], daily_total_traffic: int, proportions: Sequence[float] | None
+) -> float:
+    if proportions is None:
+        return n_by_variant[0] / (daily_total_traffic / len(n_by_variant))
+    return sum(n_by_variant) / daily_total_traffic
+
+
+def _sequential_stopping_diagnostics(
+    size: Callable[[float], list[int]],
+    power: float,
+    tau: float,
+    estimated_days: float,
+    daily_total_traffic: int,
+    proportions: Sequence[float] | None,
+    relative_mde: float | None,
+    absolute_mde: float | None,
+) -> dict[str, Any]:
+    """The plan's note on when the test stops, and the 50% point when ``power`` is above it."""
+
+    def day(days: float) -> int:
+        return max(1, math.ceil(days - 1e-9))
+
+    fields: dict[str, Any] = {}
+    half = ""
+    if power > 0.5:
+        n_at_half = size(0.5)
+        days_at_half = _sequential_days(n_at_half, daily_total_traffic, proportions)
+        fields["n_per_variant_at_50_power"] = n_at_half[0]
+        fields["estimated_days_at_50_power"] = days_at_half
+        half = f", and at least half by n_per_variant_at_50_power (day {day(days_at_half)})"
+    if absolute_mde is None:
+        assert relative_mde is not None
+        rope_flag, rope = "--relative-rope", f"{abs(relative_mde):g}"
+    else:
+        rope_flag, rope = "--rope", f"{abs(absolute_mde):g}"
+    fields["note"] = (
+        f"At least {100 * power:.10g}% (--power) of tests whose true effect is the MDE have "
+        f"crossed the mSPRT threshold (sequential_tau {tau:g}) by n_per_variant "
+        f"(day {day(estimated_days)}){half}. This is not a limit: smaller effects take longer, "
+        "and with no effect the test usually never crosses. To end a flat test, run analyze with --recommend "
+        f"{rope_flag} {rope}, which returns do_not_ship once the interval lies inside the ROPE "
+        f"(a ship then also needs an estimate of at least {rope}). That can take longer than "
+        "this plan, so also fix a last day in advance."
+    )
+    return fields
+
+
 def sequential_duration_conversion(
     baseline_rate: float,
     relative_mde: float | None,
@@ -768,7 +816,8 @@ def sequential_duration_conversion(
     """Sample size for the mSPRT used by ``abwise analyze --method sequential``.
 
     Finds the smallest sample size at which the always-valid test reaches the requested power
-    for every treatment arm. You may look at the results as often as you like before then.
+    for every treatment arm. You may look at the results at any time, and the test can run
+    past this size.
     """
     _validate_common(daily_total_traffic, n_variants, alpha, power)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
@@ -784,26 +833,24 @@ def sequential_duration_conversion(
             default_from="baseline_rate",
         )
 
-    if proportions is None:
-        unit_test_var, unit_true_var = _msprt_conversion_variances(p1, p2, 1.0, 1.0)
-        if cluster_design is not None:  # the ratio metric's SE is unpooled
-            unit_test_var = unit_true_var
-        if scaled:
-            unit_test_var *= vf
-            unit_true_var *= vf
-        n_per_variant = _search_msprt_n(
-            unit_test_var,
-            p2 - p1,
-            tau,
-            alpha_adj,
-            power,
-            unit_true_variance=unit_true_var,
-            tau_given=sequential_tau is not None,
-        )
-        n_by_variant = [n_per_variant] * n_variants
-        n_total = n_per_variant * n_variants
-        estimated_days = n_per_variant / (daily_total_traffic / n_variants)
-    else:
+    def size(target: float) -> list[int]:
+        if proportions is None:
+            unit_test_var, unit_true_var = _msprt_conversion_variances(p1, p2, 1.0, 1.0)
+            if cluster_design is not None:  # the ratio metric's SE is unpooled
+                unit_test_var = unit_true_var
+            if scaled:
+                unit_test_var *= vf
+                unit_true_var *= vf
+            n = _search_msprt_n(
+                unit_test_var,
+                p2 - p1,
+                tau,
+                alpha_adj,
+                target,
+                unit_true_variance=unit_true_var,
+                tau_given=sequential_tau is not None,
+            )
+            return [n] * n_variants
         p_c = proportions[0]
         n_total_required = 0
         for p_j in proportions[1:]:
@@ -820,15 +867,17 @@ def sequential_duration_conversion(
                     p2 - p1,
                     tau,
                     alpha_adj,
-                    power,
+                    target,
                     unit_true_variance=u_true,
                     tau_given=sequential_tau is not None,
                 ),
             )
-        n_by_variant = allocate_split(n_total_required, proportions)
-        n_total = sum(n_by_variant)
-        n_per_variant = n_by_variant[0]
-        estimated_days = n_total / daily_total_traffic
+        return allocate_split(n_total_required, proportions)
+
+    n_by_variant = size(power)
+    n_per_variant = n_by_variant[0]
+    n_total = sum(n_by_variant)
+    estimated_days = _sequential_days(n_by_variant, daily_total_traffic, proportions)
 
     fixed = fixed_horizon_duration_conversion(
         baseline_rate,
@@ -878,8 +927,15 @@ def sequential_duration_conversion(
             "alpha_per_comparison": alpha_adj,
             "fixed_horizon_n_per_variant": fixed.n_per_variant,
             "sequential_inflation": inflation,
-            "note": (
-                "Upper bound: the test may stop earlier if the true effect is larger than the MDE."
+            **_sequential_stopping_diagnostics(
+                size,
+                power,
+                tau,
+                estimated_days,
+                daily_total_traffic,
+                proportions,
+                relative_mde,
+                absolute_mde,
             ),
         },
     )
@@ -1310,7 +1366,8 @@ def sequential_duration_arpu(
     """Sample size for the ARPU mSPRT used by ``abwise analyze --method sequential``.
 
     Finds the smallest sample size at which the always-valid test reaches the requested power
-    for every treatment arm. You may look at the results as often as you like before then.
+    for every treatment arm. You may look at the results at any time, and the test can run
+    past this size.
     """
     _validate_common(daily_total_traffic, n_variants, alpha, power)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
@@ -1330,22 +1387,20 @@ def sequential_duration_arpu(
             default_sequential_tau("arpu", mu1, mu2), default_from="baseline_mean"
         )
 
-    if proportions is None:
-        # In units of sd_eff the plan is unit-free, and sd_eff**2 cannot under- or overflow.
-        # The validated delta, not mu2 - mu1: a 0.2 difference on a 1e15 baseline cancels.
-        n_per_variant = _search_msprt_n(
-            2.0,
-            delta / sd_eff,
-            tau,
-            alpha_adj,
-            power,
-            tau_scale=sd_eff,
-            tau_given=sequential_tau is not None,
-        )
-        n_by_variant = [n_per_variant] * n_variants
-        n_total = n_per_variant * n_variants
-        estimated_days = n_per_variant / (daily_total_traffic / n_variants)
-    else:
+    def size(target: float) -> list[int]:
+        if proportions is None:
+            # In units of sd_eff the plan is unit-free, and sd_eff**2 cannot under- or overflow.
+            # The validated delta, not mu2 - mu1: a 0.2 difference on a 1e15 baseline cancels.
+            n = _search_msprt_n(
+                2.0,
+                delta / sd_eff,
+                tau,
+                alpha_adj,
+                target,
+                tau_scale=sd_eff,
+                tau_given=sequential_tau is not None,
+            )
+            return [n] * n_variants
         p_c = proportions[0]
         var = 1.0  # in units of sd_eff, as above
         n_total_required = max(
@@ -1354,16 +1409,18 @@ def sequential_duration_arpu(
                 delta / sd_eff,
                 tau,
                 alpha_adj,
-                power,
+                target,
                 tau_scale=sd_eff,
                 tau_given=sequential_tau is not None,
             )
             for p_j in proportions[1:]
         )
-        n_by_variant = allocate_split(n_total_required, proportions)
-        n_total = sum(n_by_variant)
-        n_per_variant = n_by_variant[0]
-        estimated_days = n_total / daily_total_traffic
+        return allocate_split(n_total_required, proportions)
+
+    n_by_variant = size(power)
+    n_per_variant = n_by_variant[0]
+    n_total = sum(n_by_variant)
+    estimated_days = _sequential_days(n_by_variant, daily_total_traffic, proportions)
 
     fixed = fixed_horizon_duration_arpu(
         baseline_mean,
@@ -1421,8 +1478,15 @@ def sequential_duration_arpu(
             "alpha_per_comparison": alpha_adj,
             "fixed_horizon_n_per_variant": fixed.n_per_variant,
             "sequential_inflation": inflation,
-            "note": (
-                "Upper bound: the test may stop earlier if the true effect is larger than the MDE."
+            **_sequential_stopping_diagnostics(
+                size,
+                power,
+                tau,
+                estimated_days,
+                daily_total_traffic,
+                proportions,
+                relative_mde,
+                absolute_mde,
             ),
         },
     )
