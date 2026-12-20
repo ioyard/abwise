@@ -122,8 +122,8 @@ Flags fall into two main categories: **gating** flags (broken assignment, data i
 | `blank_outcomes` | `analyze` | Diagnostic | No | No | Row-level rows with blank outcomes were skipped (see `blank_outcome_check`; only `blank_outcome_imbalance` gates). |
 | `blank_unit_ids` | `analyze` | Diagnostic | No | No | Some rows had a blank or `NULL`-like `unit=` id and were excluded from unit checks. |
 | `control_inferred` | `analyze` | Diagnostic | No | No | Control arm was inferred from row order (no `is_control` column and no arm named `control`). |
-| `other_variant_significantly_worse` | `analyze` | Decision note | No | No | Another eligible treatment was significantly worse while the winning arm shipped. |
-| `some_variants_significantly_worse` | `analyze` | Decision note | No | No | At least one eligible treatment was significantly worse on a non-ship outcome. |
+| `other_variant_significantly_worse` | `analyze` (`fixed`, `sequential`) | Decision note | No | No | Another eligible treatment was significantly worse while the winning arm shipped. `bayesian` does not raise it: read each arm's `comparisons[].probability_beats_control`. |
+| `some_variants_significantly_worse` | `analyze` (`fixed`, `sequential`) | Decision note | No | No | At least one eligible treatment was significantly worse on a non-ship outcome. `bayesian` does not raise it: read each arm's `comparisons[].probability_beats_control`. |
 | `aa_validation_failed` | `analyze --aa` | A/A outcome | N/A (`--recommend` disabled under `--aa`) | Outcome (`aa_check.passed == false`) | Single-run A/A validation failed one or more checks. |
 | `aa_resampling_failed` | `analyze --aa` | A/A outcome | N/A (`--recommend` disabled under `--aa`) | Outcome (`aa_check.resampling.passed == false`) | Repeated A/A resampling found an inflated false-positive rate above `alpha`. |
 | `pre_trend_violation` | `did` | DiD diagnostic | N/A (`did` has no `--recommend`) | N/A | Pre-period differential trend test failed (`pre_trend.status == "failed"`). The Bonferroni-adjusted `pre_trend.p_value` is below `alpha`. |

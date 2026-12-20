@@ -402,6 +402,50 @@ def test_every_risk_flag_is_documented_for_agents() -> None:
     assert not missing, f"docs/agents.md does not name these risk flags: {missing}"
 
 
+def test_significantly_worse_flags_name_the_methods_that_raise_them(tmp_path: Path) -> None:
+    """The flag table names the methods behind each multi-arm loser note (#646).
+
+    Arm B is 15% worse than control in both runs; arm A ships in the first and is flat
+    in the second, so each run reaches one of the two flags where a method raises it.
+    """
+    control = {"name": "control", "visitors": 20000, "conversions": 2000, "is_control": True}
+    loser = {"name": "B", "visitors": 20000, "conversions": 1700, "is_control": False}
+    raised: dict[str, set[str]] = {
+        "other_variant_significantly_worse": set(),
+        "some_variants_significantly_worse": set(),
+    }
+    for a_conversions in (2300, 2010):
+        payload = tmp_path / f"three_arm_{a_conversions}.json"
+        arm_a = {"name": "A", "visitors": 20000, "conversions": a_conversions, "is_control": False}
+        payload.write_text(
+            json.dumps(
+                {
+                    "experiment_name": "three_arm",
+                    "primary_metric": "conversion_rate",
+                    "variants": [control, arm_a, loser],
+                }
+            ),
+            encoding="utf-8",
+        )
+        for method in ("fixed", "sequential", "bayesian"):
+            run = CliRunner().invoke(
+                cli,
+                ["analyze", str(payload), "--method", method, "--recommend", "--no-config"],
+                catch_exceptions=False,
+            )
+            assert run.exit_code == 0, run.output
+            for flag in set(json.loads(run.stdout)["risk_flags"]) & raised.keys():
+                raised[flag].add(method)
+    assert raised == dict.fromkeys(raised, {"fixed", "sequential"})
+
+    agents = (ROOT / "docs" / "agents.md").read_text(encoding="utf-8")
+    for flag, methods in raised.items():
+        row = re.search(rf"^\| `{flag}` \| ([^|]+) \|", agents, flags=re.M)
+        assert row is not None, flag
+        named = set(re.findall(r"`(fixed|sequential|bayesian)`", row.group(1)))
+        assert named == methods, f"{flag}: the Command column names {named or 'every method'}"
+
+
 def _exit_codes_listed(path: Path) -> set[int]:
     """The codes in the table under the page's "Exit codes" heading."""
     text = path.read_text(encoding="utf-8")
