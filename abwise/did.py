@@ -73,15 +73,29 @@ def _period_text(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+def _yyyymmdd(labels: Sequence[str]) -> list[datetime] | None:
+    """The labels as dates if every one is 8 digits that name a calendar date, else None."""
+    if not all(len(label) == 8 and label.isascii() and label.isdigit() for label in labels):
+        return None
+    try:
+        return [datetime(int(s[:4]), int(s[4:6]), int(s[6:])) for s in labels]
+    except ValueError:
+        return None
+
+
 def _period_keys(labels: Sequence[str]) -> list[Any]:
     """Sort keys for period labels: all finite numbers, or all ISO 8601 dates or datetimes.
 
     Numbers key on their exact decimal value, so labels a float cannot tell apart (2**53 and
     2**53 + 1) stay distinct while "1" and "1.0" still name one period. A label whose exponent
     Decimal cannot hold keeps its float value; Decimal and float compare and hash exactly.
+    Labels that are all 8-digit calendar dates (20261130, as in GA4's event_date) are dates,
+    so 20261130 -> 20261201 is one day apart, not 71.
     """
     numbers = [parse_number(label) for label in labels]
     if None not in numbers:
+        if (dates := _yyyymmdd(labels)) is not None:
+            return dates
         return [
             float_key if (exact := exact_number(label)) is None else exact
             for label, float_key in zip(labels, numbers, strict=True)

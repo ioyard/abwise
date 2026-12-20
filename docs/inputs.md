@@ -405,11 +405,11 @@ The JSON output records what was detected in `analysis_settings.input_interpreta
 | Role | Meaning |
 |---|---|
 | `unit` | The region or cluster that was randomized or selected |
-| `period` | A number or an ISO 8601 date, used to order the periods |
+| `period` | A number or a date (ISO 8601 such as `2026-11-30`, or `YYYYMMDD` such as `20261130`), used to order and space the periods |
 | `outcome` | The metric for that unit and period, already aggregated |
 | `treated` | `1` (or `true`) only if the unit received treatment in that period, otherwise `0` |
 
-Columns with these names are used as they are; map other headers with `--columns role=header,...`. Every unit needs exactly one row for every period. An XLSX workbook with more than one sheet holding data needs `--sheet`, as in [CSV/XLSX input](#csvxlsx-input).
+Columns with these names are used as they are; map other headers with `--columns role=header,...`. Every unit needs exactly one row for every period. When every period is an 8-digit number that is a valid calendar date (`20261130`, as in GA4's `event_date`), the periods are read as `YYYYMMDD` dates, spaced in days as ISO dates are, so `20261130` to `20261201` is one day apart, not 71. If any label is not such a date (`20261132`, `2026113`, `20261130.0`), every label stays a plain number. `YYYYMM` month labels such as `202611` are plain numbers: write them as dates (`2026-11-01`) so a year end is one month apart. An XLSX workbook with more than one sheet holding data needs `--sheet`, as in [CSV/XLSX input](#csvxlsx-input).
 
 The [leave-one-out check](methods.md#difference-in-differences-for-geo-and-switchback-panels) refits the panel once per unit, so its work grows with units² × periods. A panel over 1,000,000,000 (about 3,200 units over 100 periods, or 1,001 units over 1,000 periods) exits `1`, with or without `--validate-only`, whatever its treatment schedule: aggregate units into larger clusters or periods into coarser ones.
 
