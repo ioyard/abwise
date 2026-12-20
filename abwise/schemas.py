@@ -1037,8 +1037,9 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "group-sequential. Never below -1 for conversion_rate. Null when the "
                     "control mean is 0 or (Fieller) its own interval contains 0. "
                     "sparse_conversions can come from the pooled or the stratified tables; "
-                    "where test_statistic is null, significant follows Fisher's exact test, "
-                    "and this interval and ci_low/ci_high can disagree with it either way."
+                    "under fixed, where test_statistic is null, significant follows Fisher's "
+                    "exact test, and this interval and ci_low/ci_high can disagree with it "
+                    "either way."
                 ),
             },
             "relative_ci_high": {
@@ -1051,8 +1052,9 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "group-sequential. Never below -1 for conversion_rate. Null when the "
                     "control mean is 0 or (Fieller) its own interval contains 0. "
                     "sparse_conversions can come from the pooled or the stratified tables; "
-                    "where test_statistic is null, significant follows Fisher's exact test, "
-                    "and this interval and ci_low/ci_high can disagree with it either way."
+                    "under fixed, where test_statistic is null, significant follows Fisher's "
+                    "exact test, and this interval and ci_low/ci_high can disagree with it "
+                    "either way."
                 ),
             },
             "sequential_tau": {

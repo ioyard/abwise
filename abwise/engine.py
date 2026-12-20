@@ -356,7 +356,7 @@ def _validate_analysis_input(
     if tail_diag is not None and tail_diag.get("heavy_tailed"):
         risk_flags.append("heavy_tailed_revenue")
     if (
-        inp.method == "fixed"
+        inp.method in {"fixed", "sequential"}
         and inp.primary_metric == "conversion_rate"
         and cuped_arms is None
         and any(_is_sparse_table(control, t) for t in treatments)
@@ -605,7 +605,7 @@ def _analyze(
             data_risk_flags.append("heavy_tailed_revenue")
 
     if (
-        inp.method == "fixed"
+        inp.method in {"fixed", "sequential"}
         and inp.primary_metric == "conversion_rate"
         and cuped_arms is None
         and any(_is_sparse_table(control, t) for t in treatments)

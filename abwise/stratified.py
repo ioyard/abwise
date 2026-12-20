@@ -23,6 +23,7 @@ from .frequentist import (
     _frequentist_comparisons,
     _mean_rounding_error,
     always_valid_ci_margin,
+    clip_rate_difference,
     evaluate_srm,
     interval_alpha,
     is_sparse_strata,
@@ -496,6 +497,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             risk_flags.append("sparse_conversions")
     else:
         # Sequential stratum-weighted overall effect
+        any_sparse = False
         for t_idx, treatment in enumerate(treatments):
             if metric == "ratio":
                 assert combined_ratio_ctrl is not None
@@ -507,6 +509,15 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             rel_lift = None if strat_ctrl_zero else _relative(diff, overall_control_rate)
             exact = False
             if metric == "conversion_rate":
+                # The fixed-horizon rule for sparse strata, so both methods flag the same tables.
+                any_sparse = any_sparse or is_sparse_strata(
+                    [
+                        ConversionTable(
+                            c.conversions, c.visitors, st[t_idx].conversions, st[t_idx].visitors
+                        )
+                        for c, st in zip(stratum_controls, stratum_treatments_list, strict=True)
+                    ]
+                )
                 se_sq = 0.0
                 for s, w in enumerate(weights):
                     s_c = stratum_controls[s]
@@ -581,6 +592,12 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             if exact:
                 margin, diff_lo, diff_hi = 0.0, min(diff, 0.0), max(diff, 0.0)
             finite = math.isfinite(margin)
+            seq_ci = (
+                float(diff_lo - margin) if finite else None,
+                float(diff_hi + margin) if finite else None,
+            )
+            if metric == "conversion_rate":
+                seq_ci = clip_rate_difference(*seq_ci)
             overall_comparisons.append(
                 _comparison(
                     control,
@@ -593,12 +610,14 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     ratio_components=None,
                     raw_p_value=min(1.0, 1.0 / e_val) if e_val > 0 else 1.0,
                     e_value=float(e_val),
-                    ci_low=float(diff_lo - margin) if finite else None,
-                    ci_high=float(diff_hi + margin) if finite else None,
+                    ci_low=seq_ci[0],
+                    ci_high=seq_ci[1],
                     sequential_tau=float(tau),
                 )
             )
         _apply_correction(overall_comparisons, correction, inp.alpha, sequential=True)
+        if any_sparse:
+            risk_flags.append("sparse_conversions")
 
     attach_rope_status(overall_comparisons, rope=inp.rope, relative_rope=inp.relative_rope)
 
@@ -725,6 +744,12 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 e_val = msprt_statistic(contrast_val, se_int, tau_int)
                 margin = always_valid_ci_margin(se_int, tau_int, alpha_pair)
                 finite = math.isfinite(margin)
+                contrast_ci = (
+                    float(contrast_val - margin) if finite else None,
+                    float(contrast_val + margin) if finite else None,
+                )
+                if metric == "conversion_rate":
+                    contrast_ci = clip_rate_difference(*contrast_ci, bound=2.0)
                 raw_p = min(1.0, 1.0 / e_val) if e_val > 0 else 1.0
                 e_values.append(float(e_val))
                 raw_ps.append(float(raw_p))
@@ -738,8 +763,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                         se=float(se_int),
                         raw_p_value=float(raw_p),
                         e_value=float(e_val),
-                        ci_low=float(contrast_val - margin) if finite else None,
-                        ci_high=float(contrast_val + margin) if finite else None,
+                        ci_low=contrast_ci[0],
+                        ci_high=contrast_ci[1],
                         sequential_tau=float(tau_int),
                     )
                 )
