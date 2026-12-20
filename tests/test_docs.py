@@ -478,6 +478,17 @@ def test_every_schema_name_is_listed_for_agents() -> None:
     assert not missing, f"docs/agents.md schema list is missing: {missing}"
 
 
+def test_did_docs_say_the_p_value_is_for_one_planned_look() -> None:
+    """#607: weekly `did` readouts stopped at the first significant one inflate false positives."""
+    methods = (ROOT / "docs" / "methods.md").read_text(encoding="utf-8")
+    methods = methods.split("## Difference-in-differences", 1)[1].split("\n## ", 1)[0]
+    validation = (ROOT / "docs" / "validation.md").read_text(encoding="utf-8")
+    skill = (SKILL_DIR / "references" / "did.md").read_text(encoding="utf-8")
+    for name, text in (("methods", methods), ("validation", validation), ("skill", skill)):
+        assert "one analysis at an end date fixed in advance" in text, name
+        assert "4.7%" in text and "12.7%" in text, name
+
+
 FRAGMENT_MAX_WORDS = 60
 
 
