@@ -98,7 +98,6 @@ def test_ks_below_uniform_matches_scipy(n, shape):
 
 
 def _pooled_z_null_law(rows: int, conversions: int) -> tuple[np.ndarray, np.ndarray]:
-    """Exact permutation law of the pooled two-proportion z p-value on two equal arms."""
     arm = rows // 2
     control = np.arange(conversions + 1)
     weights = stats.hypergeom.pmf(control, rows, conversions, arm)
@@ -110,7 +109,6 @@ def _pooled_z_null_law(rows: int, conversions: int) -> tuple[np.ndarray, np.ndar
 
 @pytest.mark.parametrize("seed", range(5))
 def test_ks_below_uniform_does_not_flag_calibrated_discrete_p_values(seed):
-    """Conversion p-values sit on atoms, so P(p <= u) exceeds u by up to half an atom (#574)."""
     support, weights = _pooled_z_null_law(2000, 200)
     p_values = np.random.default_rng(seed).choice(support, size=10_000, p=weights)
     _, p = ks_below_uniform(p_values)
@@ -176,7 +174,6 @@ def test_calibrated_fixed_analysis_has_false_positive_rate_near_alpha(tmp_path):
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_calibrated_conversion_p_values_are_not_flagged_as_too_small(tmp_path, seed):
-    """The table from #574: 2,000 rows, 200 conversions, flagged on every seed before the fix."""
     rows = [
         f"{'control' if i % 2 == 0 else 'treatment'},{int(i % 20 in (0, 1))}" for i in range(2000)
     ]

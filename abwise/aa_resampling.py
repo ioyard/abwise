@@ -132,12 +132,7 @@ def ks_below_uniform(p_values: np.ndarray) -> tuple[float, float]:
     Returns ``D+ = max(r_i / n - p_(i))`` and its p-value by the Maag & Dicaire (1971)
     approximation ``exp(-(6 n D+ + 1)^2 / (18 n))``. One-sided, because only p-values that
     are too small produce false positives. ``r_i`` is the rank of ``p_(i)``, with tied values
-    sharing their mid-rank, so for distinct p-values this is ``max(F_n(u) - u)``. A test on
-    counts (conversions) has p-values on a grid of atoms, and a calibrated one without a
-    continuity correction puts ``P(p <= u)`` about half an atom above ``u`` at each atom and
-    its mid-distribution ``P(p < u) + P(p = u) / 2`` on ``u``. With ``F_n(u)`` in place of
-    mid-ranks, enough resamples would flag it every time (#574). Conservative p-values
-    (always-valid ones) sit above uniform and are not flagged.
+    sharing their mid-rank.
     """
     x = np.sort(np.asarray(p_values, dtype=float))
     n = x.size
