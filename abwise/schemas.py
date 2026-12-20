@@ -2247,11 +2247,11 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "description": (
                             "True when the one-sided Kolmogorov-Smirnov test finds the p-values "
                             "smaller than uniform at the 0.01 level (approximate p-value). "
-                            "Conservative (always-valid) p-values are not flagged, and tied "
-                            "p-values from two-arm conversion counts take their mid-rank, so a "
-                            "calibrated test is flagged about 1% of the time. Three or more "
-                            "conversion arms give clustered p-values that many resamples can "
-                            "flag; see p_value_quantiles."
+                            "Conservative (always-valid) p-values are not flagged. Tied "
+                            "p-values take their mid-rank, so a calibrated conversion test on "
+                            "two equal arms is flagged about 1% of the time. Unequal arms or "
+                            "three or more arms give clustered conversion p-values that many "
+                            "resamples can flag; see p_value_quantiles."
                         ),
                     },
                 },
