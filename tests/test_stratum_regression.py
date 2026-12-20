@@ -1,0 +1,160 @@
+"""``stratum_regression_detected`` (#493): a stratum whose lift is negative and significant at
+alpha / S for S strata, while the pooled result may still win.
+
+Expected p-values come from the pooled two-proportion z-test written out here, and Bayesian
+tail probabilities from the normal approximation to the two Beta posteriors, never from abwise.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from test_schema import validate_json_schema
+
+from abwise.cli import cli
+from abwise.schemas import get_schema
+
+ALPHA = 0.05
+N_STRATA = 2
+LEVEL = ALPHA / N_STRATA
+
+ANDROID = (60000, 3000, 60000, 3420)  # +0.70 pp
+IOS_HARMED = (20000, 1400, 20000, 1240)  # -0.80 pp, the issue's repro
+IOS_MILD = (20000, 1400, 20000, 1295)  # -0.525 pp: p between alpha / S and alpha
+IOS_HELPED = (20000, 1400, 20000, 1560)  # +0.80 pp
+IOS_STRONG = (20000, 1400, 20000, 1150)  # -1.25 pp
+
+
+def _z(c_n: int, c_conv: int, t_n: int, t_conv: int) -> float:
+    pooled = (c_conv + t_conv) / (c_n + t_n)
+    se = math.sqrt(pooled * (1 - pooled) * (1 / c_n + 1 / t_n))
+    return (t_conv / t_n - c_conv / c_n) / se
+
+
+def _two_sided_p(*arms: int) -> float:
+    return math.erfc(abs(_z(*arms)) / math.sqrt(2))
+
+
+def _prob_beats_control(c_n: int, c_conv: int, t_n: int, t_conv: int) -> float:
+    """P(treatment > control) under the normal approximation to Beta(1 + x, 1 + n - x)."""
+
+    def mean_var(n: int, x: int) -> tuple[float, float]:
+        a, b = 1 + x, 1 + n - x
+        return a / (a + b), a * b / ((a + b) ** 2 * (a + b + 1))
+
+    mc, vc = mean_var(c_n, c_conv)
+    mt, vt = mean_var(t_n, t_conv)
+    return 0.5 * math.erfc(-(mt - mc) / math.sqrt(2 * (vc + vt)))
+
+
+def _csv(path: Path, android: tuple[int, ...], ios: tuple[int, ...]) -> Path:
+    rows = ["platform,variant,visitors,conversions"]
+    for name, (c_n, c_conv, t_n, t_conv) in (("android", android), ("ios", ios)):
+        rows += [f"{name},control,{c_n},{c_conv}", f"{name},treatment,{t_n},{t_conv}"]
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def _analyze(*args: str, exit_code: int = 0) -> dict:
+    run = CliRunner().invoke(cli, ["analyze", *args])
+    assert run.exit_code == exit_code, run.output
+    return json.loads(run.stdout) if exit_code == 0 else {"stderr": run.stderr}
+
+
+def _stratified(path: Path, method: str, *extra: str) -> dict:
+    return _analyze(str(path), "--method", method, "--stratum-column", "platform", *extra)
+
+
+def test_repro_flags_ios_without_changing_the_fixed_action(tmp_path: Path) -> None:
+    assert _two_sided_p(*IOS_HARMED) <= LEVEL
+    out = _stratified(_csv(tmp_path / "in.csv", ANDROID, IOS_HARMED), "fixed", "--recommend")
+    validate_json_schema(out, get_schema("analyze-output"))
+
+    assert out["stratified"]["regression_test_level"] == pytest.approx(LEVEL)
+    assert out["stratified"]["regressions"] == [{"stratum": "ios", "treatment": "treatment"}]
+    assert "stratum_regression_detected" in out["risk_flags"]
+    rec = out["recommendation"]
+    assert rec["action"] == "ship_treatment"
+    assert "stratum_regression_detected" in rec["risk_flags"]
+    assert "'ios'" in rec["rationale"]
+    assert "'android'" not in rec["rationale"]
+
+
+def test_negative_lift_significant_only_at_alpha_does_not_flag(tmp_path: Path) -> None:
+    assert LEVEL < _two_sided_p(*IOS_MILD) < ALPHA
+    out = _stratified(_csv(tmp_path / "in.csv", ANDROID, IOS_MILD), "fixed", "--recommend")
+
+    assert out["stratified"]["regressions"] == []
+    assert "stratum_regression_detected" not in out["risk_flags"]
+    assert "ios" not in out["recommendation"]["rationale"]
+
+
+def test_significant_positive_stratum_does_not_flag(tmp_path: Path) -> None:
+    assert _two_sided_p(*IOS_HELPED) <= LEVEL
+    out = _stratified(_csv(tmp_path / "in.csv", ANDROID, IOS_HELPED), "fixed")
+
+    assert out["stratified"]["regressions"] == []
+    assert "stratum_regression_detected" not in out["risk_flags"]
+
+
+def test_sequential_flags_a_strong_regression(tmp_path: Path) -> None:
+    out = _stratified(_csv(tmp_path / "in.csv", ANDROID, IOS_STRONG), "sequential", "--recommend")
+    validate_json_schema(out, get_schema("analyze-output"))
+
+    assert out["stratified"]["regressions"] == [{"stratum": "ios", "treatment": "treatment"}]
+    assert "stratum_regression_detected" in out["risk_flags"]
+    assert "'ios'" in out["recommendation"]["rationale"]
+
+
+def test_bayesian_flags_the_repro(tmp_path: Path) -> None:
+    assert _prob_beats_control(*IOS_HARMED) <= LEVEL / 2
+    out = _stratified(_csv(tmp_path / "in.csv", ANDROID, IOS_HARMED), "bayesian", "--recommend")
+    validate_json_schema(out, get_schema("analyze-output"))
+
+    assert out["stratified"]["regressions"] == [{"stratum": "ios", "treatment": "treatment"}]
+    rec = out["recommendation"]
+    assert rec["action"] == "ship_treatment"
+    assert "'ios'" in rec["rationale"]
+    assert "stratum_regression_detected" in rec["risk_flags"]
+
+
+def test_bayesian_uses_the_two_sided_level(tmp_path: Path) -> None:
+    """P(beats control) between alpha / (2S) and alpha / S: one-sided it would flag."""
+    assert LEVEL / 2 < _prob_beats_control(*IOS_MILD) < LEVEL
+    out = _stratified(_csv(tmp_path / "in.csv", ANDROID, IOS_MILD), "bayesian")
+
+    assert out["stratified"]["regressions"] == []
+    assert "stratum_regression_detected" not in out["risk_flags"]
+
+
+def test_flag_does_not_fail_aa(tmp_path: Path) -> None:
+    """The arms cancel out pooled, so only the stratum regression could fail the check."""
+    android_flat = (60000, 3000, 60000, 3120)
+    pooled = tuple(a + b for a, b in zip(android_flat, IOS_HARMED, strict=True))
+    assert _two_sided_p(*pooled) > ALPHA
+    assert _two_sided_p(*android_flat) > ALPHA
+    out = _stratified(_csv(tmp_path / "in.csv", android_flat, IOS_HARMED), "fixed", "--aa")
+
+    assert "stratum_regression_detected" in out["risk_flags"]
+    assert out["aa_check"]["passed"] is True
+    assert "aa_validation_failed" not in out["risk_flags"]
+
+
+def test_report_counts_the_per_stratum_tests(tmp_path: Path) -> None:
+    path = _csv(tmp_path / "in.csv", ANDROID, IOS_HARMED)
+    run = CliRunner().invoke(
+        cli, ["analyze", str(path), "--method", "fixed", "--stratum-column", "platform", "--text"]
+    )
+    assert run.exit_code == 0, run.output
+    report = run.stdout
+
+    assert "none needed (1 comparison)" not in report
+    tests_line = next(line for line in report.splitlines() if "Per-stratum tests" in line)
+    assert "2 (2 strata × 1 treatment)" in tests_line
+    assert "across treatments only" in tests_line
+    assert f"`{LEVEL:g}`" in tests_line
+    assert "`ios` for `treatment`" in report

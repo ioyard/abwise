@@ -44,6 +44,7 @@ from .models import (
     InteractionResult,
     StratifiedResult,
     StratumInput,
+    StratumRegression,
     StratumResult,
     VariantInput,
 )
@@ -200,6 +201,21 @@ def _cochran_q_test(
     return float(q_stat), df, float(p_val), bool(p_val <= alpha)
 
 
+def _regressed(comp: ComparisonResult, method: str, level: float) -> bool:
+    """A significantly negative per-stratum lift at ``level`` (two-sided).
+
+    Negative means harm: the primary metric has no direction, so higher is taken as better.
+    Frequentist p-values are already adjusted across treatments; the Bayesian rule is the
+    two-sided analogue of a p-value, as in the A/A check.
+    """
+    if comp.absolute_lift >= 0.0:
+        return False
+    if method == "bayesian":
+        prob = comp.probability_beats_control
+        return prob is not None and prob <= level / 2.0
+    return comp.p_value is not None and comp.p_value <= level
+
+
 def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
     """Evaluate per-stratum inference, stratum-weighted overall effects, and interaction tests."""
     control, treatments = _split_arms(inp.variants)
@@ -331,6 +347,18 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
 
     if any_stratum_srm_failed:
         risk_flags.append("stratum_srm_detected")
+
+    # Bonferroni over the strata, as the per-stratum SRM cutoff, so more strata do not raise
+    # the flag by chance.
+    regression_test_level = inp.alpha / n_strata
+    regressions = [
+        StratumRegression(stratum=s.name, treatment=c.treatment)
+        for s in stratum_results
+        for c in s.comparisons
+        if _regressed(c, inp.method, regression_test_level)
+    ]
+    if regressions:
+        risk_flags.append("stratum_regression_detected")
 
     # 2. Stratum-weighted overall comparisons
     combined_ratio_ctrl: tuple[float, float] | None = None
@@ -862,6 +890,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         strata=stratum_results,
         overall=overall_comparisons,
         interactions=interactions,
+        regression_test_level=regression_test_level,
+        regressions=regressions,
         bayesian_arms=overall_bayesian_arms,
         risk_flags=risk_flags,
     )

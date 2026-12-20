@@ -2708,6 +2708,31 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/InteractionResult"},
                     },
+                    "regression_test_level": {
+                        "type": "number",
+                        "description": (
+                            "Two-sided level of the per-stratum regression check: alpha divided "
+                            "by the number of strata (Bonferroni over strata)."
+                        ),
+                    },
+                    "regressions": {
+                        "type": "array",
+                        "description": (
+                            "Per-stratum comparisons with a negative lift significant at "
+                            "regression_test_level: adjusted p_value <= the level, or, in "
+                            "Bayesian mode, probability_beats_control <= half the level. "
+                            "Non-empty exactly when risk_flags holds stratum_regression_detected."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "stratum": {"type": "string"},
+                                "treatment": {"type": "string"},
+                            },
+                            "required": ["stratum", "treatment"],
+                            "additionalProperties": False,
+                        },
+                    },
                     "bayesian_arms": _nullable(
                         {
                             "type": "array",
@@ -2724,6 +2749,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "strata",
                     "overall",
                     "interactions",
+                    "regression_test_level",
+                    "regressions",
                     "bayesian_arms",
                     "risk_flags",
                 ],

@@ -1173,22 +1173,46 @@ def _guardrail_lines(guardrails: list[GuardrailResult], method: str) -> list[str
     return lines
 
 
-def _multiple_comparisons_line(mc: dict) -> str:
+def _multiple_comparisons_line(mc: dict, *, stratified: bool = False) -> str:
     """The summary line for the correction, without naming one that does nothing.
 
     With a single comparison Bonferroni divides alpha by one, so labelling a plain
-    two-arm test ``bonferroni`` reads as if a correction had been applied (#317).
+    two-arm test ``bonferroni`` reads as if a correction had been applied (#317). With strata
+    the count is of pooled comparisons; ``_per_stratum_tests_line`` counts the rest.
     """
     n = mc.get("n_comparisons")
     alpha_per = mc.get("alpha_per_comparison")
     if n == 1:
-        return (
-            f"- Multiple comparisons: none needed (1 comparison); alpha per comparison "
-            f"`{alpha_per}`"
-        )
+        pooled = "1 pooled comparison" if stratified else "1 comparison"
+        return f"- Multiple comparisons: none needed ({pooled}); alpha per comparison `{alpha_per}`"
     return (
         f"- Multiple comparisons: `{mc.get('correction')}` across {n} comparison(s), "
         f"alpha per comparison `{alpha_per}`"
+    )
+
+
+def _per_stratum_tests_line(result: AnalysisResult) -> str | None:
+    """How many per-stratum tests ran, what corrects them, and the regression check's level."""
+    strat = result.stratified
+    if strat is None:
+        return None
+    n_strata = len(strat.strata)
+    n_treatments = len(strat.overall)
+    count = (
+        f"{n_strata * n_treatments} ({n_strata} strata × {n_treatments} "
+        f"treatment{'s' if n_treatments != 1 else ''})"
+    )
+    level = strat.regression_test_level
+    if result.method == "bayesian":
+        return (
+            f"- Per-stratum comparisons: {count}, not corrected; a stratum regression "
+            f"(`stratum_regression_detected`) needs P(beats control) <= alpha / (2 × {n_strata}) "
+            f"= `{level / 2:g}`"
+        )
+    return (
+        f"- Per-stratum tests: {count}, corrected across treatments only, not across strata; "
+        f"a stratum regression (`stratum_regression_detected`) needs adjusted p <= "
+        f"alpha / {n_strata} = `{level:g}`"
     )
 
 
@@ -1431,7 +1455,7 @@ def build_markdown_report(result: AnalysisResult) -> str:
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc),
+                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
                 "- Horizon assumption: Fixed-horizon (valid for a single planned look only; "
                 "do not peek repeatedly)",
             ]
@@ -1441,7 +1465,7 @@ def build_markdown_report(result: AnalysisResult) -> str:
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc),
+                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
             ]
         )
         lines.extend(_group_sequential_lines(settings.group_sequential))
@@ -1450,12 +1474,15 @@ def build_markdown_report(result: AnalysisResult) -> str:
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc),
+                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
                 f"- mSPRT tau (primary metric): "
                 f"`{settings.sequential_tau or 'default (10% of the average arm rate or mean)'}`",
             ]
         )
         lines.extend(_sequential_state_lines(settings.sequential_state))
+    per_stratum = _per_stratum_tests_line(result)
+    if per_stratum is not None:
+        lines.append(per_stratum)
     lines += [
         f"- Control: `{result.control_variant}`",
         f"- Guardrails passed: `{result.guardrails_passed}`",
@@ -1812,6 +1839,14 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
                 f"| `{comp.treatment}` | {_fmt_lift(comp.absolute_lift, comp.metric)} "
                 f"| {_fmt_lift_interval(comp.ci_low, comp.ci_high, comp.metric)} | {evidence} |"
             )
+    level = f"two-sided level `{strat.regression_test_level:g}`"
+    if strat.regressions:
+        harmed = "; ".join(f"`{r.stratum}` for `{r.treatment}`" for r in strat.regressions)
+        lines.extend(
+            ["", f"Significant regressions (`stratum_regression_detected`, {level}): {harmed}."]
+        )
+    else:
+        lines.extend(["", f"No stratum regressed significantly ({level})."])
 
     lines.extend(["", "### Subgroup Interaction Test & Contrasts"])
     for inter in strat.interactions:

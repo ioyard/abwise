@@ -97,6 +97,19 @@ def _describe_failed_strata(stratified: StratifiedResult | None) -> str:
     return f"{noun} " + ", ".join(f"'{s.name}' (p={s.srm.p_value:.6g})" for s in failed)
 
 
+def _stratum_regression_note(stratified: StratifiedResult | None) -> str:
+    """`` Stratum 'ios' regressed significantly for treatment (stratum_regression_detected).``"""
+    if stratified is None or not stratified.regressions:
+        return ""
+    harmed: dict[str, list[str]] = {}
+    for r in stratified.regressions:
+        harmed.setdefault(r.stratum, []).append(r.treatment)
+    parts = [
+        f"Stratum '{name}' regressed significantly for {', '.join(t)}" for name, t in harmed.items()
+    ]
+    return f" {'; '.join(parts)} (stratum_regression_detected)."
+
+
 def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, Any]:
     """Evaluate A/A pre-period validation checks on a completed analysis result."""
     srm_passed = bool(result.srm.passed)
@@ -1218,6 +1231,10 @@ def recommend(
         state_compromised=state_compromised,
         bayesian_draws=bayesian_draws,
     )
+    if rec is not None and stratified is not None and stratified.regressions:
+        rec.rationale += _stratum_regression_note(stratified)
+        if "stratum_regression_detected" not in rec.risk_flags:
+            rec.risk_flags.append("stratum_regression_detected")
     if rec is not None and inp.variants:
         control_arm, _ = _split_arms(inp.variants)
         if (
