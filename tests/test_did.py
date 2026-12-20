@@ -842,10 +842,46 @@ def test_staggered_rollback_is_rejected_but_a_crossover_is_not():
     assert result["panel"]["negative_weight_share"] == 0.0
 
 
-def test_near_staggered_adoption_flags_negative_weights():
+@pytest.mark.parametrize("rollback", [False, True], ids=["rollout", "rollback"])
+def test_staggered_rollout_with_one_glitch_is_rejected_naming_the_unit(rollback):
+    # Two units launch in period 2, four in period 4, four never do; u0 drops out in period 7,
+    # as an outage or a data glitch would give. The extra switch must not make it a switchback.
+    off = [0] * 8
+    early, late = [0, 1, 1, 1, 1, 1, 1, 1], [0, 0, 0, 1, 1, 1, 1, 1]
+    glitch = [0, 1, 1, 1, 1, 1, 0, 1]
+    treated = np.array([glitch, early, late, late, late, late, off, off, off, off])
+    if rollback:  # the mirror: units stop treatment once, at different times
+        treated[:6] = 1 - treated[:6]
+    _design_error(
+        treated.tolist(),
+        r"Staggered adoption or rollback is not supported.*'2', '4'.*'u0' switches more than once",
+    )
+
+
+@pytest.mark.parametrize(
+    "treated",
+    [
+        # Units toggle every period on shifted schedules; u0 switches once.
+        [[0, 0, 0, 1, 1, 1], *([[0, 1, 0, 1, 0, 1], [1, 0, 1, 0, 1, 0]] * 3)],
+        # A crossover: units switch once at the same time; u0 switches back and forth.
+        [[0, 1, 0, 1, 0, 1], *([[0, 0, 0, 1, 1, 1], [1, 1, 1, 0, 0, 0]] * 3)],
+        # Most units switch once at differing times, but split between on and off, as in a
+        # short randomized switchback; u0 toggles.
+        [[0, 1, 0], [0, 0, 1], [0, 1, 1], [1, 0, 0], [1, 1, 0], [0, 0, 1], [1, 0, 0]],
+    ],
+    ids=["toggling", "crossover", "short-random"],
+)
+def test_a_switchback_with_one_irregular_unit_is_not_rejected(treated):
+    d = np.array(treated, dtype=bool)
+    y = np.random.default_rng(0).standard_normal(d.shape)
+    assert analyze_panel(_panel(y, d))["design"] == "switchback"
+
+
+def test_irregular_switchback_flags_negative_weights():
     starts = [1, 1, 3, 3, 5, 5, 8, 8]
     d = np.array([[t >= s for t in range(8)] for s in starts])
-    d[0, 6] = False  # one reversed cell makes it look like a switchback
+    for i, s in enumerate(starts[:6]):
+        d[i, s + 1] = False  # every launched unit pauses once, so none switches only once
     y = np.random.default_rng(0).standard_normal(d.shape)
     result = analyze_panel(_panel(y, d))
     assert result["panel"]["negative_weight_share"] > 0.05
