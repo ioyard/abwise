@@ -2612,14 +2612,44 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "treatment": {"type": "string"},
                     "control": {"type": "string"},
                     "metric": {"type": "string", "enum": ["conversion_rate", "arpu", "ratio"]},
-                    "omnibus_q": {"type": ["number", "null"], "minimum": 0},
-                    "omnibus_df": {"type": ["integer", "null"], "minimum": 1},
+                    "omnibus_q": {
+                        "type": ["number", "null"],
+                        "minimum": 0,
+                        "description": (
+                            "Fixed only: Cochran's Q over the strata not in "
+                            "omnibus_excluded_strata. Null for other methods, or with "
+                            "null_reason when fewer than 2 strata are testable."
+                        ),
+                    },
+                    "omnibus_df": {
+                        "type": ["integer", "null"],
+                        "minimum": 1,
+                        "description": "Testable strata minus 1; null when omnibus_q is null.",
+                    },
                     "omnibus_p_value": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
                     "omnibus_significant": {"type": ["boolean", "null"]},
                     "contrasts": {
                         "type": "array",
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/InteractionContrast"},
+                    },
+                    "omnibus_excluded_strata": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Fixed only: strata left out of omnibus_q because their effect "
+                            "variance is zero or not estimable (for arpu, an arm under 2 "
+                            "units), the rule that leaves a contrast untested. Empty when "
+                            "every stratum is testable and for other methods."
+                        ),
+                    },
+                    "null_reason": {
+                        "type": ["string", "null"],
+                        "description": (
+                            "Why omnibus_q is null in fixed mode: fewer than 2 strata are "
+                            "testable, and it names the untestable strata. Null when omnibus_q "
+                            "is computed and for other methods, where omnibus_q is always null."
+                        ),
                     },
                 },
                 "required": [
@@ -2631,6 +2661,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "omnibus_p_value",
                     "omnibus_significant",
                     "contrasts",
+                    "omnibus_excluded_strata",
+                    "null_reason",
                 ],
                 "additionalProperties": False,
             },

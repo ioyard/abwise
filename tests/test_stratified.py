@@ -1755,3 +1755,63 @@ def test_bayesian_interaction_flag_bonferroni_counts_only_tested_pairs() -> None
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OmnibusOverTestableStrataTests(unittest.TestCase):
+    """Cochran's Q leaves out strata the pairwise contrasts cannot test (#650)."""
+
+    # Issue #650: a 60-user stratum with no conversions in either arm.
+    SPEC = [
+        ("US", 5000, 500, 5000, 650),
+        ("UK", 5000, 500, 5000, 480),
+        ("LU", 30, 0, 30, 0),
+    ]
+
+    def test_q_is_computed_over_the_testable_strata_against_scipy(self) -> None:
+        res = analyze(parse_payload(_conv_strata_payload(method="fixed", strata_spec=self.SPEC)))
+        assert res.stratified is not None
+        inter = res.stratified.interactions[0]
+
+        lifts, variances = [], []
+        for _, n_c, x_c, n_t, x_t in self.SPEC[:2]:
+            p_c, p_t = x_c / n_c, x_t / n_t
+            lifts.append(p_t - p_c)
+            variances.append(p_c * (1 - p_c) / n_c + p_t * (1 - p_t) / n_t)
+        d, w = np.array(lifts), 1.0 / np.array(variances)
+        expected_q = float(np.sum(w * (d - np.sum(w * d) / np.sum(w)) ** 2))
+        expected_p = float(stats.chi2.sf(expected_q, df=1))
+        # The issue's reference values, computed without LU.
+        self.assertAlmostEqual(expected_q, 15.21517094692064, places=9)
+        self.assertAlmostEqual(expected_p, 9.592965650890291e-05, places=15)
+
+        self.assertEqual(inter.omnibus_df, 1)
+        self.assertAlmostEqual(inter.omnibus_q or 0.0, expected_q, places=9)
+        self.assertAlmostEqual(inter.omnibus_p_value or 0.0, expected_p, places=15)
+        self.assertTrue(inter.omnibus_significant)
+        self.assertEqual(inter.omnibus_excluded_strata, ["LU"])
+        self.assertIsNone(inter.null_reason)
+
+    def test_fewer_than_two_testable_strata_leave_q_null_with_a_reason(self) -> None:
+        for metric in ("conversion_rate", "arpu", "ratio"):
+            with self.subTest(metric=metric):
+                res = analyze(parse_payload(_zero_variance_stratum_payload(metric, "fixed")))
+                assert res.stratified is not None
+                inter = res.stratified.interactions[0]
+                for field in ("omnibus_q", "omnibus_df", "omnibus_p_value", "omnibus_significant"):
+                    self.assertIsNone(getattr(inter, field), field)
+                self.assertEqual(inter.omnibus_excluded_strata, ["bot"])
+                self.assertEqual(
+                    inter.null_reason,
+                    "stratum 'bot' has zero or non-estimable effect variance, leaving fewer "
+                    "than 2 testable strata, so omnibus_q is not tested",
+                )
+
+    def test_report_names_the_left_out_strata_or_the_null_reason(self) -> None:
+        res = analyze(parse_payload(_conv_strata_payload(method="fixed", strata_spec=self.SPEC)))
+        md = build_markdown_report(res)
+        self.assertIn("Q=15.2152, df=1", md)
+        self.assertIn("(leaves out `LU`: zero or non-estimable effect variance)", md)
+
+        res = analyze(parse_payload(_zero_variance_stratum_payload("conversion_rate", "fixed")))
+        md = build_markdown_report(res)
+        self.assertIn("not tested: stratum 'bot' has zero or non-estimable effect variance", md)

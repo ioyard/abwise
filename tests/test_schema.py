@@ -623,6 +623,31 @@ class SchemaValidationAgainstRealPayloadsTests(unittest.TestCase):
             self.assertEqual(res.exit_code, 0, res.output)
             self._assert_valid(json.loads(res.stdout), "analyze-output")
 
+    def test_stratified_output_with_untestable_strata_validates(self):
+        def stratum(name: str, n: int, x_c: int, x_t: int) -> dict[str, Any]:
+            return {
+                "name": name,
+                "variants": [
+                    {"name": "control", "visitors": n, "conversions": x_c, "is_control": True},
+                    {"name": "v1", "visitors": n, "conversions": x_t, "is_control": False},
+                ],
+            }
+
+        us, uk = stratum("US", 5000, 500, 650), stratum("UK", 5000, 500, 480)
+        lu = stratum("LU", 30, 0, 0)
+        for strata, excluded, has_q in (([us, uk, lu], ["LU"], True), ([us, lu], ["LU"], False)):
+            payload = {"experiment_name": "strat_q", "method": "fixed", "strata": strata}
+            res = self.runner.invoke(
+                cli, ["analyze", "-", "--no-config"], input=json.dumps(payload)
+            )
+            self.assertEqual(res.exit_code, 0, res.output)
+            out = json.loads(res.stdout)
+            self._assert_valid(out, "analyze-output")
+            (inter,) = out["stratified"]["interactions"]
+            self.assertEqual(inter["omnibus_excluded_strata"], excluded)
+            self.assertEqual(inter["omnibus_q"] is not None, has_q)
+            self.assertEqual(inter["null_reason"] is None, has_q)
+
     def test_multivariate_cuped_and_cuped_planning_validate_against_schemas(self):
         multi_payload: dict[str, Any] = {
             "experiment_name": "multi_cuped_schema",
