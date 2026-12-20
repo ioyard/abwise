@@ -3199,7 +3199,17 @@ _PLANNING_CONFIG_SOURCE = {
     "type": ["string", "null"],
     "description": (
         "Absolute path of the pyproject.toml whose [tool.abwise] table was loaded (it can set "
-        "cuped_r_squared), or null when none was found or --no-config was given."
+        "method and cuped_r_squared), or null when none was found or --no-config was given."
+    ),
+}
+
+_PLANNING_CONFIG_UNUSED = {
+    "type": "array",
+    "items": {"enum": ["alpha", "expected_split"]},
+    "description": (
+        "Keys set in [tool.abwise] whose value would change this plan but which the plan did "
+        "not apply (duration and power read only method and cuped_r_squared; pass the flag to "
+        "use alpha or expected_split). Empty when none, or when no config was loaded."
     ),
 }
 
@@ -3306,6 +3316,7 @@ def build_duration_output_schema() -> dict[str, Any]:
             "diagnostics": {"type": "object"},
             "clustering": _clustering_output_schema(),
             "config_source": _PLANNING_CONFIG_SOURCE,
+            "config_unused": _PLANNING_CONFIG_UNUSED,
         },
         "required": [
             "schema_version",
@@ -3320,6 +3331,7 @@ def build_duration_output_schema() -> dict[str, Any]:
             "diagnostics",
             "clustering",
             "config_source",
+            "config_unused",
         ],
         "additionalProperties": False,
     }
@@ -3403,6 +3415,7 @@ def build_power_output_schema() -> dict[str, Any]:
             },
             "clustering": _clustering_output_schema(),
             "config_source": _PLANNING_CONFIG_SOURCE,
+            "config_unused": _PLANNING_CONFIG_UNUSED,
         },
         "required": [
             "schema_version",
@@ -3417,6 +3430,7 @@ def build_power_output_schema() -> dict[str, Any]:
             "assumptions",
             "clustering",
             "config_source",
+            "config_unused",
         ],
         "additionalProperties": False,
     }

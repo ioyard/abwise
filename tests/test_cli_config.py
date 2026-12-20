@@ -347,6 +347,161 @@ class PlanningConfigSourceTests(unittest.TestCase):
                     self.assertIsNone(self.plan(command)["config_source"])
 
 
+class PlanningConfigMethodTests(unittest.TestCase):
+    """duration and power read `method` from [tool.abwise] and report the keys they did not use."""
+
+    DURATION = [
+        "duration", "--baseline-rate", "0.05", "--relative-mde", "0.1", "--daily-traffic", "10000",
+    ]  # fmt: skip
+    POWER = [
+        "power", "--baseline-rate", "0.05", "--relative-mde", "0.1", "--n-per-variant", "20000",
+    ]  # fmt: skip
+    COMMANDS = {"duration": DURATION, "power": POWER}
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name).resolve()
+        self.path = self.dir / "pyproject.toml"
+
+    def config(self, body):
+        self.path.write_text(f"[tool.abwise]\n{body}\n", encoding="utf-8")
+
+    def run_cli(self, command, *extra):
+        with chdir(self.dir):
+            return CliRunner().invoke(cli, [*self.COMMANDS[command], *extra])
+
+    def plan(self, command, *extra):
+        result = self.run_cli(command, *extra)
+        self.assertEqual(result.exit_code, 0, result.output)
+        out = json.loads(result.stdout)
+        errors = validate_json_schema(out, get_schema(f"{command}-output"))
+        self.assertEqual(errors, [], f"{command}-output: {errors}")
+        return out
+
+    def test_method_comes_from_config(self):
+        self.config('method = "sequential"')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                self.assertEqual(self.plan(command)["method"], "sequential")
+
+    def test_flag_beats_config_method(self):
+        self.config('method = "sequential"')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                self.assertEqual(self.plan(command, "--method", "fixed")["method"], "fixed")
+
+    def test_input_file_method_beats_config_method(self):
+        self.config('method = "sequential"')
+        (self.dir / "plan.json").write_text(
+            json.dumps(
+                {
+                    "method": "fixed",
+                    "baseline_rate": 0.05,
+                    "relative_mde": 0.1,
+                    "daily_traffic": 1e4,
+                }
+            ),
+            encoding="utf-8",
+        )
+        with chdir(self.dir):
+            result = CliRunner().invoke(cli, ["duration", "plan.json"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(json.loads(result.stdout)["method"], "fixed")
+
+    def test_no_config_ignores_config_method(self):
+        self.config('method = "sequential"')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                result = self.run_cli(command, "--no-config")
+                self.assertEqual(result.exit_code, 2, result.output)
+                self.assertIn("method in [tool.abwise]", result.stderr)
+
+    def test_power_rejects_config_methods_it_cannot_plan(self):
+        for method in ("bayesian", "group-sequential"):
+            with self.subTest(method=method):
+                self.config(f'method = "{method}"')
+                result = self.run_cli("power")
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn("abwise duration", result.stderr)
+                self.assertIn(f"This method is set in [tool.abwise] in {self.path}", result.stderr)
+                self.assertIn("--method", result.stderr)
+                self.assertEqual(self.run_cli("power", "--method", "fixed").exit_code, 0)
+
+    def test_unknown_config_method_exits_1_naming_the_key(self):
+        self.config('method = "bogus"')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                result = self.run_cli(command)
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn("Unknown method 'bogus'", result.stderr)
+                self.assertIn(f"This method is set in [tool.abwise] in {self.path}", result.stderr)
+
+    def test_duration_accepts_every_config_method_power_rejects(self):
+        for method in ("bayesian", "group-sequential"):
+            with self.subTest(method=method):
+                self.config(f'method = "{method}"')
+                self.assertEqual(self.plan("duration")["method"], method)
+
+    def test_config_unused_lists_alpha_that_differs(self):
+        self.config('method = "fixed"\nalpha = 0.1')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                out = self.plan(command)
+                self.assertEqual(out["config_unused"], ["alpha"])
+                self.assertEqual(out["assumptions"]["alpha"], 0.05)
+
+    def test_config_unused_skips_alpha_when_the_flag_matches(self):
+        self.config('method = "fixed"\nalpha = 0.1')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                self.assertEqual(self.plan(command, "--alpha", "0.1")["config_unused"], [])
+
+    def test_config_unused_skips_alpha_for_bayesian_duration(self):
+        self.config('method = "bayesian"\nalpha = 0.1')
+        self.assertEqual(self.plan("duration")["config_unused"], [])
+
+    def test_config_unused_compares_expected_split_with_the_plan(self):
+        self.config('method = "fixed"\nexpected_split = [90, 10]')
+        self.assertEqual(self.plan("duration", "--expected-split", "0.9,0.1")["config_unused"], [])
+        self.assertEqual(self.plan("duration")["config_unused"], ["expected_split"])
+        self.assertEqual(
+            self.plan("duration", "--expected-split", "0.8,0.2")["config_unused"],
+            ["expected_split"],
+        )
+        by_total = ["--n-total", "20000"]
+        power = self.COMMANDS["power"][:-2]  # drop --n-per-variant 20000
+        with chdir(self.dir):
+            same = CliRunner().invoke(cli, [*power, *by_total, "--expected-split", "9,1"])
+            equal = CliRunner().invoke(cli, [*power, *by_total])
+        self.assertEqual(json.loads(same.stdout)["config_unused"], [])
+        self.assertEqual(json.loads(equal.stdout)["config_unused"], ["expected_split"])
+
+    def test_config_unused_equal_split_matches_an_equal_plan(self):
+        self.config('method = "fixed"\nexpected_split = [1, 1, 1]')
+        self.assertEqual(self.plan("duration", "--n-variants", "3")["config_unused"], [])
+        self.assertEqual(self.plan("duration")["config_unused"], ["expected_split"])
+
+    def test_config_unused_lists_a_table_split(self):
+        self.config('method = "fixed"\n[tool.abwise.expected_split]\ncontrol = 1\nv1 = 1')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                self.assertEqual(self.plan(command)["config_unused"], ["expected_split"])
+
+    def test_config_unused_lists_both_sorted(self):
+        self.config('method = "fixed"\nalpha = 0.1\nexpected_split = [3, 1]')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                self.assertEqual(self.plan(command)["config_unused"], ["alpha", "expected_split"])
+
+    def test_config_unused_is_empty_with_no_config(self):
+        self.config('method = "fixed"\nalpha = 0.1\nexpected_split = [3, 1]')
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                out = self.plan(command, "--method", "fixed", "--no-config")
+                self.assertEqual(out["config_unused"], [])
+
+
 class TabularSecondaryMetricsConfigTests(unittest.TestCase):
     """[tool.abwise] secondary_metrics and secondary_correction apply to CSV/XLSX like JSON (#552)."""
 
