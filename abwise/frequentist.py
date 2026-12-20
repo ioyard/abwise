@@ -562,6 +562,11 @@ def _group_sequential_comparison(
         ci = (diff - critical * se, diff + critical * se)
     else:
         ci = None
+    ci_low = float(ci[0]) if ci is not None else None
+    ci_high = float(ci[1]) if ci is not None else None
+    if metric == "conversion_rate":
+        # An early boundary times a sparse table's standard error can pass 1, as in the mSPRT.
+        ci_low, ci_high = clip_rate_difference(ci_low, ci_high)
     return _comparison(
         control,
         treatment,
@@ -569,8 +574,8 @@ def _group_sequential_comparison(
         c_mean,
         t_mean,
         test_statistic=None if no_variance else float(z),
-        ci_low=float(ci[0]) if ci is not None else None,
-        ci_high=float(ci[1]) if ci is not None else None,
+        ci_low=ci_low,
+        ci_high=ci_high,
     )
 
 
