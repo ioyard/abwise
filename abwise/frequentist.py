@@ -218,6 +218,21 @@ def always_valid_ci_margin(se: float, tau: float, alpha: float) -> float:
     return se * (h / tau) * math.sqrt(2.0 * log_inner)
 
 
+def clip_rate_difference(
+    low: float | None, high: float | None, bound: float = 1.0
+) -> tuple[float | None, float | None]:
+    """Cut an interval for a difference of two rates to [-1, 1], where the difference lies.
+
+    An always-valid radius grows without bound as tau shrinks: with no conversions in either arm
+    tau sits at its floor and the radius reaches several units (issue #465). Cutting the set to
+    the parameter space keeps its coverage. ``bound`` is 2 for a difference of two differences.
+    """
+    return (
+        None if low is None else max(-bound, min(low, bound)),
+        None if high is None else max(-bound, min(high, bound)),
+    )
+
+
 def per_comparison_alpha(alpha: float, n_comparisons: int) -> float:
     """Bonferroni-adjusted alpha so the family-wise error rate stays at ``alpha``."""
     return alpha / max(n_comparisons, 1)
@@ -404,6 +419,8 @@ def _frequentist_comparisons(
             finite = math.isfinite(margin)
             ci_low = float(diff_lo - margin) if finite else None
             ci_high = float(diff_hi + margin) if finite else None
+            if metric == "conversion_rate":
+                ci_low, ci_high = clip_rate_difference(ci_low, ci_high)
             # Fieller with the confidence-sequence radius is anytime-valid (docs/methods.md). An
             # exact difference (se = 0) has no radius to scale, so only a known control is used.
             q_seq = margin / se if se > 0.0 else math.inf
