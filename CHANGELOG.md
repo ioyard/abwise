@@ -6,6 +6,66 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 <!-- towncrier release notes start -->
 
+## [1.3.0] - 2026-12-20
+
+Behaviour changes to act on when upgrading:
+
+- **Rerun affected analyses:**
+  - SRM checks (`srm`, including per-stratum ones) where an arm expected fewer than 1,000 visitors (they now use an exact binomial or Monte Carlo test, so `p_value` and `passed` can change);
+  - row-level CSV/XLSX analyses with an uneven positional `--expected-split` (or `[tool.abwise] expected_split`) whose first row was a treatment (positional weights now go to the control first, so rewrite any given in the old order);
+  - `--method sequential --state` experiments with statistical guardrails that shipped after an earlier look showed a guardrail regression (rerun from look 1);
+  - sequential conversion guardrails with a positive `max_relative_change` whose regression appeared only at a positive margin;
+  - `--cuped-folds` analyses with few rows per covariate;
+  - Bayesian analyses whose tiny Beta prior made posterior draws round to exactly `0` or `1`;
+  - `did` panels with large constant baselines that raised `pre_trend_violation`, omitted `joint_p_value`, or reported `relative_lift` as `null` despite a positive `counterfactual_mean`;
+  - ARPU `power` plans that reported a minimum detectable effect at power `1.0`.
+- **Newly rejected inputs (exit `1`):**
+  - `duration` and `power` with `--power` at or below `alpha / (n_variants - 1)` (raise `--power` or lower `--alpha`);
+  - Bayesian `duration` with `--assurance-target` above `0.998`;
+  - a sequential `--state` look that adds, drops or redefines a statistical guardrail or lowers its counts, and two statistical guardrails with the same name under `--state`;
+  - row-level outcomes that vary by less than `1e-140` (rescale them), and a nonsymmetric `covariate_gram` in tiny units.
+- **Output and state files:**
+  - `srm` has new `test` and `variants` fields and `analysis_settings.sequential_state` a new `guardrails` field (if you validate output against a saved schema, regenerate it);
+  - Bayesian `expected_loss` and `multi_arm_expected_loss` can be `null`, with `expected_loss_undefined` in `risk_flags`, for a 2-visitor ARPU arm under the default prior, and that treatment cannot ship;
+  - 1.2.x cannot read a sequential state file that 1.3.0 wrote for an experiment with statistical guardrails, so upgrade every job that shares one together.
+
+### Added
+
+- Each `srm` object (in `analyze` output, `stratified.strata[]` and `abwise srm`) has `variants`, naming the arm behind each count; `abwise srm` gives `null` for counts without names. ([#648](https://github.com/ioyard/abwise/issues/648))
+
+### Fixed
+
+- Under `--method sequential --state`, a statistical guardrail's regression now stands at later looks once shown, and its default `sequential_tau` is pinned like the primary metric's, so a later look can no longer ship past it. Rerun from look 1 any `--state` experiment with statistical guardrails that shipped after an earlier look showed a guardrail regression. ([#484](https://github.com/ioyard/abwise/issues/484))
+- A `sequential` conversion guardrail with a positive `max_relative_change` no longer reports a regression its margin-0 test does not show; on uneven splits a larger margin could turn `inconclusive` into `regressed`. Rerun such guardrails whose regression appeared only at a positive margin, and use `test: "non_inferiority"` to block shipping until a guardrail is shown safe. ([#513](https://github.com/ioyard/abwise/issues/513))
+- Bayesian `duration` now exits 1 for an `--assurance-target` above 0.998 with an error naming the limit. Its simulation of at most 4,800 experiments per day can never show a higher assurance, so such targets used to exit 0 with a null plan. ([#523](https://github.com/ioyard/abwise/issues/523))
+- The minimum detectable effect from `abwise power` is now the smallest effect that reaches the target power at any scale; an ARPU plan with a tiny SD used to report an MDE many orders of magnitude too large at power 1.0. ([#524](https://github.com/ioyard/abwise/issues/524))
+- `abwise duration` and `abwise power` now exit `1` when target `--power` is at or below the per-comparison significance level `alpha / (n_variants - 1)` instead of returning inflated sample sizes or near-zero MDEs. Callers passing a target power at or below `alpha_per_comparison` should raise `--power` above it or lower `--alpha`. ([#527](https://github.com/ioyard/abwise/issues/527))
+- In `abwise did` and `abwise did --validate-only`, the pre-trend test now sets its rounding floor from within-unit pre-period changes instead of raw cross-unit magnitudes, so a large constant unit baseline no longer turns a valid `slope_p_value` to `0.0` or `1.0` or skips the joint test. Rerun panels with large constant baselines that raised `pre_trend_violation` or omitted `joint_p_value`. ([#529](https://github.com/ioyard/abwise/issues/529))
+- In `abwise did`, `effect.relative_lift` now guards `counterfactual_mean` against rounding noise using the scale of treated outcomes and within-unit changes rather than the raw panel maximum, so a large constant never-treated unit no longer nulls a positive relative lift. Rerun `abwise did` on panels with large control baselines where `relative_lift` was `null` despite a positive `counterfactual_mean`. ([#530](https://github.com/ioyard/abwise/issues/530))
+- `abwise did` no longer rejects a balanced panel as having duplicate rows when its numeric periods differ by less than a float can resolve, such as integer timestamps beyond 2**53 (9007199254740992 and 9007199254740993); each label now names its own period. `1` and `1.0` are still one period. ([#531](https://github.com/ioyard/abwise/issues/531))
+- Bayesian `duration --metric arpu` now gives the same plan whatever the metric's unit: a mean and sd near `1e-200` used to plan far too few days and near `1e200` no plan at all. A mean too large for its sd to simulate now exits with a clear error. ([#534](https://github.com/ioyard/abwise/issues/534))
+- `--cuped-folds` now counts each outcome's part in the slopes fitted for the other folds, so with few rows per covariate its intervals and p-values no longer reject a true null too often. With many rows per covariate, results move by under 1%. ([#536](https://github.com/ioyard/abwise/issues/536))
+- Row-level CUPED now gives the same result whatever the covariate's unit; covariates in tiny units (near `1e-200`) used to switch the adjustment off silently. Row-level outcomes that vary by less than `1e-140` now exit with an error asking you to rescale, instead of reporting a zero-width interval. ([#537](https://github.com/ioyard/abwise/issues/537))
+- CUPED input validation now rejects a nonsymmetric `covariate_gram` in any covariate units; the symmetry tolerance used to floor its scale at 1, so tiny-unit matrices always passed. ([#538](https://github.com/ioyard/abwise/issues/538))
+- Group-sequential boundaries no longer inflate when an earlier look's boundary is astronomically far out (an information fraction near 1e-130): the final boundary is again about `1.96` at `--alpha 0.05`, not `3.9`. Plans with ordinary fractions are unchanged. ([#541](https://github.com/ioyard/abwise/issues/541))
+- Sequential and group-sequential `--state` histories (and sequential statistical guardrails) now check monotonicity on `visitors` (and `conversions` for `conversion_rate`) only, instead of rejecting cumulative looks where refunds or negative values reduce `revenue_sum`, `numerator_sum`, or `denominator_sum`. Those sums are still recorded per look in the state file. ([#542](https://github.com/ioyard/abwise/issues/542))
+- Bayesian `probability_beats_control`, `probability_best` and ROPE probabilities no longer favour the control when a tiny Beta prior makes the draws round to exactly 0 or 1, including priors so small (1e-7) that every draw rounds. Two identical all-converted arms under `Beta(0.001, 0.001)` reported 0.03 for the treatment and now report about 0.5. Results without such ties are unchanged. ([#543](https://github.com/ioyard/abwise/issues/543))
+- `heavy_tailed_revenue` now gives the same answer for aggregated ARPU input at any revenue scale. Before, an arm whose mean revenue was 1e-12 or below reported a coefficient of variation of 0 and never flagged, so revenue recorded in very small units could hide a heavy tail. `max_cv` now reports the arm's real CV. ([#544](https://github.com/ioyard/abwise/issues/544))
+- Bayesian ARPU with a 2-visitor arm under the default prior no longer reports a finite expected loss that does not exist and can ship on it: `expected_loss` and `multi_arm_expected_loss` are `null`, `risk_flags` holds `expected_loss_undefined`, and that treatment cannot ship. `probability_beats_control` is unchanged. ([#549](https://github.com/ioyard/abwise/issues/549))
+- When one output file could not be moved into place, files already replaced in the same run (such as `--output` beside a failed `--state` write) are now restored, so the run leaves every target unchanged. ([#557](https://github.com/ioyard/abwise/issues/557))
+- Under a custom `--prior-beta` or `--prior-nig`, the Markdown report now labels the lift as observed and the credible interval as under the custom prior, since a strong prior can pull the interval away from the observed lift. JSON output and default-prior reports are unchanged. ([#559](https://github.com/ioyard/abwise/issues/559))
+- `heavy_tailed_revenue` no longer fires on light-tailed signed revenue whose mean is near 0, such as net revenue after refunds, in row-level input or in aggregated input whose sums show the metric can be negative (a mean of 0 or below, or a sum of squares above the squared sum). Row-level input divides the largest value by the mean absolute value. ([#560](https://github.com/ioyard/abwise/issues/560))
+- The SRM check no longer flags correct splits far more often than `p < 0.001` when an arm expects fewer than 1,000 visitors: it uses the exact binomial test for two arms and a seeded Monte Carlo test for more. The new `srm.test` field names the test, and `srm.reason` reads `p <= 1e-06` at the Monte Carlo floor. ([#570](https://github.com/ioyard/abwise/issues/570))
+- On row-level CSV/XLSX input, positional `--expected-split` weights (and a positional `expected_split` in `[tool.abwise]`) now go to the control first, then the treatments in first-appearance order, as in `duration`. They followed first appearance, so an uneven split whose first row was a treatment could raise a false `srm_detected`: rerun those analyses, and put weights written in that order control first. ([#648](https://github.com/ioyard/abwise/issues/648))
+
+### Documentation
+
+- The sequential `--state` docs now say that a statistical guardrail's regression stands at later looks even when a look's own result is inconclusive or its estimate flips, unlike the primary metric's verdict, and that starting over means a new experiment with a new state file. ([#484](https://github.com/ioyard/abwise/issues/484))
+- "Caveats for subgroup analysis" in `docs/methods.md` now gives the chance that at least one of S strata is significant with no true effect, 1 − (1 − α)^S: about 34% with 8 strata at α = 0.05. ([#493](https://github.com/ioyard/abwise/issues/493))
+- Corrected the recipe for the lift spread τ in `docs/methods.md`: subtract the past experiments' mean squared standard error from the variance of their measured lifts. ([#498](https://github.com/ioyard/abwise/issues/498))
+- `analyze --help` and the input docs now state the order positional `--expected-split` weights follow for each input type (row-level: control first, then treatments by first appearance; JSON: `variants`; aggregated: row order) and recommend `name=weight` pairs for uneven splits. ([#648](https://github.com/ioyard/abwise/issues/648))
+
+
 ## [1.2.1] - 2026-12-16
 
 Behaviour changes to act on when upgrading:
