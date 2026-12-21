@@ -88,7 +88,7 @@ Look identity fields in `analysis_settings`:
 
 `srm` includes `passed`, `p_value`, `test` (the test behind `p_value`: `chi_square`, or `exact_binomial` for two arms and `monte_carlo` for more when an arm expects fewer than 1,000 visitors; see [SRM](methods.md#statistical-methods)), `variants` (the arm behind each entry of the arrays that follow, in their order), `observed`, `expected`, `expected_proportions` (normalized to sum to `1.0`), and `reason`.
 
-`risk_flags` is a top-level list of strings that is **always present** (empty when nothing was flagged), even when `recommendation` is `null`.
+`risk_flags` is a top-level list of strings that is **always present** (empty when nothing was flagged), even when `recommendation` is `null`; `abwise schema analyze-output` lists every value it can hold as an `enum`.
 
 ### Gating vs. Diagnostic `risk_flags`
 
