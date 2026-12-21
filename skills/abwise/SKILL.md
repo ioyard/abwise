@@ -38,7 +38,7 @@ For sizing (`abwise duration --method <sequential|fixed|bayesian|group-sequentia
     --columns variant=variant_name,visitors=exposed_users,conversions=converters,is_control=is_control
   ```
 - **Real sufficient statistics only:** compute every count, sum, and sum of squares from raw data or the warehouse (`revenue_sum_squares` for aggregated ARPU; all five sufficient sums for aggregated ratios; `covariate_sums`/`covariate_gram`/`outcome_covariate_sums` for aggregated multivariate CUPED). When required moments are missing, request the row-level export or re-query the warehouse rather than estimating or fabricating summary numbers. Never sum per-day rows of a daily export into one row per variant, because returning users would count twice. Re-query cumulative distinct users per variant instead.
-- **XLSX workbooks, piped stdin, CSV that will not parse, raw warehouse tables, rejected ARPU sums, or a table analysed without `--primary-metric`:** read [`references/inputs.md`](references/inputs.md).
+- **XLSX workbooks, stdin, unparseable CSV, raw warehouse tables, user-randomized session counts, rejected ARPU sums, or a table analysed without `--primary-metric`:** read [`references/inputs.md`](references/inputs.md).
 - **Row-level exports with a user id:** add `unit=<user id column>` to `--columns`; [`references/srm-and-data-quality.md`](references/srm-and-data-quality.md) explains the unit and blank-outcome flags it raises.
 - **Revenue or ratio metrics, CUPED/CUPAC covariates, or cluster-randomized tests** (accounts, households or stores assigned whole): read [`references/metrics-and-cuped.md`](references/metrics-and-cuped.md).
 - **Geo or switchback tests** (whole regions treated): read [`references/did.md`](references/did.md) and run `abwise did`.
@@ -69,7 +69,7 @@ Open a reference only when the run takes its branch.
 - [`references/srm-and-data-quality.md`](references/srm-and-data-quality.md): sizing and localising a failed SRM check, row-level unit flags, covariate leakage, A/A resampling.
 - [`references/state-and-peeking.md`](references/state-and-peeking.md): `--state` and `--look-id` for sequential, group-sequential and Bayesian looks, lock files, fixed-horizon peeking, first-exposure cohorts for novelty effects.
 - [`references/planning.md`](references/planning.md): `duration` and `power` inputs, CUPED and cluster planning, Bayesian planning bounds.
-- [`references/inputs.md`](references/inputs.md): XLSX sheets, stdin, CSV encoding, warehouse SQL rules, rejected ARPU sums, the metric a table implies.
+- [`references/inputs.md`](references/inputs.md): XLSX sheets, stdin, CSV encoding, warehouse SQL, session denominators, rejected ARPU sums, the metric a table implies.
 - [`references/metrics-and-cuped.md`](references/metrics-and-cuped.md): CUPED/CUPAC, heavy tails, cluster-randomized tests, guardrails, ROPE, expected loss, sparse conversions.
 - [`references/did.md`](references/did.md): geo and switchback panels with `abwise did`.
 - [`references/flag-combinations.md`](references/flag-combinations.md): which flags each method accepts and which combinations exit `2`.
