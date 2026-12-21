@@ -1329,7 +1329,9 @@ def analyze(
                     rows,
                     lambda table, seed: run_analysis(
                         parse_payload(
-                            split_resample_seed({**build(table), "random_seed": seed})[0]
+                            split_resample_seed(
+                                {**build(table, tail_diagnostics=False), "random_seed": seed}
+                            )[0]
                         ),
                         aa_mode=True,
                     ),
