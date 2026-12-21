@@ -2490,7 +2490,10 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "type": "number",
                         "minimum": 0,
                         "maximum": 1,
-                        "description": "One-sided Kolmogorov-Smirnov D+ = max(F_n(u) - u).",
+                        "description": (
+                            "One-sided Kolmogorov-Smirnov D+ = max(r_i / n - p_(i)) over the "
+                            "sorted p-values, with tied p-values at their mid-rank."
+                        ),
                     },
                     "ks_p_value": {"type": "number", "minimum": 0, "maximum": 1},
                     "p_values_too_small": {
@@ -2498,8 +2501,11 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "description": (
                             "True when the one-sided Kolmogorov-Smirnov test finds the p-values "
                             "smaller than uniform at the 0.01 level (approximate p-value). "
-                            "One-sided, so valid discrete or conservative p-values (exact "
-                            "counts, always-valid) are flagged at most 1% of the time."
+                            "Conservative (always-valid) p-values are not flagged. Tied "
+                            "p-values take their mid-rank, so a calibrated conversion test on "
+                            "two equal arms is flagged about 1% of the time. Unequal arms or "
+                            "three or more arms give clustered conversion p-values that many "
+                            "resamples can flag; see p_value_quantiles."
                         ),
                     },
                 },

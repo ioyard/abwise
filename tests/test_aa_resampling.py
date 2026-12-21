@@ -97,6 +97,31 @@ def test_ks_below_uniform_matches_scipy(n, shape):
     assert p == pytest.approx(ref.pvalue, abs=0.002)
 
 
+def _pooled_z_null_law(rows: int, conversions: int) -> tuple[np.ndarray, np.ndarray]:
+    arm = rows // 2
+    control = np.arange(conversions + 1)
+    weights = stats.hypergeom.pmf(control, rows, conversions, arm)
+    rate = conversions / rows
+    se = math.sqrt(rate * (1 - rate) * 2 / arm)
+    p = 2 * stats.norm.sf(np.abs(conversions - 2 * control) / arm / se)
+    return p, weights / weights.sum()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_ks_below_uniform_does_not_flag_calibrated_discrete_p_values(seed):
+    support, weights = _pooled_z_null_law(2000, 200)
+    p_values = np.random.default_rng(seed).choice(support, size=10_000, p=weights)
+    _, p = ks_below_uniform(p_values)
+    assert p > 0.01
+
+
+def test_ks_below_uniform_flags_discrete_p_values_that_are_too_small():
+    support, weights = _pooled_z_null_law(2000, 200)
+    p_values = np.random.default_rng(0).choice(support, size=2000, p=weights) ** 1.5
+    _, p = ks_below_uniform(p_values)
+    assert p < 1e-6
+
+
 @pytest.mark.parametrize(
     ("k", "n", "p"),
     [(9, 100, 0.05), (5000, 100000, 0.05)],
@@ -144,6 +169,19 @@ def test_calibrated_fixed_analysis_has_false_positive_rate_near_alpha(tmp_path):
     assert comp["p_values_too_small"] is False
     assert resampling["arm_sizes"] == {"control": 1500, "treatment": 1500}
     assert resampling["p_value_type"] == "p_value"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_calibrated_conversion_p_values_are_not_flagged_as_too_small(tmp_path, seed):
+    rows = [
+        f"{'control' if i % 2 == 0 else 'treatment'},{int(i % 20 in (0, 1))}" for i in range(2000)
+    ]
+    path = _write_rows(tmp_path / "ks.csv", "variant,converted", rows)
+    args = [path, "--method", "fixed", "--aa", "--aa-resamples", "1000"]
+    data = _run([*args, "--random-seed", str(seed)])
+    [comp] = data["aa_check"]["resampling"]["comparisons"]
+    assert comp["p_values_too_small"] is False
 
 
 def test_heavy_tailed_revenue_shows_non_uniform_p_values(tmp_path):
