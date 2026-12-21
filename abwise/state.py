@@ -742,6 +742,20 @@ class LookHistory:
             "mismatches": list(self.mismatches),
         }
 
+    def _record_missing_indicators(self, data: dict[str, Any], inp: AnalysisInput) -> None:
+        """Record this look's CUPED settings in ``data`` when it added a missing indicator.
+
+        A later look without that indicator is then a mismatch.
+        """
+        before, settings = data.get("cuped_settings"), _cuped_settings(inp)
+        if (
+            not self.forced
+            and before is not None
+            and settings is not None
+            and _new_missing_indicators(before, settings, inp)
+        ):
+            data["cuped_settings"] = settings
+
     def record(
         self,
         inp: AnalysisInput,
@@ -777,16 +791,7 @@ class LookHistory:
                 data["cuped_settings"] = settings
         else:
             data = {**self._data, "looks": list(self.looks)}
-            # A look that added a missing indicator records it, so a later look without it
-            # is a mismatch.
-            before, settings = data.get("cuped_settings"), _cuped_settings(inp)
-            if (
-                not self.forced
-                and before is not None
-                and settings is not None
-                and _new_missing_indicators(before, settings, inp)
-            ):
-                data["cuped_settings"] = settings
+            self._record_missing_indicators(data, inp)
         # A pinned tau is kept; one still unpinned (null) takes this look's when it is pinnable.
         # A treatment added by a forced look gets its own.
         taus = dict(data["sequential_tau"])
