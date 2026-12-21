@@ -82,6 +82,7 @@ Bayesian defaults:
 
 Opt-in recommendations:
 - `--recommend` / `--no-recommend` enables or disables automated recommendation output (works with `bayesian`, `sequential`, and `fixed`).
+- **Higher is better.** The primary metric has no direction setting: `--recommend`, `probability_beats_control`, `probability_best`, `expected_loss`, the ROPE and `--non-inferiority-margin` all read a higher value as better. For a lower-is-better metric such as churn, refund rate or delivery time, a fall reads as a loss and a rise ships: a churn rate that rises from 6.0% to 6.9% gets `ship_treatment` under every method. For such a metric, leave out `--recommend`, the ROPE and the margin, and read the sign of `absolute_lift` and its interval yourself; estimates, intervals and p-values do not depend on direction. A direction setting is tracked in [#618](https://github.com/ioyard/abwise/issues/618).
 - In Bayesian mode, passing `--prob-threshold` (default `0.95`), `--max-expected-loss` (in metric units; defaults to `0.001` for `conversion_rate`) or `--max-relative-expected-loss` (a fraction of `|control value|`; defaults to `0.01` for `arpu` and `ratio`) also implies `--recommend`. Pass at most one of the two expected-loss flags (both exit `2`); see [Expected-loss thresholds](methods.md#expected-loss-thresholds).
 
 Sequential defaults:
