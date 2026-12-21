@@ -1815,3 +1815,44 @@ class OmnibusOverTestableStrataTests(unittest.TestCase):
         res = analyze(parse_payload(_zero_variance_stratum_payload("conversion_rate", "fixed")))
         md = build_markdown_report(res)
         self.assertIn("not tested: stratum 'bot' has zero or non-estimable effect variance", md)
+
+
+def test_validate_only_flags_a_sparse_stratum_like_analyze() -> None:
+    # Returning users nearly all convert and new users nearly never do: the pooled table is not
+    # sparse, but each stratum's table is, so the stratified analysis flags sparse_conversions.
+    payload = _conv_strata_payload(
+        strata_spec=[("returning", 60, 58, 60, 59), ("new", 60, 2, 60, 1)]
+    )
+    runner = CliRunner()
+    flags = {}
+    for mode in ("analyze", "validate"):
+        extra = ["--validate-only"] if mode == "validate" else []
+        result = runner.invoke(
+            cli, ["analyze", "-", "--method", "fixed", *extra], input=json.dumps(payload)
+        )
+        assert result.exit_code == 0, result.output
+        flags[mode] = json.loads(result.stdout)["risk_flags"]
+    assert "sparse_conversions" in flags["analyze"]
+    assert "sparse_conversions" in flags["validate"]
+
+
+def test_stratified_ratio_flags_few_clusters_within_a_stratum(tmp_path: Path) -> None:
+    # 12 accounts per arm in each of two strata: 24 per arm pooled clears the 20-cluster line,
+    # but each stratum's Delta-method test runs on 12.
+    path = tmp_path / "accounts.csv"
+    rows = ["account_id,region,arm,users,converted"]
+    for region in ("eu", "us"):
+        for arm in ("control", "treatment"):
+            for i in range(12):
+                users = 30 + 7 * i
+                rows.append(
+                    f"{region}_{arm}_{i},{region},{arm},{users},{users * (10 + i % 4) // 100}"
+                )
+    path.write_text("\n".join(rows) + "\n")
+    columns = "variant=arm,numerator=converted,denominator=users,unit=account_id,stratum=region"
+    for extra in ([], ["--validate-only"]):
+        result = CliRunner().invoke(
+            cli, ["analyze", str(path), "--method", "fixed", "--columns", columns, *extra]
+        )
+        assert result.exit_code == 0, result.output
+        assert "few_clusters" in json.loads(result.stdout)["risk_flags"]
