@@ -23,7 +23,9 @@ from .models import BAYESIAN_POLICY_KEYS
 # A tabular input's rows, and how to build the analysis payload from them (or from the same
 # rows reassigned to arms, for --aa-resamples).
 Rows = Sequence[dict[str, Any]]
-TableSource = tuple[Rows, Callable[[Rows], dict[str, Any]]]
+# The rows and a payload builder; ``build(rows, tail_diagnostics=False)`` skips the row-level
+# tail diagnostics, which --aa-resamples does not read.
+TableSource = tuple[Rows, Callable[..., dict[str, Any]]]
 
 # `--help` sections for commands with many options. Order here is the order in --help.
 IO = "Input/Output"
@@ -958,9 +960,14 @@ def _load_analysis_payload(
     def tabular(
         rows: Rows, mapping: ColumnMapping | None, default_name: str
     ) -> tuple[dict[str, Any], TableSource]:
-        def build(table: Rows) -> dict[str, Any]:
+        def build(table: Rows, *, tail_diagnostics: bool = True) -> dict[str, Any]:
             payload = _scope_tabular_config_settings(
-                build_payload_from_rows(table, defaults=merged_defaults, mapping=mapping)
+                build_payload_from_rows(
+                    table,
+                    defaults=merged_defaults,
+                    mapping=mapping,
+                    tail_diagnostics=tail_diagnostics,
+                )
             )
             if payload.get("experiment_name") in {None, "", "table_input_experiment"}:
                 payload["experiment_name"] = default_name
