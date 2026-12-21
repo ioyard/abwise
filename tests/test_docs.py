@@ -401,6 +401,12 @@ def test_every_risk_flag_is_documented_for_agents() -> None:
     missing = sorted(f for f in flags if f"`{f}`" not in agents)
     assert not missing, f"docs/agents.md does not name these risk flags: {missing}"
 
+    from abwise.schemas import build_analyze_output_schema
+
+    analyze_rows = set(re.findall(r"^\| `([a-z_]+)` \| `analyze", agents, flags=re.M))
+    schema = build_analyze_output_schema()["properties"]["risk_flags"]["items"]
+    assert set(schema.get("enum", [])) == analyze_rows, "analyze-output risk_flags enum drifted"
+
 
 def test_significantly_worse_flags_name_the_methods_that_raise_them(tmp_path: Path) -> None:
     """The flag table names the methods behind each multi-arm loser note (#646).
