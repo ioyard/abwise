@@ -1555,7 +1555,8 @@ def did(
 ) -> None:
     """Difference-in-differences for geo and switchback panels.
 
-    The input has one row per unit and period.
+    The input has one row per unit and period. The p-value and interval hold for one
+    analysis at an end date fixed before launch: treat interim runs as descriptive.
     """
     _default_to_one_blas_thread()
     from .connectors import ColumnMapping, parse_column_mapping, read_csv_text, read_table
