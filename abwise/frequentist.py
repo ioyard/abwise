@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import sys
 from collections.abc import Callable
+from functools import lru_cache
 from statistics import NormalDist
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -837,7 +838,13 @@ def student_t_ppf(q: float, df: float) -> float:
     if q == 0.5:
         return 0.0
     if q < 0.5:
-        return -student_t_ppf(1.0 - q, df)
+        return -_student_t_upper_ppf(1.0 - q, df)
+    return _student_t_upper_ppf(q, df)
+
+
+@lru_cache(maxsize=1024)
+def _student_t_upper_ppf(q: float, df: float) -> float:
+    """``student_t_ppf`` for ``q > 0.5``, cached: callers repeat a ``(q, df)`` pair often."""
     if df > 1e7:
         return NormalDist().inv_cdf(q)
     if df == 1.0:
@@ -848,18 +855,23 @@ def student_t_ppf(q: float, df: float) -> float:
 
     target = 2.0 * (1.0 - q)
     z = NormalDist().inv_cdf(q)
-    lo = max(0.0, z * 0.9)
-    while student_t_two_sided_p(lo, df) < target:
-        lo *= 0.5
-    hi = max(z * 1.1, 1.0)
-    while student_t_two_sided_p(hi, df) > target:
-        hi *= 2.0
+    # Cornish-Fisher expansion in 1/df (Abramowitz & Stegun 26.7.5): within 1e-6 relative of
+    # the root from df = 30 (2e-4 at df = 10), so Newton needs one or two steps.
+    z2 = z * z
+    g1 = (z2 + 1.0) * z / 4.0
+    g2 = ((5.0 * z2 + 16.0) * z2 + 3.0) * z / 96.0
+    g3 = (((3.0 * z2 + 19.0) * z2 + 17.0) * z2 - 15.0) * z / 384.0
+    g4 = ((((79.0 * z2 + 776.0) * z2 + 1482.0) * z2 - 1920.0) * z2 - 945.0) * z / 92160.0
+    t_val = z + (g1 + (g2 + (g3 + g4 / df) / df) / df) / df
+    if not (0.0 < t_val < math.inf):
+        t_val = z
 
+    # The two-sided p-value is convex and decreasing in t > 0, so Newton steps from below the
+    # root stay below it, and a step from above lands below it or is replaced by bisection.
     log_norm = math.lgamma((df + 1.0) / 2.0) - math.lgamma(df / 2.0) - 0.5 * math.log(df * math.pi)
-    t_val = min(max(z, lo), hi)
-    for _ in range(60):
-        p = student_t_two_sided_p(t_val, df)
-        err = p - target
+    lo, hi = 0.0, math.inf
+    for _ in range(100):
+        err = student_t_two_sided_p(t_val, df) - target
         if err > 0.0:
             lo = t_val
         else:
@@ -867,9 +879,13 @@ def student_t_ppf(q: float, df: float) -> float:
         if abs(err) <= 1e-15 * max(target, 1e-15) or (hi - lo) <= 1e-14 * max(1.0, t_val):
             break
         log_pdf = log_norm - ((df + 1.0) / 2.0) * math.log1p((t_val * t_val) / df)
-        deriv = -2.0 * math.exp(log_pdf)
-        cand = t_val - err / deriv if deriv != 0.0 else 0.5 * (lo + hi)
-        t_val = cand if lo < cand < hi else 0.5 * (lo + hi)
+        pdf = math.exp(log_pdf)
+        cand = t_val + err / (2.0 * pdf) if pdf > 0.0 else math.nan
+        if not lo < cand < hi:
+            cand = 0.5 * (lo + hi) if hi < math.inf else 2.0 * t_val
+        if abs(cand - t_val) <= 1e-14 * t_val:
+            return cand
+        t_val = cand
     return t_val
 
 

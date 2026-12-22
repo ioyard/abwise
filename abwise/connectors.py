@@ -1509,7 +1509,10 @@ def _attach_row_cuped(
 
 
 def _build_payload_from_row_level(
-    rows: Sequence[dict[str, Any]], defaults: dict[str, Any] | None = None
+    rows: Sequence[dict[str, Any]],
+    defaults: dict[str, Any] | None = None,
+    *,
+    tail_diagnostics: bool = True,
 ) -> dict[str, Any]:
     defaults = defaults or {}
     table = Table.from_rows(rows)
@@ -1747,7 +1750,7 @@ def _build_payload_from_row_level(
                 cov_mats, cov_cols
             )
 
-        if primary_metric != "quantile":
+        if primary_metric != "quantile" and tail_diagnostics:
             extra_interpretation["arpu_tail_diagnostics"] = row_level_tail_diagnostics(arrays)
 
         cuped_data = []
@@ -2643,7 +2646,11 @@ def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
 
 
 def _build_payload_from_mapped(
-    rows: Sequence[dict[str, Any]], mapping: ColumnMapping, defaults: dict[str, Any]
+    rows: Sequence[dict[str, Any]],
+    mapping: ColumnMapping,
+    defaults: dict[str, Any],
+    *,
+    tail_diagnostics: bool = True,
 ) -> dict[str, Any]:
     if not rows:
         raise ValueError("Input table is empty.")
@@ -2670,12 +2677,14 @@ def _build_payload_from_mapped(
     if mapping.shape == "row_level":
         unit_col = mapping.roles.get("unit")
         if unit_col is None:
-            return _build_payload_from_row_level(table, defaults)
+            return _build_payload_from_row_level(table, defaults, tail_diagnostics=tail_diagnostics)
         checks = _unit_checks(table, unit_col)
         roles = {role: hdr for role, hdr in mapping.roles.items() if role != "unit"}
         columns = {key: col for key, col in table.columns.items() if key != unit_col}
         payload = _build_payload_from_row_level(
-            Table(columns, table.n_rows, roles, table.row_numbers), defaults
+            Table(columns, table.n_rows, roles, table.row_numbers),
+            defaults,
+            tail_diagnostics=tail_diagnostics,
         )
         payload["input_interpretation"]["unit_checks"] = checks
         return payload
@@ -2707,11 +2716,19 @@ def build_payload_from_rows(
     rows: Sequence[dict[str, Any]],
     defaults: dict[str, Any] | None = None,
     mapping: ColumnMapping | None = None,
+    *,
+    tail_diagnostics: bool = True,
 ) -> dict[str, Any]:
-    """Build the analysis payload; a ``mapping`` needs ``rows`` read with it (see read_table)."""
+    """Build the analysis payload; a ``mapping`` needs ``rows`` read with it (see read_table).
+
+    ``tail_diagnostics=False`` skips the row-level ARPU tail diagnostics, so the analysis falls
+    back to the aggregated ones; ``--aa-resamples`` reads no tail diagnostic.
+    """
     primary_metric = (defaults or {}).get("primary_metric")
     if mapping is not None:
-        payload = _build_payload_from_mapped(rows, mapping, defaults or {})
+        payload = _build_payload_from_mapped(
+            rows, mapping, defaults or {}, tail_diagnostics=tail_diagnostics
+        )
     else:
         covariate_column = (defaults or {}).get("covariate_column")
         stratum_column = (defaults or {}).get("stratum_column")
@@ -2724,7 +2741,9 @@ def build_payload_from_rows(
         )
         try:
             if shape == "row_level":
-                payload = _build_payload_from_row_level(table, defaults)
+                payload = _build_payload_from_row_level(
+                    table, defaults, tail_diagnostics=tail_diagnostics
+                )
             else:
                 payload = _build_payload_from_aggregated(table, defaults)
         except _NotANumberCell as exc:

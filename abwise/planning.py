@@ -685,10 +685,9 @@ def fixed_horizon_duration_conversion(
     z_beta = _z(power)
     if proportions is None:
         p_bar = 0.5 * (p1 + p2)
-        # A clustered test is analysed as a ratio metric, whose z-test uses unpooled variances.
-        null_var = (
-            2 * p_bar * (1 - p_bar) if cluster_design is None else p1 * (1 - p1) + p2 * (1 - p2)
-        )
+        # CUPED (Welch on residual moments) and a clustered test (a ratio metric's z-test) both
+        # run unpooled tests; only the plain two-proportion test pools under the null.
+        null_var = 2 * p_bar * (1 - p_bar) if not scaled else p1 * (1 - p1) + p2 * (1 - p2)
         numerator = (
             z_alpha * math.sqrt(null_var) + z_beta * math.sqrt(p1 * (1 - p1) + p2 * (1 - p2))
         ) ** 2
@@ -707,9 +706,7 @@ def fixed_horizon_duration_conversion(
         for p_j in proportions[1:]:
             p_bar = (p_c * p1 + p_j * p2) / (p_c + p_j)
             inv_sum = 1.0 / p_c + 1.0 / p_j
-            null_var = (
-                p_bar * (1 - p_bar) * inv_sum if cluster_design is None else v_c / p_c + v_t / p_j
-            )
+            null_var = p_bar * (1 - p_bar) * inv_sum if not scaled else v_c / p_c + v_t / p_j
             numerator = (
                 z_alpha * math.sqrt(null_var) + z_beta * math.sqrt(v_c / p_c + v_t / p_j)
             ) ** 2
@@ -836,7 +833,7 @@ def sequential_duration_conversion(
     def size(target: float) -> list[int]:
         if proportions is None:
             unit_test_var, unit_true_var = _msprt_conversion_variances(p1, p2, 1.0, 1.0)
-            if cluster_design is not None:  # the ratio metric's SE is unpooled
+            if scaled:  # CUPED residuals and the clustered ratio metric both have an unpooled SE
                 unit_test_var = unit_true_var
             if scaled:
                 unit_test_var *= vf
@@ -855,7 +852,7 @@ def sequential_duration_conversion(
         n_total_required = 0
         for p_j in proportions[1:]:
             u_test, u_true = _msprt_conversion_variances(p1, p2, p_c, p_j)
-            if cluster_design is not None:
+            if scaled:
                 u_test = u_true
             if scaled:
                 u_test *= vf

@@ -446,7 +446,8 @@ def group_sequential_duration(
     Turnbull 2000, chapter 2). A conversion test's standard error is the larger of the pooled
     null and the unpooled one, as in ``analyze`` (``sequential_conversion_se``), so its maximum
     sample size is solved for that statistic directly: with a skewed split or a large lift the
-    two-proportion plan scaled by ``R`` would fall short of the power asked for.
+    two-proportion plan scaled by ``R`` would fall short of the power asked for. With CUPED the
+    test runs on unpooled residual moments, so the plan uses the unpooled variance alone.
     """
     if isinstance(looks, bool) or not isinstance(looks, int) or not 1 <= looks <= MAX_LOOKS:
         raise ValueError(f"looks must be a whole number from 1 to {MAX_LOOKS}, got {looks!r}.")
@@ -464,13 +465,16 @@ def group_sequential_duration(
     n_variants = fixed.assumptions["n_variants"]
     if fixed.assumptions["metric"] == "conversion_rate":
         p1, p2 = fixed.diagnostics["p_control"], fixed.diagnostics["p_treatment"]
-        variance_factor = 1.0 - fixed.assumptions.get("cuped_r_squared", 0.0)
+        r2 = fixed.assumptions.get("cuped_r_squared", 0.0)
+        variance_factor = 1.0 - r2
         weights = (
             [(1.0, 1.0)] if proportions is None else [(proportions[0], p) for p in proportions[1:]]
         )
         required, expected = 0.0, 1.0
         for w_c, w_t in weights:
             v_test, v_true = _msprt_conversion_variances(p1, p2, w_c, w_t)
+            if r2 > 0.0:  # CUPED tests on unpooled residual moments, never the pooled null
+                v_test = v_true
             drift, stop = _power_design(fractions, critical, power, math.sqrt(v_true / v_test))
             n = drift**2 * v_true * variance_factor / (p2 - p1) ** 2
             if n > required:
@@ -869,6 +873,7 @@ class GroupSequentialHistory(LookHistory):
                 data["cuped_settings"] = cuped
         else:
             data = {**self._data, "looks": list(self.looks)}
+            self._record_missing_indicators(data, inp)
         fields = COUNT_FIELDS.get(inp.primary_metric, ("visitors",))
         intervals = gs["running_intervals"]
         data["looks"].append(

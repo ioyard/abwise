@@ -55,6 +55,7 @@ from .stats import (
     default_sequential_tau,
     e_bh_adjusted_p_values,
     e_value_threshold,
+    has_few_clusters,
     normal_two_sided_p,
     ratio_centred_sums,
 )
@@ -200,6 +201,42 @@ def _cochran_q_test(
     return float(q_stat), df, float(p_val), bool(p_val <= alpha)
 
 
+def stratum_data_risk_flags(inp: AnalysisInput) -> list[str]:
+    """Data-quality flags read from the strata alone, before any test is run.
+
+    ``evaluate_stratified`` reports them in ``stratified.risk_flags`` and ``--validate-only``
+    raises them too, so a dry run flags the same strata as the analysis. Sparse strata use the
+    fixed-horizon rule under both frequentist methods, so they flag the same tables.
+    """
+    metric = inp.primary_metric
+    primary_by_name = {v.name: v for v in inp.variants}
+    strata = [_ordered_stratum_variants(inp.variants, s, primary_by_name) for s in inp.strata]
+    flags: list[str] = []
+    if metric == "arpu" and any(v.visitors < 2 for s_vars in strata for v in s_vars):
+        flags.append("insufficient_arpu_variance")
+    if any(
+        not evaluate_srm(s_vars, expected_split=inp.expected_split, n_strata=len(strata)).passed
+        for s_vars in strata
+    ):
+        flags.append("stratum_srm_detected")
+    if metric == "ratio" and any(has_few_clusters(s_vars) for s_vars in strata):
+        flags.append("few_clusters")
+    if inp.method != "bayesian" and metric == "conversion_rate":
+        arms = [_split_arms(s_vars) for s_vars in strata]
+        n_treatments = len(arms[0][1])
+        if any(
+            is_sparse_strata(
+                [
+                    ConversionTable(c.conversions, c.visitors, ts[t].conversions, ts[t].visitors)
+                    for c, ts in arms
+                ]
+            )
+            for t in range(n_treatments)
+        ):
+            flags.append("sparse_conversions")
+    return flags
+
+
 def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
     """Evaluate per-stratum inference, stratum-weighted overall effects, and interaction tests."""
     control, treatments = _split_arms(inp.variants)
@@ -238,13 +275,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         if metric == "ratio":
             overall_ratio_rng = np.random.default_rng(child_seeds[n_strata])
 
-    risk_flags: list[str] = []
-    any_stratum_srm_failed = False
-
-    if metric == "arpu" and any(
-        v.visitors < 2 for s_vars in ordered_strata_variants for v in s_vars
-    ):
-        risk_flags.append("insufficient_arpu_variance")
+    risk_flags = stratum_data_risk_flags(inp)
 
     for s_idx, (stratum, s_vars, n_s, w_s) in enumerate(
         zip(inp.strata, ordered_strata_variants, stratum_visitors, weights, strict=True)
@@ -253,8 +284,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         stratum_controls.append(s_control)
         stratum_treatments_list.append(s_treatments)
         s_srm = evaluate_srm(s_vars, expected_split=inp.expected_split, n_strata=n_strata)
-        if not s_srm.passed:
-            any_stratum_srm_failed = True
 
         s_inp = AnalysisInput(
             experiment_name=f"{inp.experiment_name}:{stratum.name}",
@@ -329,9 +358,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             )
         )
 
-    if any_stratum_srm_failed:
-        risk_flags.append("stratum_srm_detected")
-
     # 2. Stratum-weighted overall comparisons
     combined_ratio_ctrl: tuple[float, float] | None = None
     combined_ratio_trts: list[tuple[float, float]] = []
@@ -384,7 +410,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         )
     elif inp.method == "fixed":
         z_crit = NormalDist().inv_cdf(1.0 - alpha_comp / 2.0)
-        any_sparse = False
         for t_idx, treatment in enumerate(treatments):
             if metric == "ratio":
                 assert combined_ratio_ctrl is not None
@@ -412,7 +437,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 ]
                 if is_sparse_strata(tables):
                     raw_p, stat = stratified_exact_p_value(tables), None
-                    any_sparse = True
                 else:
                     raw_p, stat = stratified_score_test(weights, tables)
                 ci = stratified_newcombe_ci(weights, tables, z_crit)
@@ -500,11 +524,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 )
             )
         _apply_correction(overall_comparisons, correction, inp.alpha, sequential=False)
-        if any_sparse:
-            risk_flags.append("sparse_conversions")
     else:
         # Sequential stratum-weighted overall effect
-        any_sparse = False
         for t_idx, treatment in enumerate(treatments):
             if metric == "ratio":
                 assert combined_ratio_ctrl is not None
@@ -516,15 +537,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             rel_lift = None if strat_ctrl_zero else _relative(diff, overall_control_rate)
             exact = False
             if metric == "conversion_rate":
-                # The fixed-horizon rule for sparse strata, so both methods flag the same tables.
-                any_sparse = any_sparse or is_sparse_strata(
-                    [
-                        ConversionTable(
-                            c.conversions, c.visitors, st[t_idx].conversions, st[t_idx].visitors
-                        )
-                        for c, st in zip(stratum_controls, stratum_treatments_list, strict=True)
-                    ]
-                )
                 se_sq = 0.0
                 for s, w in enumerate(weights):
                     s_c = stratum_controls[s]
@@ -623,8 +635,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 )
             )
         _apply_correction(overall_comparisons, correction, inp.alpha, sequential=True)
-        if any_sparse:
-            risk_flags.append("sparse_conversions")
 
     attach_rope_status(overall_comparisons, rope=inp.rope, relative_rope=inp.relative_rope)
 

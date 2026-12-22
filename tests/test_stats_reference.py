@@ -106,12 +106,15 @@ def test_student_t_two_sided_p_degenerate_inputs() -> None:
     assert student_t_two_sided_p(0.0, 5.0) == 1.0
 
 
-@pytest.mark.parametrize(
-    ("df", "q"), [(0.8, 1e-4), (1.0, 0.975), (5.0, 0.025), (29.7, 0.9995), (2e7, 0.9)]
-)
-def test_student_t_ppf_matches_scipy(df: float, q: float) -> None:
-    expected = stats.norm.ppf(q) if df > 1e7 else stats.t.ppf(q, df)
-    assert student_t_ppf(q, df) == pytest.approx(expected, rel=1e-7, abs=1e-12)
+def test_student_t_ppf_matches_scipy() -> None:
+    # The Newton search from a Cornish-Fisher start: df < 1, small, Welch-sized and
+    # Hill-expansion df, then the normal cutoff; q from near the median to a 1e-9 tail.
+    for df in (0.3, 0.8, 1.5, 3.0, 4.7, 29.7, 197.0, 9998.7, 1e5, 3e6, 2e7):
+        for q in (0.501, 0.6, 0.9, 0.975, 0.9995, 1.0 - 1e-6, 1.0 - 1e-9):
+            expected = stats.norm.ppf(q) if df > 1e7 else stats.t.ppf(q, df)
+            got = student_t_ppf(q, df)
+            assert got == pytest.approx(expected, rel=1e-10), (df, q)
+            assert student_t_ppf(1.0 - q, df) == pytest.approx(-got, rel=1e-10), (df, q)
 
 
 @pytest.mark.parametrize("q", [0.0, 1.5])

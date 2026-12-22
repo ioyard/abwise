@@ -188,7 +188,8 @@ def test_cuped_missing_indicator_without_blanks_changes_nothing(tmp_path: Path) 
     assert _interpretation(auto)["cuped_missing"]["covariates"]["pre"]["indicator"] is None
 
 
-def _sequential_look(path: Path, state: Path, *args: str) -> Any:
+def _state_look(path: Path, state: Path, *args: str, method: str = "sequential") -> Any:
+    plan = ["--max-n-total", "1000"] if method == "group-sequential" else []
     return CliRunner().invoke(
         cli,
         [
@@ -196,7 +197,8 @@ def _sequential_look(path: Path, state: Path, *args: str) -> Any:
             str(path),
             "--no-config",
             "--method",
-            "sequential",
+            method,
+            *plan,
             "--primary-metric",
             "arpu",
             "--columns",
@@ -224,7 +226,7 @@ def test_first_blank_keeps_a_sequential_look_valid(tmp_path: Path) -> None:
     state = tmp_path / "state.json"
     names = []
     for path in (look1, look2, look2):
-        result = _sequential_look(
+        result = _state_look(
             path, state, "--covariate-column", "pre", "--cuped-missing", "indicator"
         )
         assert result.exit_code == 0, result.output
@@ -236,14 +238,43 @@ def test_first_blank_keeps_a_sequential_look_valid(tmp_path: Path) -> None:
     assert [look["mismatches"] for look in looks] == [[], [], []]
 
 
+@pytest.mark.parametrize("method", ["sequential", "group-sequential"])
+def test_dropping_an_indicator_a_later_look_added_is_a_mismatch(
+    tmp_path: Path, method: str
+) -> None:
+    # Look 2's first blank adds pre_missing; look 3 fills that blank, so the indicator is gone
+    # and the adjustment changes. The state file must remember the indicator to see that.
+    full = [[a, y, 1 if x is None else x] for a, y, x in ISSUE_179_ROWS]
+    header = ["arm", "revenue", "pre"]
+    look1 = _write_csv(tmp_path / "look1.csv", header, full)
+    look2 = _write_csv(
+        tmp_path / "look2.csv", header, [*full, ["control", 9, None], ["treatment", 10, 8]]
+    )
+    look3 = _write_csv(
+        tmp_path / "look3.csv",
+        header,
+        [*full, ["control", 9, 0], ["treatment", 10, 8], ["control", 2, 1], ["treatment", 3, 2]],
+    )
+    state = tmp_path / "state.json"
+    cuped = ("--covariate-column", "pre", "--cuped-missing", "indicator")
+    for path in (look1, look2):
+        result = _state_look(path, state, *cuped, method=method)
+        assert result.exit_code == 0, result.output
+    recorded = json.loads(state.read_text(encoding="utf-8"))["cuped_settings"]
+    assert recorded["covariates"] == ["pre", "pre_missing"]
+    third = _state_look(look3, state, *cuped, method=method)
+    assert third.exit_code == 1, third.output
+    assert "cuped_settings: {'covariates': ['pre', 'pre_missing']" in third.output
+
+
 def test_a_covariate_the_user_adds_between_looks_is_still_a_mismatch(tmp_path: Path) -> None:
     # Only an indicator abwise adds is exempt; a user's own column of the same name is not.
     rows = _filled(ISSUE_179_ROWS, 0.0)
     path = _write_csv(tmp_path / "look.csv", ["arm", "revenue", "pre", "pre_missing"], rows)
     state = tmp_path / "state.json"
-    first = _sequential_look(path, state, "--covariate-column", "pre")
+    first = _state_look(path, state, "--covariate-column", "pre")
     assert first.exit_code == 0, first.output
-    second = _sequential_look(path, state, "--covariate-column", "pre,pre_missing")
+    second = _state_look(path, state, "--covariate-column", "pre,pre_missing")
     assert second.exit_code == 1
     assert "cuped_settings" in second.output
 
