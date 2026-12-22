@@ -6,6 +6,9 @@ test_cli_edge_cases.py); this file checks the contract across commands.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -204,3 +207,18 @@ def test_input_that_fails_to_read_is_a_clean_error(
 
 def _raise_eio(self: Path) -> bytes:
     raise OSError(5, "Input/output error")
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
+def test_unwritable_stdout_exits_one() -> None:
+    # A real process: Python's own flush at exit can also change the exit code.
+    with open("/dev/full", "w", encoding="utf-8") as full:
+        proc = subprocess.run(
+            [sys.executable, "-m", "abwise.cli", "srm", "--visitors", "50000,48500"],
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+        )
+    assert proc.returncode == 1, proc.stderr
+    assert "Traceback" not in proc.stderr

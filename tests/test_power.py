@@ -209,6 +209,11 @@ def test_cli_usage_errors(args, message):
     invoke_fails(run_cli("power", "--method", "fixed", *args), 2, message)
 
 
+def test_sequential_tau_with_method_fixed_exits_2():
+    args = ("--baseline-rate", "0.04", "--n-per-variant", "20000", "--relative-mde", "0.05")
+    invoke_fails(run_cli("power", "--method", "fixed", *args, "--sequential-tau", "0.01"), 2)
+
+
 def test_unreachable_power_is_a_clean_error():
     invoke_fails(
         run_cli("power", "--method", "fixed", "--baseline-rate", "0.5", "--n-per-variant", "3"),

@@ -283,3 +283,18 @@ def test_replace_denied_off_windows_is_not_retried(tmp_path, monkeypatch) -> Non
 
     assert_write_error(result, out, "Access is denied")
     assert len(attempts) == 1
+
+
+def test_failed_replace_rolls_back_every_target(tmp_path, monkeypatch) -> None:
+    # #557: --state moves last, so its failure must undo the --output and --report already moved.
+    out, report, state = tmp_path / "out.json", tmp_path / "report.md", tmp_path / "state.json"
+    args = ["analyze", CHECKOUT, "--method", "sequential", "--no-config", "--state", str(state)]
+    assert invoke(args).exit_code == 0
+    existing(out)
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    _deny_replace(monkeypatch, state, times=10_000)
+
+    result = invoke([*args, "--output", str(out), "--report", str(report)])
+
+    invoke_fails(result, 1)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
