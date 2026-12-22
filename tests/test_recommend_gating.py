@@ -410,3 +410,10 @@ class TestDiagnosticFlagsDoNotGate:
         )
         assert "fixed_horizon_peeking" in out["risk_flags"]
         assert out["recommendation"]["action"] == "ship_treatment"
+
+
+def test_default_ship_threshold_is_95_percent(tmp_path: Path) -> None:
+    csv = _write_agg_csv(tmp_path / "in.csv", (1000, 40), (1000, 60))
+    out = _run_cli(["analyze", str(csv), "--no-config", "--method", "bayesian", "--recommend"])
+    thresholds = out["analysis_settings"]["decision_policy"]["thresholds"]
+    assert thresholds["bayes_prob_beats_control"] == 0.95

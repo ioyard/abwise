@@ -100,6 +100,9 @@ class SrmCommandTests(unittest.TestCase):
             run_cli("srm", "--visitors", "1,2", "--input", "-", stdin='{"visitors": [1, 2]}'), 2
         )
 
+    def test_duplicate_arm_name_exits_1(self):
+        invoke_fails(run_cli("srm", "--visitors", "a=100,b=100,a=500"), 1)
+
     def test_positional_input_reads_stdin_and_files(self):
         payload = {"visitors": [50000, 48500]}
         expected = invoke_ok("srm", "--visitors", "50000,48500")
