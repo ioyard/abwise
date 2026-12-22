@@ -379,7 +379,36 @@ DECISION_THRESHOLDS_REMOVED = (
     "fields and turns recommendations on."
 )
 
-_DECISION_POLICY_KEYS = frozenset({"enabled", *BAYESIAN_POLICY_KEYS})
+_DECISION_POLICY_KEYS = frozenset({"enabled", "must_not_break_strata", *BAYESIAN_POLICY_KEYS})
+
+
+def _parse_must_not_break_strata(raw: Any, strata: list[StratumInput]) -> tuple[str, ...]:
+    """The named strata, each one of the input's, as a tuple."""
+    if raw is None:
+        return ()
+    field = "decision_policy.must_not_break_strata"
+    if (
+        not isinstance(raw, list)
+        or not all(isinstance(name, str) and name.strip() for name in raw)
+        or len(set(raw)) != len(raw)
+    ):
+        raise ValueError(
+            f"{field} must be a list of distinct non-empty stratum names, got {raw!r}."
+        )
+    if not strata:
+        raise ValueError(
+            f"{field} needs stratified input: pass --stratum-column, a stratum= column in "
+            "--columns, or JSON 'strata'."
+        )
+    known = [s.name for s in strata]
+    unknown = [name for name in raw if name not in known]
+    if unknown:
+        raise ValueError(
+            f"{field} names stratum(s) not in the input: {', '.join(map(repr, unknown))}. "
+            f"The input's strata are {', '.join(map(repr, known))}."
+        )
+    return tuple(raw)
+
 
 _ALLOWED_PAYLOAD_KEYS = frozenset(
     {
@@ -1307,7 +1336,12 @@ def _parse_payload(payload: dict) -> AnalysisInput:
                 _parse_thresholds(decision_policy_payload) if method == "bayesian" else None
             )
             decision_policy = DecisionPolicy(
-                enabled=True, thresholds=thresholds, source="decision_policy"
+                enabled=True,
+                thresholds=thresholds,
+                source="decision_policy",
+                must_not_break_strata=_parse_must_not_break_strata(
+                    decision_policy_payload.get("must_not_break_strata"), strata
+                ),
             )
 
     samples = _as_int_if_integral(payload.get("samples"))
@@ -2060,6 +2094,9 @@ def compute_input_hash(inp: AnalysisInput) -> str:
         }
     rope_canonical = [float(inp.rope[0]), float(inp.rope[1])] if inp.rope is not None else None
     policy_canonical = asdict(inp.decision_policy)
+    if not inp.decision_policy.must_not_break_strata:
+        # Unset, it stays out of the hash, so existing inputs keep the hashes they had.
+        del policy_canonical["must_not_break_strata"]
     if (
         inp.decision_policy.thresholds is not None
         and inp.decision_policy.thresholds.max_expected_loss is None

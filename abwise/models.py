@@ -103,6 +103,8 @@ class DecisionPolicy:
     enabled: bool = False
     thresholds: DecisionThresholds | None = None
     source: str = "none"
+    # Strata where a significant regression excludes the treatment from shipping.
+    must_not_break_strata: tuple[str, ...] = ()
 
 
 @dataclass
@@ -477,10 +479,18 @@ class InteractionResult:
 
 
 @dataclass
+class StratumRegression:
+    stratum: str
+    treatment: str
+
+
+@dataclass
 class StratifiedResult:
     strata: list[StratumResult]
     overall: list[ComparisonResult]
     interactions: list[InteractionResult]
+    regression_test_level: float
+    regressions: list[StratumRegression]
     bayesian_arms: list[BayesianArmSummary] | None = None
     risk_flags: list[str] = field(default_factory=list)
 

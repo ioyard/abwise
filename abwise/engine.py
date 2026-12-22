@@ -715,6 +715,7 @@ def build_analysis_settings(
         "enabled": inp.decision_policy.enabled,
         "source": inp.decision_policy.source,
         "thresholds": thresholds_out,
+        "must_not_break_strata": list(inp.decision_policy.must_not_break_strata),
     }
 
     n_comparisons = sum(1 for v in inp.variants if not v.is_control)

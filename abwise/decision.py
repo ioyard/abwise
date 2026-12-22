@@ -97,6 +97,19 @@ def _describe_failed_strata(stratified: StratifiedResult | None) -> str:
     return f"{noun} " + ", ".join(f"'{s.name}' (p={s.srm.p_value:.6g})" for s in failed)
 
 
+def _stratum_regression_note(stratified: StratifiedResult | None) -> str:
+    """`` Stratum 'ios' regressed significantly for treatment (stratum_regression_detected).``"""
+    if stratified is None or not stratified.regressions:
+        return ""
+    harmed: dict[str, list[str]] = {}
+    for r in stratified.regressions:
+        harmed.setdefault(r.stratum, []).append(r.treatment)
+    parts = [
+        f"Stratum '{name}' regressed significantly for {', '.join(t)}" for name, t in harmed.items()
+    ]
+    return f" {'; '.join(parts)} (stratum_regression_detected)."
+
+
 def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, Any]:
     """Evaluate A/A pre-period validation checks on a completed analysis result."""
     srm_passed = bool(result.srm.passed)
@@ -1218,6 +1231,10 @@ def recommend(
         state_compromised=state_compromised,
         bayesian_draws=bayesian_draws,
     )
+    if rec is not None and stratified is not None and stratified.regressions:
+        rec.rationale += _stratum_regression_note(stratified)
+        if "stratum_regression_detected" not in rec.risk_flags:
+            rec.risk_flags.append("stratum_regression_detected")
     if rec is not None and inp.variants:
         control_arm, _ = _split_arms(inp.variants)
         if (
@@ -1343,9 +1360,44 @@ def _recommend(
             risk_flags=["guardrail_failure"],
         )
 
-    eligible = [c for c in comparisons if c.treatment not in blocked_variants]
+    # A significant regression in a stratum the caller named blocks the treatment, as a
+    # failed per-variant guardrail does; _stratum_regression_note names the strata.
+    guarded = set(inp.decision_policy.must_not_break_strata)
+    broke = {
+        r.treatment for r in (stratified.regressions if stratified else []) if r.stratum in guarded
+    }
+    eligible = [
+        c for c in comparisons if c.treatment not in blocked_variants and c.treatment not in broke
+    ]
     excluded = [c.treatment for c in comparisons if c.treatment in blocked_variants]
+    broke_note = (
+        " Excluded due to a stratum regression (decision_policy.must_not_break_strata): "
+        f"{', '.join(c.treatment for c in comparisons if c.treatment in broke)}."
+        if broke
+        else ""
+    )
 
+    if not eligible and broke:
+        # With guardrail failures too, say which treatment was blocked by which.
+        mixed = (
+            f" or failed a guardrail.{broke_note} Excluded due to guardrail failure: "
+            f"{', '.join(excluded)}."
+            if excluded
+            else "."
+        )
+        return Recommendation(
+            action="do_not_ship",
+            rationale=(
+                "No treatment can ship: each regressed in a stratum named in "
+                f"decision_policy.must_not_break_strata{mixed}"
+            ),
+            evidence=DecisionEvidence("rule", None),
+            next_best_action=(
+                "Keep the test running or roll back; find why the treatment harms the named "
+                "strata before re-testing."
+            ),
+            risk_flags=["guardrail_failure"] if excluded else [],
+        )
     if not eligible:
         return Recommendation(
             action="do_not_ship",
@@ -1360,7 +1412,7 @@ def _recommend(
 
     excluded_note = (
         f" Excluded due to guardrail failure: {', '.join(excluded)}." if excluded else ""
-    )
+    ) + broke_note
 
     # An ARPU arm with fewer than 2 visitors (or facing such a control) has no variance
     # estimate, so it neither decides nor blocks a decision in any method (issue #243).

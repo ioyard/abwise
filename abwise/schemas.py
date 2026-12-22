@@ -49,6 +49,7 @@ ANALYZE_RISK_FLAGS: tuple[str, ...] = (
     "expected_loss_scale_mismatch",
     "heavy_tailed_revenue",
     "subgroup_interaction_detected",
+    "stratum_regression_detected",
     "bayesian_repeated_looks",
     "fixed_horizon_peeking",
     "sparse_conversions",
@@ -1368,6 +1369,16 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 ),
                 "properties": {
                     "enabled": {"type": "boolean", "default": True},
+                    "must_not_break_strata": {
+                        "type": ["array", "null"],
+                        "items": {"type": "string", "minLength": 1},
+                        "uniqueItems": True,
+                        "description": (
+                            "Strata of the input that must not regress: a treatment whose lift "
+                            "is significantly negative in one of them (stratified.regressions) "
+                            "is excluded from shipping. Needs stratified input; any method."
+                        ),
+                    },
                     "bayes_prob_beats_control": {
                         "type": ["number", "null"],
                         "exclusiveMinimum": 0,
@@ -1957,6 +1968,14 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "properties": {
                             "enabled": {"type": "boolean"},
                             "source": {"type": "string", "enum": ["none", "decision_policy"]},
+                            "must_not_break_strata": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": (
+                                    "Strata whose significant regression excludes a treatment "
+                                    "from shipping ([] when none are named)."
+                                ),
+                            },
                             "thresholds": {
                                 "anyOf": [
                                     {
@@ -2000,7 +2019,12 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 ]
                             },
                         },
-                        "required": ["enabled", "source", "thresholds"],
+                        "required": [
+                            "enabled",
+                            "source",
+                            "thresholds",
+                            "must_not_break_strata",
+                        ],
                     },
                     "input_interpretation": {
                         "type": "object",
@@ -2752,6 +2776,31 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/InteractionResult"},
                     },
+                    "regression_test_level": {
+                        "type": "number",
+                        "description": (
+                            "Two-sided level of the per-stratum regression check: alpha divided "
+                            "by the number of strata (Bonferroni over strata)."
+                        ),
+                    },
+                    "regressions": {
+                        "type": "array",
+                        "description": (
+                            "Per-stratum comparisons with a negative lift significant at "
+                            "regression_test_level: adjusted p_value <= the level, or, in "
+                            "Bayesian mode, probability_beats_control <= half the level. "
+                            "Non-empty exactly when risk_flags holds stratum_regression_detected."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "stratum": {"type": "string"},
+                                "treatment": {"type": "string"},
+                            },
+                            "required": ["stratum", "treatment"],
+                            "additionalProperties": False,
+                        },
+                    },
                     "bayesian_arms": _nullable(
                         {
                             "type": "array",
@@ -2765,6 +2814,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "strata",
                     "overall",
                     "interactions",
+                    "regression_test_level",
+                    "regressions",
                     "bayesian_arms",
                     "risk_flags",
                 ],
