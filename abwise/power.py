@@ -71,8 +71,8 @@ def _fixed_power_conversion(
 ) -> float:
     """Power of the two-sided two-proportion z-test (both rejection tails).
 
-    ``pooled=False`` is the Wald test with unpooled variances that the ratio metric runs on a
-    cluster-randomized test.
+    ``pooled=False`` is the Wald test with unpooled variances that CUPED analysis runs on
+    residual arm moments, and the ratio metric on a cluster-randomized test.
     """
     if not pooled:
         se = math.sqrt((p1 * (1 - p1) / n_c + p2 * (1 - p2) / n_t) * variance_factor)
@@ -238,14 +238,17 @@ def power_analysis(
                         p2,
                         alpha_adj,
                         variance_factor=vf,
-                        pooled=cluster_design is None,
+                        # CUPED and the clustered ratio metric both run an unpooled test.
+                        pooled=not scaled,
                     )
                     for n_t in treatment_ns
                 )
                 return achieved, delta
+            # CUPED and the clustered ratio metric test on unpooled moments; only the plain
+            # conversion test takes max(pooled, unpooled).
             achieved = min(
                 _msprt_power_for_variance(
-                    (v_test if cluster_design is None else v_true) * vf if scaled else v_test,
+                    v_true * vf if scaled else v_test,
                     p2 - p1,
                     tau,
                     alpha_adj,

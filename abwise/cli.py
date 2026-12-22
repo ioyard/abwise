@@ -1329,7 +1329,9 @@ def analyze(
                     rows,
                     lambda table, seed: run_analysis(
                         parse_payload(
-                            split_resample_seed({**build(table), "random_seed": seed})[0]
+                            split_resample_seed(
+                                {**build(table, tail_diagnostics=False), "random_seed": seed}
+                            )[0]
                         ),
                         aa_mode=True,
                     ),
@@ -1555,7 +1557,8 @@ def did(
 ) -> None:
     """Difference-in-differences for geo and switchback panels.
 
-    The input has one row per unit and period.
+    The input has one row per unit and period. The p-value and interval hold for one
+    analysis at an end date fixed before launch: treat interim runs as descriptive.
     """
     _default_to_one_blas_thread()
     from .connectors import ColumnMapping, parse_column_mapping, read_csv_text, read_table

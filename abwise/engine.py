@@ -60,7 +60,6 @@ from .parsing import (
     _has_multi_cuped,
     _has_single_cuped,
     _input_risk_flags,
-    _ordered_stratum_variants,
     _public_interpretation,
     _require_finite_float,
     _split_arms,
@@ -88,7 +87,7 @@ from .stats import (
     validate_covariate_names,
 )
 from .stats import chi2_survival as chi2_survival
-from .stratified import evaluate_stratified
+from .stratified import evaluate_stratified, stratum_data_risk_flags
 
 if TYPE_CHECKING:
     from .state import LookHistory
@@ -321,6 +320,56 @@ def validate_analysis_input(
     return out
 
 
+def _collect_data_risk_flags(
+    inp: AnalysisInput,
+    *,
+    interpretation: dict[str, Any],
+    srm_passed: bool,
+    cuped_diag: dict[str, Any] | None,
+    tail_diag: dict[str, Any] | None,
+    history: LookHistory | None,
+) -> list[str]:
+    """The ``risk_flags`` read from the data alone, shared by ``analyze`` and ``--validate-only``.
+
+    Flags that need a test result (guardrails, expected loss, a stale tau, subgroup interaction)
+    are added by ``_analyze`` only.
+    """
+    control, treatments = _split_arms(inp.variants)
+    flags = _input_risk_flags(interpretation)
+    if not srm_passed:
+        flags.append("srm_detected")
+    if cuped_diag is not None and cuped_diag.get("covariate_imbalanced"):
+        flags.append("covariate_imbalance")
+    if cuped_diag is not None and cuped_diag.get("covariate_leakage_suspected"):
+        flags.append("covariate_leakage_suspected")
+    if tail_diag is not None and tail_diag.get("heavy_tailed"):
+        flags.append("heavy_tailed_revenue")
+    if (
+        inp.method in {"fixed", "sequential", "group-sequential"}
+        and inp.primary_metric == "conversion_rate"
+        and cuped_diag is None
+        and any(_is_sparse_table(control, t) for t in treatments)
+    ):
+        flags.append("sparse_conversions")
+    if (
+        inp.primary_metric == "arpu"
+        and cuped_diag is None
+        and any(v.visitors < 2 for v in (control, *treatments))
+    ):
+        flags.append("insufficient_arpu_variance")
+    if inp.primary_metric == "ratio" and has_few_clusters(inp.variants):
+        flags.append("few_clusters")
+    if inp.method == "fixed" and inp.look_id is not None:
+        flags.append("fixed_horizon_peeking")
+    if _is_repeated_bayesian_look(inp, history):
+        flags.append("bayesian_repeated_looks")
+    if history is not None and history.compromised:
+        flags.append("state_mismatch")
+    if inp.strata:
+        flags += [f for f in stratum_data_risk_flags(inp) if f not in flags]
+    return flags
+
+
 def _validate_analysis_input(
     inp: AnalysisInput, *, history: LookHistory | None = None
 ) -> dict[str, Any]:
@@ -336,47 +385,14 @@ def _validate_analysis_input(
     srm_result = evaluate_srm(inp.variants, expected_split=inp.expected_split)
     tail_diag = _resolve_arpu_tail_diagnostics(inp, inp.input_interpretation)
 
-    risk_flags: list[str] = []
-    if not srm_result.passed:
-        risk_flags.append("srm_detected")
-    risk_flags += _input_risk_flags(inp.input_interpretation)
-    if inp.strata:
-        primary_by_name = {v.name: v for v in inp.variants}
-        for stratum in inp.strata:
-            ordered = _ordered_stratum_variants(inp.variants, stratum, primary_by_name)
-            stratum_srm = evaluate_srm(
-                ordered, expected_split=inp.expected_split, n_strata=len(inp.strata)
-            )
-            if not stratum_srm.passed:
-                risk_flags.append("stratum_srm_detected")
-                break
-    if cuped_diag is not None and cuped_diag.get("covariate_imbalanced"):
-        risk_flags.append("covariate_imbalance")
-    if cuped_diag is not None and cuped_diag.get("covariate_leakage_suspected"):
-        risk_flags.append("covariate_leakage_suspected")
-    if tail_diag is not None and tail_diag.get("heavy_tailed"):
-        risk_flags.append("heavy_tailed_revenue")
-    if (
-        inp.method in {"fixed", "sequential", "group-sequential"}
-        and inp.primary_metric == "conversion_rate"
-        and cuped_arms is None
-        and any(_is_sparse_table(control, t) for t in treatments)
-    ):
-        risk_flags.append("sparse_conversions")
-    if (
-        inp.primary_metric == "arpu"
-        and cuped_arms is None
-        and any(v.visitors < 2 for v in (control, *treatments))
-    ):
-        risk_flags.append("insufficient_arpu_variance")
-    if inp.primary_metric == "ratio" and has_few_clusters(inp.variants):
-        risk_flags.append("few_clusters")
-    if inp.method == "fixed" and inp.look_id is not None:
-        risk_flags.append("fixed_horizon_peeking")
-    if _is_repeated_bayesian_look(inp, history):
-        risk_flags.append("bayesian_repeated_looks")
-    if history is not None and history.compromised:
-        risk_flags.append("state_mismatch")
+    risk_flags = _collect_data_risk_flags(
+        inp,
+        interpretation=inp.input_interpretation,
+        srm_passed=srm_result.passed,
+        cuped_diag=cuped_diag,
+        tail_diag=tail_diag,
+        history=history,
+    )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -574,10 +590,19 @@ def _analyze(
     )
 
     input_interpretation = _public_interpretation(inp.input_interpretation)
-    data_risk_flags: list[str] = []
-    data_risk_flags += _input_risk_flags(input_interpretation)
-    if not srm_result.passed:
-        data_risk_flags.append("srm_detected")
+    if cuped_diag is not None:
+        input_interpretation["cuped"] = cuped_diag
+    tail_diag = _resolve_arpu_tail_diagnostics(inp, input_interpretation)
+    if tail_diag is not None:
+        input_interpretation["arpu_tail_diagnostics"] = tail_diag
+    data_risk_flags = _collect_data_risk_flags(
+        inp,
+        interpretation=input_interpretation,
+        srm_passed=srm_result.passed,
+        cuped_diag=cuped_diag,
+        tail_diag=tail_diag,
+        history=history,
+    )
     if not guardrails_passed:
         global_failed = any(g.variant is None and not g.passed for g in guardrail_results)
         inconclusive = any(guardrail_is_inconclusive(g) for g in guardrail_results)
@@ -593,47 +618,8 @@ def _analyze(
             data_risk_flags.append("some_variants_guardrail_failure")
         if inconclusive:
             data_risk_flags.append("guardrail_inconclusive")
-
-    if cuped_diag is not None:
-        input_interpretation["cuped"] = cuped_diag
-        if cuped_diag.get("covariate_imbalanced"):
-            data_risk_flags.append("covariate_imbalance")
-        if cuped_diag.get("covariate_leakage_suspected"):
-            data_risk_flags.append("covariate_leakage_suspected")
-
-    tail_diag = _resolve_arpu_tail_diagnostics(inp, input_interpretation)
-    if tail_diag is not None:
-        input_interpretation["arpu_tail_diagnostics"] = tail_diag
-        if tail_diag.get("heavy_tailed"):
-            data_risk_flags.append("heavy_tailed_revenue")
-
-    if (
-        inp.method in {"fixed", "sequential", "group-sequential"}
-        and inp.primary_metric == "conversion_rate"
-        and cuped_arms is None
-        and any(_is_sparse_table(control, t) for t in treatments)
-    ):
-        data_risk_flags.append("sparse_conversions")
-
-    if (
-        inp.primary_metric == "arpu"
-        and cuped_arms is None
-        and any(v.visitors < 2 for v in (control, *treatments))
-    ):
-        data_risk_flags.append("insufficient_arpu_variance")
-
-    if inp.primary_metric == "ratio" and has_few_clusters(inp.variants):
-        data_risk_flags.append("few_clusters")
-
-    if inp.method == "fixed" and inp.look_id is not None:
-        data_risk_flags.append("fixed_horizon_peeking")
-    if _is_repeated_bayesian_look(inp, history):
-        data_risk_flags.append("bayesian_repeated_looks")
     if expected_loss_undefined(bayesian_arms, secondary_results, stratified_result):
         data_risk_flags.append("expected_loss_undefined")
-
-    if history is not None and history.compromised:
-        data_risk_flags.append("state_mismatch")
     if sequential_state is not None and sequential_state["stale_sequential_tau"]:
         data_risk_flags.append("stale_sequential_tau")
     if stratified_result is not None:

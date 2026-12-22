@@ -295,20 +295,33 @@ def _design(panel: Panel) -> str:
     changes = d[:, 1:] != d[:, :-1]
     switches = changes.sum(axis=1)
     once = switches == 1
-    always = d.all(axis=1)  # treated throughout: it adopted before the first period
     if (switches <= 1).all():
-        # Each unit switches at most once: on (adoption) or off (rollback), never back.
-        cohorts, before = once, always.any()
+        # Each unit switches at most once: on (adoption) or off (rollback), never back. A unit
+        # treated throughout adopted before the first period.
+        starts = np.where(once, np.argmax(changes, axis=1) + 1, 0)
+        cohorts = once | d.all(axis=1)
     else:
         # A rollout with an outage or a data glitch in a few cells is still a rollout: most
-        # ever-treated units switch once, all on or all off. A random switchback splits its
+        # units that switch do so once, all on or all off. A random switchback splits its
         # single switches between on and off, so it rarely gets a majority either way.
         on, off = once & ~d[:, 0], once & d[:, 0]
-        cohorts, before = (on if on.sum() >= off.sum() else off), False
-        if 2 * cohorts.sum() <= ever.sum():
+        adoption = on.sum() >= off.sum()
+        cohorts = on if adoption else off
+        if 2 * cohorts.sum() <= (switches > 0).sum():
             return "switchback"
-    times = sorted({int(j) + 1 for j in np.argmax(changes[cohorts], axis=1)})
-    if len(times) > 1 or before:
+        # Read every other unit through its outage: it launched in its first treated period if
+        # at most a quarter of its periods from then on are gaps. It belongs to another cohort
+        # unless the launch of a unit that switches once fits its cells at least as well.
+        a, periods = (d if adoption else ~d), np.arange(n_periods)
+        starts = np.argmax(a, axis=1)
+        gaps = (~a & (periods >= starts[:, None])).sum(axis=1)
+        misfits = (a != (periods >= starts[cohorts][0])).sum(axis=1)
+        other = (4 * gaps <= n_periods - starts) & (misfits > gaps)
+        # In a rollback, units off from the first period are controls, not an earlier cohort.
+        cohorts = cohorts | (other & (adoption | (starts > 0)))
+    launches = sorted({int(j) for j in starts[cohorts]})
+    if len(launches) > 1:
+        before, times = launches[0] == 0, [j for j in launches if j > 0]
         extra = [repr(panel.units[i]) for i in np.flatnonzero(switches > 1)]
         if len(extra) > 5:
             extra[5:] = [f"{len(extra) - 5} more"]

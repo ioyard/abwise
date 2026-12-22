@@ -27,6 +27,45 @@ SCHEMA_NAMES: tuple[str, ...] = (
 )
 
 
+# Every flag `analyze` (and `--validate-only`) can put in `risk_flags`, in the order of the
+# docs/agents.md table; tests/test_docs.py keeps the two in step.
+ANALYZE_RISK_FLAGS: tuple[str, ...] = (
+    "srm_detected",
+    "stratum_srm_detected",
+    "duplicate_units",
+    "cross_arm_units",
+    "covariate_imbalance",
+    "covariate_leakage_suspected",
+    "blank_outcome_imbalance",
+    "state_mismatch",
+    "guardrail_failure",
+    "some_variants_guardrail_failure",
+    "other_variant_guardrail_failure",
+    "guardrail_inconclusive",
+    "insufficient_arpu_variance",
+    "expected_loss_undefined",
+    "relative_expected_loss_undefined",
+    "relative_rope_undefined",
+    "expected_loss_scale_mismatch",
+    "heavy_tailed_revenue",
+    "subgroup_interaction_detected",
+    "stratum_regression_detected",
+    "bayesian_repeated_looks",
+    "fixed_horizon_peeking",
+    "sparse_conversions",
+    "stale_sequential_tau",
+    "blank_outcomes",
+    "blank_unit_ids",
+    "control_inferred",
+    "other_variant_significantly_worse",
+    "some_variants_significantly_worse",
+    "aa_validation_failed",
+    "aa_resampling_failed",
+    "few_clusters",
+)
+_RISK_FLAGS = {"type": "array", "items": {"type": "string", "enum": list(ANALYZE_RISK_FLAGS)}}
+
+
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
     """Return a JSON Schema accepting either ``schema`` or ``null``."""
     if {"type": "null"} in schema.get("anyOf", []):
@@ -2333,7 +2372,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "rationale": {"type": "string"},
                     "evidence": {"$ref": "#/$defs/DecisionEvidence"},
                     "next_best_action": {"type": "string"},
-                    "risk_flags": {"type": "array", "items": {"type": "string"}},
+                    "risk_flags": deepcopy(_RISK_FLAGS),
                 },
                 "required": [
                     "action",
@@ -2513,7 +2552,10 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "type": "number",
                         "minimum": 0,
                         "maximum": 1,
-                        "description": "One-sided Kolmogorov-Smirnov D+ = max(F_n(u) - u).",
+                        "description": (
+                            "One-sided Kolmogorov-Smirnov D+ = max(r_i / n - p_(i)) over the "
+                            "sorted p-values, with tied p-values at their mid-rank."
+                        ),
                     },
                     "ks_p_value": {"type": "number", "minimum": 0, "maximum": 1},
                     "p_values_too_small": {
@@ -2521,8 +2563,11 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "description": (
                             "True when the one-sided Kolmogorov-Smirnov test finds the p-values "
                             "smaller than uniform at the 0.01 level (approximate p-value). "
-                            "One-sided, so valid discrete or conservative p-values (exact "
-                            "counts, always-valid) are flagged at most 1% of the time."
+                            "Conservative (always-valid) p-values are not flagged. Tied "
+                            "p-values take their mid-rank, so a calibrated conversion test on "
+                            "two equal arms is flagged about 1% of the time. Unequal arms or "
+                            "three or more arms give clustered conversion p-values that many "
+                            "resamples can flag; see p_value_quantiles."
                         ),
                     },
                 },
@@ -2763,10 +2808,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "items": {"$ref": "#/$defs/BayesianArmSummary"},
                         }
                     ),
-                    "risk_flags": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                    },
+                    "risk_flags": deepcopy(_RISK_FLAGS),
                 },
                 "required": [
                     "strata",
@@ -2798,8 +2840,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
             "guardrails": {"type": "array", "items": {"$ref": "#/$defs/GuardrailResult"}},
             "srm": {"$ref": "#/$defs/SrmResult"},
             "risk_flags": {
-                "type": "array",
-                "items": {"type": "string"},
+                **deepcopy(_RISK_FLAGS),
                 "description": (
                     "Experiment and data-quality risk flags (always present, possibly empty, even when "
                     "recommendation is null). Flags meaning assignment, data or validity is broken — "
@@ -2936,8 +2977,7 @@ def build_validate_output_schema() -> dict[str, Any]:
             ),
             "arpu_tail_diagnostics": _nullable({"type": "object"}),
             "risk_flags": {
-                "type": "array",
-                "items": {"type": "string"},
+                **deepcopy(_RISK_FLAGS),
                 "description": "Data-quality and peeking risk flags detected before inference.",
             },
         },

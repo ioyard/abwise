@@ -6,6 +6,62 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 <!-- towncrier release notes start -->
 
+## [1.4.0] - 2026-12-22
+
+Behaviour changes to act on when upgrading:
+
+- **Rerun or re-plan:**
+  - `duration` and `power` plans for `conversion_rate` with `--cuped-r-squared` above 0 and an uneven `--expected-split` (they now use the unpooled test that CUPED analysis runs; sample sizes can rise or fall by over 10%);
+  - small `arpu` plans with `--method fixed` (they now use Welch's t-test, so few users per arm detect only larger lifts; large plans barely change);
+  - `fixed` stratified analyses whose `omnibus_q` was `null` because a stratum had zero effect variance (Cochran's Q now runs over the other strata, so `omnibus_p_value` can be a number);
+  - `did` panels with 8-digit date periods such as `20261130` (they are now spaced in days, so `pre_trend` results can change; the effect estimate does not);
+  - `--aa-resamples` checks on two equal conversion arms that failed only on `p_values_too_small`.
+- **Newly rejected inputs (exit `1`):**
+  - `did` on a staggered rollout or rollback in which a few units switch more than once (it was analysed as a switchback; check the cells of the units the error names, then analyse one cohort at a time);
+  - a group-sequential `--state` look that drops a CUPED missingness indicator an earlier look added.
+- **New `risk_flags` entries, for pipelines that stop on any flag** (none of these gates `--recommend` or `--aa`):
+  - `few_clusters` on `ratio` metrics when an arm, pooled or within a stratum, has fewer than 20 effective clusters, in every method;
+  - `sparse_conversions` under `sequential` and `group-sequential`, whose `conversion_rate` intervals are now also cut to [-1, 1];
+  - `sparse_conversions` and `insufficient_arpu_variance` under `--validate-only` on stratified input whose strata are sparse or tiny, as `analyze` raises;
+  - one flag can go away: `did` no longer raises `few_clusters` for some row orders of a panel with exactly 4 degrees of freedom, such as a balanced 3-against-3 switchback.
+- **Output:**
+  - `sequential` duration plans no longer call their sample size an upper bound: do not treat `recommended_days` as a latest end date, and fix a last day in advance;
+  - new fields are `control_effective_clusters` and `treatment_effective_clusters` in `ratio_components.denominator`, `omnibus_excluded_strata` and `null_reason` in `stratified.interactions[]`, and `n_per_variant_at_50_power` and `estimated_days_at_50_power` in `duration` diagnostics (if you validate output against a saved schema, regenerate it).
+
+### Added
+
+- `analyze` flags `few_clusters` on a `ratio` metric when an arm has fewer than 20 effective clusters, `(Σd)²/Σd²` over its row denominators, in every method; `ratio_components.denominator` reports each arm's count. The test then rejects a true null more often than `alpha`, so read p-values near `alpha` with care. The flag does not gate `--recommend`. ([#472](https://github.com/ioyard/abwise/issues/472))
+
+### Changed
+
+- `analyze --aa --aa-resamples` and `did` run faster: the Student's t quantile behind fixed-horizon and DiD intervals needs about a fifth of the work, and resamples no longer compute row-level tail diagnostics they never report. Results are unchanged apart from interval bounds moving in the last printed digit. ([#778](https://github.com/ioyard/abwise/issues/778))
+- `abwise schema analyze-output` and `validate-output` now list every valid `risk_flags` value as an `enum`, so agents can validate flags against the schema, and `abwise did --help` says its p-value holds for one analysis at a planned end date. ([#779](https://github.com/ioyard/abwise/issues/779))
+
+### Fixed
+
+- `analyze --method sequential` keeps a `conversion_rate` interval inside [-1, 1] (0 conversions in two 1,000-visitor arms gave ±487 pp) and raises `sparse_conversions` on the same sparse tables as `fixed`. The flag is diagnostic and never gates `--recommend` or `--aa`, but pipelines that stop on any `risk_flags` entry will now see it. ([#465](https://github.com/ioyard/abwise/issues/465))
+- The `sequential` duration plan no longer calls its sample size an upper bound: `diagnostics.note` says it is where `--power` of tests at the MDE have crossed, and how to end a flat test. Do not treat `recommended_days` as a latest end date. New: `diagnostics.n_per_variant_at_50_power` and `estimated_days_at_50_power`. ([#478](https://github.com/ioyard/abwise/issues/478))
+- `duration` and `power` with `--cuped-r-squared` above 0 now plan `conversion_rate` tests (`fixed`, `sequential`, `group-sequential`) for the unpooled test CUPED analysis runs, a wrong-number fix. With an uneven split, plans were too small or too large: a .99/.01 plan for 80% power had 61%. Re-plan such tests; balanced-split plans barely change. ([#522](https://github.com/ioyard/abwise/issues/522))
+- Group-sequential `--state` now records a CUPED missingness indicator that `--cuped-missing indicator` adds after the first look, so a later look that drops it is rejected as a settings mismatch, as sequential `--state` already did. ([#540](https://github.com/ioyard/abwise/issues/540))
+- `abwise did` now exits 1 for a staggered rollout or rollback in which a few units switch treatment more than once, such as an outage week, instead of estimating it as a switchback with a biased effect. The error names those units. Check their cells, then analyse one cohort at a time against never-treated units. ([#562](https://github.com/ioyard/abwise/issues/562))
+- `abwise did` now raises `few_clusters` the same way whatever the row order. A balanced switchback with 3 units per group has exactly 4 degrees of freedom, and rounding used to flag it in some row orders and not others. It is no longer flagged. ([#564](https://github.com/ioyard/abwise/issues/564))
+- `analyze --aa --aa-resamples` no longer sets `p_values_too_small` on calibrated conversion tests with two equal arms; tied p-values now share their mid-rank. Unequal or three or more conversion arms can still be flagged with many resamples, so read `p_value_quantiles` before acting on it. ([#574](https://github.com/ioyard/abwise/issues/574))
+- `abwise did` reads 8-digit period labels that are all valid calendar dates (`20261130`, GA4's `event_date`) as `YYYYMMDD` dates, so the pre-trend slope is spaced in days instead of putting a month end 70 or more apart. Pre-trend results on such panels change; other numeric labels are read as before. The report now calls the slope "per average pre-period step". ([#589](https://github.com/ioyard/abwise/issues/589))
+- In `fixed` stratified analysis, a stratum with zero effect variance (such as no conversions in either arm) no longer makes the omnibus Cochran's Q `null`: Q now runs over the testable strata, lists the rest in the new `omnibus_excluded_strata`, and is `null` with a new `null_reason` only when fewer than 2 strata are testable. Rerun affected analyses. ([#650](https://github.com/ioyard/abwise/issues/650))
+- `abwise duration` and `abwise power` with `--method fixed` now plan `arpu` for Welch's t-test, which `analyze` runs, instead of the normal approximation. Plans grow by about one user per arm, more with few users: at 8 per arm, mean 100 and SD 30, the 80%-power MDE is 45.2%, not 42.0% (which had 0.74 power). Re-plan small `arpu` tests. ([#651](https://github.com/ioyard/abwise/issues/651))
+- `analyze --method group-sequential` keeps a `conversion_rate` interval inside [-1, 1] (0 conversions in two 100-visitor arms at an early look gave ±219 pp) and raises `sparse_conversions` on the same sparse tables as `fixed` and `sequential`. The flag is diagnostic, but pipelines that stop on any `risk_flags` entry will now see it. ([#776](https://github.com/ioyard/abwise/issues/776))
+- In stratified ratio analyses, `few_clusters` now fires when an arm has fewer than 20 effective clusters within any stratum, not only pooled. `--validate-only` now raises the same data-quality `risk_flags` as `analyze` on stratified input, including `sparse_conversions` and `insufficient_arpu_variance`. ([#777](https://github.com/ioyard/abwise/issues/777))
+
+### Documentation
+
+- The cluster-randomized docs now say the 11/8/6/5.5% false-positive figures hold only for equal numbers of similar-sized clusters, and explain the effective number of clusters behind `few_clusters`. ([#472](https://github.com/ioyard/abwise/issues/472))
+- The `--aa-resamples` docs now say that resampling reassigns rows one at a time, so the rows must be the randomization unit. For a cluster-randomized test, member rows can pass while the real false-positive rate is several times `alpha`. Aggregate to one row per cluster as a ratio metric before resampling. ([#580](https://github.com/ioyard/abwise/issues/580))
+- The `did` docs and skill reference now say the p-value and interval hold for one analysis at an end date fixed in advance, and that stopping at the first significant weekly run raises the false-positive rate. ([#607](https://github.com/ioyard/abwise/issues/607))
+- The docs and skill now say that `--recommend`, `probability_beats_control`, `expected_loss`, the ROPE and `--non-inferiority-margin` read a higher primary metric as better. For a lower-is-better metric such as churn, leave out `--recommend` and read the sign of the lift yourself. ([#618](https://github.com/ioyard/abwise/issues/618))
+- The `conversion_rate` examples in `docs/inputs.md` now apply only when sessions or visits were the randomized unit. When users were randomized and the denominator is sessions, visits, impressions or orders, analyse one row per user with `ratio`; session totals as `conversion_rate` give too many false positives. ([#638](https://github.com/ioyard/abwise/issues/638))
+- The `risk_flags` table in `docs/agents.md` now says that `other_variant_significantly_worse` and `some_variants_significantly_worse` come from `--method fixed` and `sequential` only. With `bayesian`, check every arm's `comparisons[].probability_beats_control` before shipping a multi-arm winner. ([#646](https://github.com/ioyard/abwise/issues/646))
+
+
 ## [1.3.0] - 2026-12-20
 
 Behaviour changes to act on when upgrading:
