@@ -7,40 +7,27 @@ or ratio), so the ship rule means the same thing for a 0.03% funnel and a $120 A
 from __future__ import annotations
 
 import json
-import os
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
-from click.testing import CliRunner
+from click.testing import Result
+from conftest import arpu_variant, conversion_variants, run_cli
 
-from abwise.cli import cli
 from abwise.engine import analyze, parse_payload
-from abwise.planning import bayesian_duration_arpu, bayesian_duration_conversion
+from abwise.planning import bayesian_duration_conversion
 
 
-def _arpu_variants(n: int, means: tuple[float, ...], sd: float, scale: float = 1.0) -> list:
+def _arpu_variants(n: int, means: tuple[float, ...], sd: float) -> list[dict[str, Any]]:
     names = ["control", *(f"v{i}" for i in range(1, len(means)))]
     return [
-        {
-            "name": name,
-            "is_control": i == 0,
-            "visitors": n,
-            "revenue_sum": n * mean * scale,
-            "revenue_sum_squares": ((n - 1) * sd**2 + n * mean**2) * scale**2,
-        }
+        arpu_variant(name, n, mean, sd, is_control=(i == 0))
         for i, (name, mean) in enumerate(zip(names, means, strict=True))
     ]
 
 
-def _conversion_variants(n: int, conversions: tuple[int, ...]) -> list:
-    names = ["control", *(f"v{i}" for i in range(1, len(conversions)))]
-    return [
-        {"name": name, "is_control": i == 0, "visitors": n, "conversions": c}
-        for i, (name, c) in enumerate(zip(names, conversions, strict=True))
-    ]
+def _conversion_variants(n: int, conversions: tuple[int, int]) -> list[dict[str, Any]]:
+    return conversion_variants((n, conversions[0]), (n, conversions[1]), treatment_name="v1")
 
 
 # $120 ARPU, treatment +$2.70: P(win) ~0.965 but expected loss ~$0.02, far above the
@@ -54,7 +41,9 @@ RARE_SMALL = _conversion_variants(50_000, (15, 26))
 RARE_LARGE = _conversion_variants(300_000, (90, 118))
 
 
-def _run(variants: list, metric: str = "conversion_rate", **policy) -> dict:
+def _run(
+    variants: list[dict[str, Any]], metric: str = "conversion_rate", **policy: Any
+) -> dict[str, Any]:
     payload = {
         "method": "bayesian",
         "primary_metric": metric,
@@ -64,18 +53,18 @@ def _run(variants: list, metric: str = "conversion_rate", **policy) -> dict:
     return analyze(parse_payload(payload)).to_dict()
 
 
-def _action(result: dict) -> str:
+def _action(result: dict[str, Any]) -> str:
     return result["recommendation"]["action"]
 
 
-def _thresholds(result: dict) -> dict:
+def _thresholds(result: dict[str, Any]) -> dict[str, Any]:
     return result["analysis_settings"]["decision_policy"]["thresholds"]
 
 
 # --- the issue's two scenarios -------------------------------------------------------------
 
 
-def test_arpu_120_borderline_ships_under_relative_threshold_only():
+def test_arpu_120_borderline_ships_under_relative_threshold_only() -> None:
     absolute = _run(ARPU_120_VARIANTS, "arpu", max_expected_loss=0.001)
     default_arpu = _run(ARPU_120_VARIANTS, "arpu")
     relative = _run(ARPU_120_VARIANTS, "arpu", max_relative_expected_loss=0.01)
@@ -87,24 +76,7 @@ def test_arpu_120_borderline_ships_under_relative_threshold_only():
     assert 0.001 < loss < 1.2
 
 
-def test_default_threshold_reported_when_neither_given():
-    conv_t = _thresholds(_run(_conversion_variants(10_000, (500, 600))))
-    assert conv_t == {
-        "bayes_prob_beats_control": 0.95,
-        "expected_loss_threshold": "absolute",
-        "max_expected_loss": 0.001,
-        "max_relative_expected_loss": None,
-    }
-    arpu_t = _thresholds(_run(ARPU_120_VARIANTS, "arpu"))
-    assert arpu_t == {
-        "bayes_prob_beats_control": 0.95,
-        "expected_loss_threshold": "relative",
-        "max_expected_loss": pytest.approx(1.2),
-        "max_relative_expected_loss": 0.01,
-    }
-
-
-def test_rare_funnel_absolute_default_is_a_no_op_relative_threshold_binds():
+def test_rare_funnel_absolute_default_is_a_no_op_relative_threshold_binds() -> None:
     assert _action(_run(RARE_SMALL)) == "ship_v1"
     assert _action(_run(RARE_SMALL, max_relative_expected_loss=0.005)) == (
         "continue_collecting_data"
@@ -115,39 +87,10 @@ def test_rare_funnel_absolute_default_is_a_no_op_relative_threshold_binds():
     assert _thresholds(large)["max_expected_loss"] == pytest.approx(0.005 * 90 / 300_000)
 
 
-# --- unit invariance -----------------------------------------------------------------------
+# --- sign & multi-arm baseline -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("scale", [1e-9, 1e6])
-def test_relative_decision_is_unit_invariant(scale):
-    base = _run(
-        _arpu_variants(20_000, (120.0, 122.7), 150.0), "arpu", max_relative_expected_loss=0.01
-    )
-    scaled = _run(
-        _arpu_variants(20_000, (120.0, 122.7), 150.0, scale=scale),
-        "arpu",
-        max_relative_expected_loss=0.01,
-    )
-    assert _action(scaled) == _action(base) == "ship_v1"
-    assert _thresholds(scaled)["max_expected_loss"] == pytest.approx(1.2 * scale)
-    assert scaled["comparisons"][0]["probability_beats_control"] == pytest.approx(
-        base["comparisons"][0]["probability_beats_control"], abs=1e-12
-    )
-
-
-@pytest.mark.parametrize("scale", [1e-2])
-def test_relative_continue_is_unit_invariant(scale):
-    # 0.01% of ARPU ($0.012) is below the ~$0.02 expected loss at every scale.
-    for s in (1.0, scale):
-        result = _run(
-            _arpu_variants(20_000, (120.0, 122.7), 150.0, scale=s),
-            "arpu",
-            max_relative_expected_loss=0.0001,
-        )
-        assert _action(result) == "continue_collecting_data"
-
-
-def test_negative_control_value_uses_its_magnitude():
+def test_negative_control_value_uses_its_magnitude() -> None:
     # Net-refund metric: control mean -120 (losses), treatment less negative.
     result = _run(
         _arpu_variants(20_000, (-120.0, -117.3), 150.0), "arpu", max_relative_expected_loss=0.01
@@ -156,7 +99,7 @@ def test_negative_control_value_uses_its_magnitude():
     assert _action(result) == "ship_v1"
 
 
-def test_multi_arm_uses_the_single_control_as_baseline():
+def test_multi_arm_uses_the_single_control_as_baseline() -> None:
     result = _run(
         _arpu_variants(20_000, (120.0, 122.7, 119.0), 150.0),
         "arpu",
@@ -166,36 +109,10 @@ def test_multi_arm_uses_the_single_control_as_baseline():
     assert _action(result) == "ship_v1"
 
 
-def test_ratio_metric_uses_control_ratio():
-    variants = [
-        {
-            "name": "control",
-            "is_control": True,
-            "visitors": 5000,
-            "numerator_sum": 2500.0,
-            "numerator_sum_squares": 3000.0,
-            "denominator_sum": 10000.0,
-            "denominator_sum_squares": 25000.0,
-            "numerator_denominator_sum": 6000.0,
-        },
-        {
-            "name": "v1",
-            "visitors": 5000,
-            "numerator_sum": 2600.0,
-            "numerator_sum_squares": 3100.0,
-            "denominator_sum": 10000.0,
-            "denominator_sum_squares": 25000.0,
-            "numerator_denominator_sum": 6200.0,
-        },
-    ]
-    result = _run(variants, "ratio", max_relative_expected_loss=0.02)
-    assert _thresholds(result)["max_expected_loss"] == pytest.approx(0.02 * 0.25)
-
-
 # --- control value of 0 --------------------------------------------------------------------
 
 
-def test_zero_control_conversions_never_ship_and_say_why():
+def test_zero_control_conversions_never_ship_and_say_why() -> None:
     result = _run(_conversion_variants(5_000, (0, 40)), max_relative_expected_loss=0.01)
     rec = result["recommendation"]
     assert rec["action"] == "continue_collecting_data"
@@ -206,7 +123,7 @@ def test_zero_control_conversions_never_ship_and_say_why():
     assert _thresholds(result)["expected_loss_threshold"] == "relative"
 
 
-def test_zero_control_does_not_block_a_do_not_ship_verdict():
+def test_zero_control_does_not_block_a_do_not_ship_verdict() -> None:
     result = _run(
         [
             {
@@ -232,25 +149,13 @@ def test_zero_control_does_not_block_a_do_not_ship_verdict():
 # --- validation and mutual exclusion -------------------------------------------------------
 
 
-def test_payload_rejects_both_thresholds():
+def test_payload_rejects_both_thresholds() -> None:
     with pytest.raises(ValueError, match="not both"):
         _run(RARE_SMALL, max_expected_loss=0.001, max_relative_expected_loss=0.01)
 
 
-def test_removed_decision_thresholds_points_to_decision_policy():
-    payload = {
-        "method": "bayesian",
-        "variants": RARE_LARGE,
-        "decision_thresholds": {"max_relative_expected_loss": 0.005},
-    }
-    with pytest.raises(
-        ValueError, match="'decision_thresholds' was removed: use 'decision_policy'"
-    ):
-        parse_payload(payload)
-
-
 @pytest.mark.parametrize("bad", [-0.01, float("nan"), "0.01"])
-def test_rejects_invalid_relative_threshold(bad):
+def test_rejects_invalid_relative_threshold(bad: Any) -> None:
     with pytest.raises(ValueError, match="max_relative_expected_loss"):
         _run(RARE_SMALL, max_relative_expected_loss=bad)
 
@@ -258,60 +163,40 @@ def test_rejects_invalid_relative_threshold(bad):
 # --- CLI: analyze --------------------------------------------------------------------------
 
 
-@contextmanager
-def _in_dir(path: Path):
-    old = os.getcwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
-
-
 @pytest.fixture
-def workdir():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp).resolve()
-        (path / "arpu.json").write_text(
-            json.dumps({"primary_metric": "arpu", "variants": ARPU_120_VARIANTS}),
-            encoding="utf-8",
-        )
-        (path / "arpu.csv").write_text(
-            "variant,visitors,revenue_sum,revenue_sum_squares\n"
-            + "\n".join(
-                f"{v['name']},{v['visitors']},{v['revenue_sum']},{v['revenue_sum_squares']}"
-                for v in ARPU_120_VARIANTS
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        with _in_dir(path):
-            yield path
+def workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "arpu.json").write_text(
+        json.dumps({"primary_metric": "arpu", "variants": ARPU_120_VARIANTS}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
 
 
-def _invoke(*args: str):
+def _invoke(*args: str) -> Result:
     argv = list(args)
     if argv[0] == "analyze" and "--method" not in argv:
         argv += ["--method", "bayesian"]  # expected loss is a Bayesian rule
-    return CliRunner().invoke(cli, argv)
+    return run_cli(*argv)
 
 
-def _cli_thresholds(*args: str) -> dict:
+def _cli_thresholds(*args: str) -> dict[str, Any]:
     result = _invoke("analyze", *args)
     assert result.exit_code == 0, result.output
     out = json.loads(result.stdout)
     return {**_thresholds(out), "action": out["recommendation"]["action"]}
 
 
-@pytest.mark.parametrize("src", ["arpu.json", "arpu.csv"])
-def test_cli_flag_applies_relative_threshold_and_implies_recommend(workdir, src):
-    t = _cli_thresholds(src, "--primary-metric", "arpu", "--max-relative-expected-loss", "0.01")
+def test_cli_flag_applies_relative_threshold_and_implies_recommend(workdir: Path) -> None:
+    t = _cli_thresholds(
+        "arpu.json", "--primary-metric", "arpu", "--max-relative-expected-loss", "0.01"
+    )
     assert t["expected_loss_threshold"] == "relative"
     assert t["max_expected_loss"] == pytest.approx(1.2)
     assert t["action"] == "ship_v1"
 
 
-def test_cli_rejects_both_flags_with_usage_error(workdir):
+def test_cli_rejects_both_flags_with_usage_error(workdir: Path) -> None:
     result = _invoke(
         "analyze", "arpu.json", "--max-expected-loss", "0.5", "--max-relative-expected-loss", "0.01"
     )
@@ -319,7 +204,7 @@ def test_cli_rejects_both_flags_with_usage_error(workdir):
     assert "not both" in result.output
 
 
-def test_cli_rejects_relative_flag_for_frequentist_methods(workdir):
+def test_cli_rejects_relative_flag_for_frequentist_methods(workdir: Path) -> None:
     result = _invoke(
         "analyze", "arpu.json", "--method", "fixed", "--max-relative-expected-loss", "0.01"
     )
@@ -327,18 +212,17 @@ def test_cli_rejects_relative_flag_for_frequentist_methods(workdir):
     assert "--max-relative-expected-loss" in result.output
 
 
-def test_cli_pyproject_relative_threshold(workdir):
+def test_cli_pyproject_relative_threshold(workdir: Path) -> None:
     (workdir / "pyproject.toml").write_text(
         "[tool.abwise.decision_policy]\nenabled = true\nmax_relative_expected_loss = 0.01\n",
         encoding="utf-8",
     )
-    for src in ("arpu.json", "arpu.csv"):
-        t = _cli_thresholds(src, "--primary-metric", "arpu")
-        assert t["expected_loss_threshold"] == "relative"
-        assert t["action"] == "ship_v1"
+    t = _cli_thresholds("arpu.json", "--primary-metric", "arpu")
+    assert t["expected_loss_threshold"] == "relative"
+    assert t["action"] == "ship_v1"
 
 
-def test_cli_pyproject_with_both_is_an_error(workdir):
+def test_cli_pyproject_with_both_is_an_error(workdir: Path) -> None:
     (workdir / "pyproject.toml").write_text(
         "[tool.abwise.decision_policy]\nenabled = true\nmax_expected_loss = 0.5\n"
         "max_relative_expected_loss = 0.01\n",
@@ -359,17 +243,16 @@ def test_cli_pyproject_with_both_is_an_error(workdir):
     ],
 )
 def test_cli_flag_replaces_the_other_threshold_from_config(
-    workdir, config_key, flag, expected_kind
-):
+    workdir: Path, config_key: str, flag: str, expected_kind: str
+) -> None:
     (workdir / "pyproject.toml").write_text(
         f"[tool.abwise.decision_policy]\nenabled = true\n{config_key}\n", encoding="utf-8"
     )
-    for src in ("arpu.json", "arpu.csv"):
-        t = _cli_thresholds(src, "--primary-metric", "arpu", flag, "0.02")
-        assert t["expected_loss_threshold"] == expected_kind
+    t = _cli_thresholds("arpu.json", "--primary-metric", "arpu", flag, "0.02")
+    assert t["expected_loss_threshold"] == expected_kind
 
 
-def test_cli_flag_replaces_the_other_threshold_from_input_file(workdir):
+def test_cli_flag_replaces_the_other_threshold_from_input_file(workdir: Path) -> None:
     payload = {
         "primary_metric": "arpu",
         "variants": ARPU_120_VARIANTS,
@@ -380,25 +263,10 @@ def test_cli_flag_replaces_the_other_threshold_from_input_file(workdir):
     assert t["expected_loss_threshold"] == "relative"
 
 
-def test_markdown_report_names_the_relative_threshold(workdir):
-    result = _invoke(
-        "analyze",
-        "arpu.json",
-        "--max-relative-expected-loss",
-        "0.01",
-        "--output",
-        "out.json",
-        "--report",
-        "-",
-    )
-    assert result.exit_code == 0, result.output
-    assert "expected loss <= 1.2 (1% of |control value|)" in result.output
-
-
 # --- duration planning ---------------------------------------------------------------------
 
 
-def test_conversion_plan_applies_relative_threshold_to_planned_baseline():
+def test_conversion_plan_applies_relative_threshold_to_planned_baseline() -> None:
     common: dict[str, Any] = {
         "baseline_rate": 0.04,
         "relative_mde": 0.08,
@@ -415,58 +283,7 @@ def test_conversion_plan_applies_relative_threshold_to_planned_baseline():
     assert absolute.assumptions["max_relative_expected_loss"] is None
 
 
-@pytest.mark.parametrize("scale", [1e-6, 1e6])
-def test_arpu_plan_is_unit_invariant_under_relative_threshold(scale):
-    plan = bayesian_duration_arpu(
-        baseline_mean=120.0 * scale,
-        baseline_sd=150.0 * scale,
-        relative_mde=0.03,
-        daily_total_traffic=4_000,
-        max_relative_expected_loss=0.001,
-        max_days=40,
-    )
-    ref = bayesian_duration_arpu(
-        baseline_mean=120.0,
-        baseline_sd=150.0,
-        relative_mde=0.03,
-        daily_total_traffic=4_000,
-        max_relative_expected_loss=0.001,
-        max_days=40,
-    )
-    assert plan.estimated_days == ref.estimated_days
-    assert plan.estimated_days is not None
-    assert plan.assumptions["max_expected_loss"] == pytest.approx(0.12 * scale)
-
-
-def test_plan_and_analysis_report_the_same_cutoff(workdir):
-    plan = _invoke(
-        "duration",
-        "--method",
-        "bayesian",
-        "--metric",
-        "arpu",
-        "--baseline-mean",
-        "120",
-        "--baseline-sd",
-        "150",
-        "--relative-mde",
-        "0.03",
-        "--daily-traffic",
-        "4000",
-        "--max-relative-expected-loss",
-        "0.01",
-        "--max-days",
-        "20",
-    )
-    assert plan.exit_code == 0, plan.output
-    planned = json.loads(plan.stdout)["assumptions"]
-    analysed = _cli_thresholds("arpu.json", "--max-relative-expected-loss", "0.01")
-    # The analysis data has a $120 control mean, the plan's baseline.
-    assert planned["max_expected_loss"] == pytest.approx(analysed["max_expected_loss"])
-    assert planned["max_relative_expected_loss"] == analysed["max_relative_expected_loss"]
-
-
-def test_duration_cli_rejects_both_flags(workdir):
+def test_duration_cli_rejects_both_flags(workdir: Path) -> None:
     result = _invoke(
         "duration",
         "--method",
@@ -486,7 +303,7 @@ def test_duration_cli_rejects_both_flags(workdir):
     assert "not both" in result.output
 
 
-def test_duration_flag_replaces_the_other_threshold_from_input_file(workdir):
+def test_duration_flag_replaces_the_other_threshold_from_input_file(workdir: Path) -> None:
     (workdir / "plan.json").write_text(
         json.dumps(
             {

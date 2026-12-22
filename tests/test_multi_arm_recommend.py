@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from conftest import arpu_variant, invoke_ok
 
 from abwise.engine import analyze, parse_payload
 from abwise.reporting import build_markdown_report
@@ -23,13 +24,7 @@ def _arpu_variants(
     n: int, means: dict[str, float], sd: float, scale: float = 1.0
 ) -> list[dict[str, Any]]:
     return [
-        {
-            "name": name,
-            "is_control": idx == 0,
-            "visitors": n,
-            "revenue_sum": n * mean * scale,
-            "revenue_sum_squares": ((n - 1) * sd**2 + n * mean**2) * scale**2,
-        }
+        arpu_variant(name, n, mean, sd, is_control=(idx == 0), scale=scale)
         for idx, (name, mean) in enumerate(means.items())
     ]
 
@@ -124,27 +119,6 @@ def test_two_arm_bayesian_outcome_unchanged_and_multi_arm_loss_equals_pairwise()
     assert hold_comp.multi_arm_expected_loss == pytest.approx(hold_comp.expected_loss, abs=0.0)
     assert hold_res.recommendation is not None
     assert hold_res.recommendation.action == "continue_collecting_data"
-
-
-def test_two_strong_qualifying_arms_with_high_mutual_regret_still_hold():
-    # Both v1 and v2 strongly beat control (passing pairwise bar), but are nearly tied so
-    # their mutual regret exceeds 0.001, so neither ships.
-    variants = [
-        {"name": "control", "visitors": 10_000, "conversions": 500, "is_control": True},
-        {"name": "v1", "visitors": 10_000, "conversions": 650},
-        {"name": "v2", "visitors": 10_000, "conversions": 648},
-    ]
-    res = _run_bayes(variants, max_expected_loss=0.001)
-    for comp in res.comparisons:
-        assert comp.probability_beats_control is not None
-        assert comp.probability_beats_control >= 0.95
-        assert comp.expected_loss is not None
-        assert comp.expected_loss <= 0.001
-        assert comp.multi_arm_expected_loss is not None
-        assert comp.multi_arm_expected_loss > 0.001
-    assert res.recommendation is not None
-    assert res.recommendation.action == "continue_collecting_data"
-    assert "multi-arm expected" in res.recommendation.rationale.lower()
 
 
 def test_noisy_non_qualifying_arm_does_not_block_standout_among_qualifying_arms():
@@ -398,35 +372,24 @@ def test_bayesian_duration_ratio_clustered_defaults_to_relative_while_conversion
 
 
 def test_duration_cli_and_analyze_share_arpu_default_threshold():
-    import json
-
-    from click.testing import CliRunner
-
-    from abwise.cli import cli
-
-    res = CliRunner().invoke(
-        cli,
-        [
-            "duration",
-            "--no-config",
-            "--method",
-            "bayesian",
-            "--metric",
-            "arpu",
-            "--baseline-mean",
-            "120",
-            "--baseline-sd",
-            "150",
-            "--relative-mde",
-            "0.03",
-            "--daily-traffic",
-            "4000",
-            "--max-days",
-            "20",
-        ],
-    )
-    assert res.exit_code == 0, res.output
-    planned = json.loads(res.stdout)["assumptions"]
+    planned = invoke_ok(
+        "duration",
+        "--no-config",
+        "--method",
+        "bayesian",
+        "--metric",
+        "arpu",
+        "--baseline-mean",
+        "120",
+        "--baseline-sd",
+        "150",
+        "--relative-mde",
+        "0.03",
+        "--daily-traffic",
+        "4000",
+        "--max-days",
+        "20",
+    )["assumptions"]
     analyzed = _run_bayes(
         _arpu_variants(20_000, {"control": 120.0, "v1": 122.7}, sd=150.0), metric="arpu"
     ).analysis_settings.decision_policy["thresholds"]

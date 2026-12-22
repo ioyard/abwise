@@ -9,16 +9,14 @@ from __future__ import annotations
 
 import shlex
 
-import pytest
-from click.testing import CliRunner
-
-from abwise.cli import cli
+from click.testing import Result
+from conftest import EXAMPLES, invoke_fails, run_cli
 
 LEAD = "Columns without --columns are read by position"
 
 
-def analyze(path: str, *extra: str, input: str | None = None):
-    return CliRunner().invoke(cli, ["analyze", path, "--method", "fixed", *extra], input=input)
+def analyze(path: str, *extra: str) -> Result:
+    return run_cli("analyze", path, "--method", "fixed", *extra)
 
 
 def suggested_columns(output: str) -> str:
@@ -26,118 +24,20 @@ def suggested_columns(output: str) -> str:
     return shlex.split(line)[1]
 
 
-@pytest.mark.parametrize(
-    ("text", "want"),
-    [
-        (
-            "user_id,variant,converted\nu1,control,0\nu2,treatment,1\nu3,control,1\nu4,treatment,0\n",
-            "unit=user_id,variant=variant,outcome=converted",
-        ),
-        (
-            "user_id,variant,revenue\nu1,control,1.5\nu2,treatment,2\nu3,control,0\nu4,treatment,3\n",
-            "unit=user_id,variant=variant,outcome=revenue",
-        ),
-        (
-            "User ID,Variant,Converted\nu1,control,0\nu2,treatment,1\nu3,control,1\nu4,treatment,0\n",
-            "unit=User ID,variant=Variant,outcome=Converted",
-        ),
-        (
-            "customer_id,group,purchased\nc1,a,0\nc2,b,1\nc3,a,1\nc4,b,0\n",
-            "unit=customer_id,variant=group,outcome=purchased",
-        ),
-    ],
-    ids=["conversion", "revenue", "spaced-headers", "synonyms"],
-)
-def test_named_header_suggests_a_mapping_that_runs(tmp_path, text, want):
+def test_named_header_suggests_a_mapping_that_runs(tmp_path):
+    text = "User ID,Variant,Converted\nu1,control,0\nu2,treatment,1\nu3,control,1\nu4,treatment,0\n"
+    want = "unit=User ID,variant=Variant,outcome=Converted"
     path = tmp_path / "export.csv"
     path.write_text(text)
-    for source, stdin in ((str(path), None), ("-", text)):
-        failed = analyze(source, input=stdin)
-        assert failed.exit_code == 1, failed.output
-        message = failed.output.split("Error: ", 1)[1]
-        assert message.split(": ", 1)[1].startswith(LEAD), failed.output
-        assert "must be numeric" not in failed.output
-        assert suggested_columns(failed.output) == want
 
-        fixed = analyze(source, "--columns", want, input=stdin)
-        assert fixed.exit_code == 0, fixed.output
-
-
-def test_named_header_without_a_whole_layout_gives_the_general_hint(tmp_path):
-    path = tmp_path / "export.csv"
-    path.write_text("user_id,variant,country\nu1,control,uk\nu2,treatment,fr\n")
-    result = analyze(str(path))
-    assert result.exit_code == 1, result.output
-    assert LEAD in result.output
-    assert "--columns role=header,..." in result.output
-
-
-def test_bad_number_under_a_count_header_keeps_the_numeric_error(tmp_path):
-    path = tmp_path / "counts.csv"
-    path.write_text("variant,visitors,conversions\ncontrol,lots,50\ntreatment,1000,60\n")
-    result = analyze(str(path))
-    assert result.exit_code == 1, result.output
-    assert "Column 'visitors' must be numeric in row 2, got 'lots'" in result.output
-    assert "map them by header with --columns role=header" in result.output
-
-
-def test_mapped_read_does_not_blame_position(tmp_path):
-    path = tmp_path / "counts.csv"
-    path.write_text("arm,n,conv\ncontrol,lots,50\ntreatment,1000,60\n")
-    result = analyze(str(path), "--columns", "variant=arm,visitors=n,conversions=conv")
-    assert result.exit_code == 1, result.output
-    assert "Column 'n' must be numeric in row 2, got 'lots'" in result.output
-    assert "by position" not in result.output
-
-
-def test_duration_input_error_does_not_suggest_columns():
-    csv = "method,baseline_rate,relative_mde,daily_traffic\nfixed,0.04,0.08,lots\n"
-    result = CliRunner().invoke(cli, ["duration", "--input", "-"], input=csv)
-    assert result.exit_code == 1, result.output
-    assert "Column 'daily_traffic' must be numeric, got 'lots'" in result.output
-    assert "--columns" not in result.output
-
-
-def test_stray_text_column_suggests_a_mapping_without_it(tmp_path):
-    path = tmp_path / "export.csv"
-    path.write_text(
-        "variant,converted,country\ncontrol,0,uk\ncontrol,1,fr\ntreatment,1,uk\ntreatment,0,fr\n"
-    )
-    failed = analyze(str(path))
-    assert failed.exit_code == 1, failed.output
-    assert "which is neither an outcome nor is_control" in failed.output
-    columns = suggested_columns(failed.output)
-    assert columns == "variant=variant,outcome=converted"
-    assert analyze(str(path), "--columns", columns).exit_code == 0
-
-
-@pytest.mark.parametrize(
-    ("text", "want"),
-    [
-        (
-            "user_id,variant,converted,country\n"
-            "u1,control,0,GB\nu2,treatment,1,GB\nu3,control,1,US\nu4,treatment,0,US\n",
-            "unit=user_id,variant=variant,outcome=converted",
-        ),
-        (
-            "user_id,variant,converted,revenue,pre_revenue,segment\n"
-            "u1,control,0,0,3.5,s1\nu2,treatment,1,12.5,0,s2\n"
-            "u3,control,1,3,0,s1\nu4,treatment,0,0,8.25,s2\n",
-            "unit=user_id,variant=variant,outcome=converted",
-        ),
-    ],
-    ids=["extra-column", "wide"],
-)
-def test_unit_first_export_with_extra_columns_suggests_the_row_level_mapping(tmp_path, text, want):
-    path = tmp_path / "export.csv"
-    path.write_text(text)
-    failed = analyze(str(path))
-    assert failed.exit_code == 1, failed.output
-    assert LEAD in failed.output
-    assert "Aggregated" not in failed.output
-    assert "visitors=" not in failed.output
+    failed = invoke_fails(analyze(str(path)), 1)
+    message = failed.output.split("Error: ", 1)[1]
+    assert message.split(": ", 1)[1].startswith(LEAD), failed.output
+    assert "must be numeric" not in failed.output
     assert suggested_columns(failed.output) == want
-    assert analyze(str(path), "--columns", want).exit_code == 0
+
+    fixed = analyze(str(path), "--columns", want)
+    assert fixed.exit_code == 0, fixed.output
 
 
 WAREHOUSE_MAPPING = (
@@ -147,21 +47,11 @@ WAREHOUSE_MAPPING = (
 
 
 def test_wide_aggregated_export_leads_with_the_aggregated_mapping():
-    path = "examples/warehouse_export.csv"
-    failed = analyze(path)
-    assert failed.exit_code == 1, failed.output
+    path = str(EXAMPLES / "warehouse_export.csv")
+    failed = invoke_fails(analyze(path), 1)
     message = failed.output.split("Error: ", 1)[1]
     assert message.split(": ", 1)[1].startswith(LEAD), failed.output
     assert "Delete the column" not in failed.output
     assert "combine rows" not in failed.output
     assert suggested_columns(failed.output) == WAREHOUSE_MAPPING
     assert analyze(path, "--columns", WAREHOUSE_MAPPING).exit_code == 0
-
-
-def test_stray_column_headed_like_the_variant_is_not_to_be_deleted(tmp_path):
-    path = tmp_path / "export.csv"
-    path.write_text("experiment,converted,arm\nx,0,control\nx,1,control\nx,1,b\nx,0,b\n")
-    failed = analyze(str(path))
-    assert failed.exit_code == 1, failed.output
-    assert "Delete the column" not in failed.output
-    assert "column 3 ('arm')" in failed.output

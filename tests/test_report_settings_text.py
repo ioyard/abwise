@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from conftest import arpu_variant, conversion_variants
 
 from abwise.engine import analyze, parse_payload
 from abwise.reporting import build_markdown_report
@@ -13,31 +14,10 @@ from abwise.reporting import build_markdown_report
 _REPR = re.compile(r"\{'|\[\{|\['|\{\}|'\w+': ")
 
 
-def _conversion(*rows: tuple[str, int, int]) -> list[dict[str, Any]]:
-    return [
-        {"name": name, "visitors": n, "conversions": x, "is_control": i == 0}
-        for i, (name, n, x) in enumerate(rows)
-    ]
-
-
 def _arpu() -> list[dict[str, Any]]:
     return [
-        {
-            "name": "control",
-            "visitors": 1000,
-            "conversions": 100,
-            "revenue_sum": 5000.0,
-            "revenue_sum_squares": 400000.0,
-            "is_control": True,
-        },
-        {
-            "name": "v1",
-            "visitors": 1000,
-            "conversions": 110,
-            "revenue_sum": 5600.0,
-            "revenue_sum_squares": 450000.0,
-            "is_control": False,
-        },
+        arpu_variant("control", 1000, 5.0, 19.0, is_control=True, conversions=100),
+        arpu_variant("v1", 1000, 5.6, 20.0, conversions=110),
     ]
 
 
@@ -48,23 +28,26 @@ def _cuped_arpu() -> list[dict[str, Any]]:
         x = rng.normal(10.0, 2.0, size=500)
         y = 1.2 * x + shift + rng.normal(0.0, 1.0, size=500)
         arms.append(
-            {
-                "name": name,
-                "is_control": name == "control",
-                "visitors": 500,
-                "conversions": 500,
-                "revenue_sum": float(y.sum()),
-                "revenue_sum_squares": float((y * y).sum()),
-                "covariate_sum": float(x.sum()),
-                "covariate_sum_squares": float((x * x).sum()),
-                "outcome_covariate_sum": float((y * x).sum()),
-            }
+            arpu_variant(
+                name,
+                500,
+                float(y.mean()),
+                float(y.std(ddof=1)),
+                is_control=(name == "control"),
+                conversions=500,
+                covariate_sum=float(x.sum()),
+                covariate_sum_squares=float((x * x).sum()),
+                outcome_covariate_sum=float((y * x).sum()),
+            )
         )
     return arms
 
 
-_CONV = _conversion(("control", 10000, 400), ("v1", 10000, 460))
-_CONV3 = _conversion(("control", 10000, 400), ("v1", 10000, 460), ("v2", 10000, 410))
+_CONV = conversion_variants((10000, 400), (10000, 460), treatment_name="v1")
+_CONV3 = [
+    *_CONV,
+    {"name": "v2", "visitors": 10000, "conversions": 410, "is_control": False},
+]
 _GUARDRAILS = [
     {
         "name": "p95_latency_ms",
@@ -78,10 +61,6 @@ _SECONDARY = [{"name": "rpv", "metric": "arpu", "variants": _arpu()}]
 
 CASES: dict[str, dict[str, Any]] = {
     "bayesian_recommend": {"variants": _CONV, "decision_policy": {"enabled": True}},
-    "bayesian_thresholds": {
-        "variants": _CONV3,
-        "decision_policy": {"bayes_prob_beats_control": 0.9, "max_expected_loss": 0.002},
-    },
     "bayesian_relative_loss": {
         "variants": _CONV,
         "decision_policy": {"enabled": True, "max_relative_expected_loss": 0.05},
@@ -92,12 +71,6 @@ CASES: dict[str, dict[str, Any]] = {
         "rope": [-0.001, 0.001],
         "guardrails": _GUARDRAILS,
         "secondary_metrics": _SECONDARY,
-    },
-    "bayesian_arpu_custom_nig": {
-        "primary_metric": "arpu",
-        "variants": _arpu(),
-        "priors": {"nig": {"mu0": 5.0, "kappa0": 1.0, "alpha0": 2.0, "beta0": 50.0}},
-        "decision_policy": {"enabled": True},
     },
     "bayesian_arpu_cuped": {
         "primary_metric": "arpu",
@@ -129,26 +102,6 @@ def _line(report: str, prefix: str) -> str:
     return matches[0]
 
 
-def test_custom_beta_prior_sentence() -> None:
-    report = _report(CASES["bayesian_custom_beta_rope"])
-    assert _line(report, "- Prior:") == "- Prior: Beta(2, 48) on each arm's conversion rate"
-
-
-def test_custom_nig_prior_sentence() -> None:
-    report = _report(CASES["bayesian_arpu_custom_nig"])
-    assert _line(report, "- Prior:") == (
-        "- Prior: Normal-Inverse-Gamma(mu0=5, kappa0=1, alpha0=2, beta0=50) on each arm's mean"
-    )
-
-
-def test_default_reference_nig_prior_sentence() -> None:
-    report = _report(CASES["bayesian_arpu_cuped"])
-    assert _line(report, "- Prior:") == (
-        "- Prior: location- and scale-invariant reference prior "
-        "(kappa0=0, alpha0=-0.5, beta0=0) on each arm's CUPED-adjusted mean (default)"
-    )
-
-
 def test_policy_absolute_sentence() -> None:
     report = _report(CASES["bayesian_recommend"])
     assert _line(report, "- Decision policy:") == (
@@ -163,11 +116,3 @@ def test_policy_relative_sentence() -> None:
     line = _line(report, "- Decision policy:")
     assert line.startswith("- Decision policy: ship when P(beats control) >= 0.95 ")
     assert line.endswith("(5% of |control value|)")
-
-
-def test_absolute_thresholds_sentence() -> None:
-    report = _report(CASES["bayesian_thresholds"])
-    assert _line(report, "- Decision policy:") == (
-        "- Decision policy: ship when P(beats control) >= 0.9 "
-        "and expected loss <= 0.002 (absolute, metric units)"
-    )

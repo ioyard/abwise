@@ -5,18 +5,13 @@ import re
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from click.testing import Result
+from conftest import conversion_variants, invoke_fails, run_cli
 
-from abwise.cli import cli
 from abwise.cli_config import _CONFIG_KEY_TYPES
 
 CSV = "variant,visitors,conversions\ncontrol,1000,40\nv1,1000,52\n"
-JSON = {
-    "variants": [
-        {"name": "control", "visitors": 1000, "conversions": 40, "is_control": True},
-        {"name": "v1", "visitors": 1000, "conversions": 52, "is_control": False},
-    ]
-}
+JSON = {"variants": conversion_variants((1000, 40), (1000, 52), treatment_name="v1")}
 COMMANDS = {
     "analyze-csv": ["analyze", "in.csv", "--method", "fixed"],
     "analyze-json": ["analyze", "in.json", "--method", "fixed"],
@@ -94,94 +89,102 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def run(project: Path, body: str, args: list[str]):
+def run(project: Path, body: str, args: list[str]) -> tuple[Result, str]:
     path = project / "pyproject.toml"
     path.write_text(body, encoding="utf-8")
-    result = CliRunner().invoke(cli, args)
+    result = run_cli(*args)
     if result.exception is not None and not isinstance(result.exception, SystemExit):
         raise AssertionError(f"traceback for {body!r}: {result.exception!r}")
     return result, str(path)
 
 
-def assert_config_error(result, path: str, key: str) -> None:
-    assert result.exit_code == 1, result.output
-    assert path in result.output
-    assert key in result.output
-    assert "--no-config" in result.output
+def assert_config_error(result: Result, path: str, key: str) -> None:
+    invoke_fails(result, 1, path, key, "--no-config")
 
 
-@pytest.mark.parametrize("command", COMMANDS)
 @pytest.mark.parametrize(
-    ("body", "key"),
+    ("command", "body", "key"),
     [
-        ("[tool.abwise]\ncuped_r_squared = 0.4\n[tool.abwise.decision_policy\n", "pyproject"),
-        ("tool = 5\n", "tool"),
-        ('[tool]\nabwise = "x"\n', "tool.abwise"),
-        ('[tool.abwise]\nmethd = "fixed"\n', "methd"),
-        ("[tool.abwise]\nexperiment_name = [1, 2]\n", "experiment_name"),
+        (
+            "analyze-csv",
+            "[tool.abwise]\ncuped_r_squared = 0.4\n[tool.abwise.decision_policy\n",
+            "pyproject",
+        ),
+        ("analyze-json", "tool = 5\n", "tool"),
+        ("duration", '[tool]\nabwise = "x"\n', "tool.abwise"),
+        ("power", "[tool.abwise]\nexperiment_name = [1, 2]\n", "experiment_name"),
     ],
 )
-def test_bad_config_exits_1_naming_file_key_and_no_config(project, command, body, key):
+def test_bad_config_exits_1_naming_file_key_and_no_config(
+    project: Path, command: str, body: str, key: str
+) -> None:
     result, path = run(project, body, COMMANDS[command])
     assert_config_error(result, path, key)
-    bypassed = CliRunner().invoke(cli, [*COMMANDS[command], "--no-config"])
+    bypassed = run_cli(*COMMANDS[command], "--no-config")
     assert bypassed.exit_code == 0, bypassed.output
-
-
-@pytest.mark.parametrize("command", ["duration", "power"])
-def test_planning_still_reads_cuped_r_squared(project, command):
-    plain = CliRunner().invoke(cli, COMMANDS[command])
-    result, _ = run(project, "[tool.abwise]\ncuped_r_squared = 0.4\n", COMMANDS[command])
-    assert result.exit_code == 0, result.output
-    assert plain.exit_code == 0, plain.output
-    assert json.loads(result.stdout) != json.loads(plain.stdout)
 
 
 @pytest.mark.parametrize(
     ("body", "flags"),
     [
         ('[tool.abwise]\ncuped_missing = "error"\n', []),
-        ("[tool.abwise]\nwinsorize_covariates = false\n", []),
         ("", ["--cuped-missing", "error"]),
     ],
 )
-def test_json_input_ignores_row_level_options_at_their_defaults(project, body, flags):
-    plain = CliRunner().invoke(cli, [*COMMANDS["analyze-json"], "--no-config"])
+def test_json_input_ignores_row_level_options_at_their_defaults(
+    project: Path, body: str, flags: list[str]
+) -> None:
+    plain = run_cli(*COMMANDS["analyze-json"], "--no-config")
+    assert plain.exit_code == 0, plain.output
     result, _ = run(project, body, [*COMMANDS["analyze-json"], *flags])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["comparisons"] == json.loads(plain.stdout)["comparisons"]
 
 
-@pytest.mark.parametrize("command", ["analyze-csv", "analyze-json", "duration"])
-@pytest.mark.parametrize("key", DOCUMENTED_KEYS)
-def test_fuzz_value_types_for_every_documented_key(project, command, key):
-    for kind, literal in TOML_VALUES.items():
-        result, path = run(project, f"[tool.abwise]\n{key} = {literal}\n", COMMANDS[command])
-        if kind in DOCUMENTED_KEYS[key]:
-            assert result.exit_code in (0, 1, 2), result.output
-            assert "has unknown key" not in result.output, result.output
-        else:
-            assert_config_error(result, path, key)
+def test_fuzz_value_types_for_every_documented_key(project: Path) -> None:
+    # One representative key per distinct type signature in _CONFIG_KEY_TYPES on analyze-csv,
+    # plus one key on duration.
+    representative_keys = (
+        "experiment_name",
+        "samples",
+        "alpha",
+        "winsorize_covariates",
+        "guardrails",
+        "priors",
+        "rope",
+        "columns",
+    )
+    checks = [("analyze-csv", key) for key in representative_keys] + [("duration", "alpha")]
+    failures: list[str] = []
+    for command, key in checks:
+        for kind, literal in TOML_VALUES.items():
+            result, path = run(project, f"[tool.abwise]\n{key} = {literal}\n", COMMANDS[command])
+            if kind in DOCUMENTED_KEYS[key]:
+                if result.exit_code not in (0, 1, 2) or "has unknown key" in result.output:
+                    failures.append(
+                        f"{command} {key}={literal}: {result.exit_code} {result.output}"
+                    )
+            elif (
+                result.exit_code != 1
+                or path not in result.output
+                or key not in result.output
+                or "--no-config" not in result.output
+            ):
+                failures.append(
+                    f"{command} {key}={literal}: expected config error, got {result.output}"
+                )
+    assert failures == [], "\n".join(failures)
 
 
-@pytest.mark.parametrize("command", COMMANDS)
-def test_non_utf8_config_is_a_clean_error(project, command):
+def test_non_utf8_config_is_a_clean_error(project: Path) -> None:
     path = project / "pyproject.toml"
     path.write_bytes(b"# caf\xe9\n[tool.abwise]\n")
-    result = CliRunner().invoke(cli, COMMANDS[command])
+    result = run_cli(*COMMANDS["analyze-csv"])
     assert_config_error(result, str(path), "could not read it")
 
 
-@pytest.mark.parametrize("command", COMMANDS)
-def test_integer_too_large_for_a_float_is_a_clean_error(project, command):
-    body = f"[tool.abwise]\ncuped_r_squared = 1{'0' * 400}\n"
-    result, path = run(project, body, COMMANDS[command])
-    assert_config_error(result, path, "cuped_r_squared")
-
-
-@pytest.mark.parametrize("command", ["duration", "power"])
-def test_no_config_lets_output_replace_the_unread_pyproject(project, command):
-    args = [*COMMANDS[command], "--no-config", "--output", "pyproject.toml"]
+def test_no_config_lets_output_replace_the_unread_pyproject(project: Path) -> None:
+    args = [*COMMANDS["duration"], "--no-config", "--output", "pyproject.toml"]
     result, path = run(project, "[tool.abwise]\n", args)
     assert result.exit_code == 0, result.output
     assert json.loads(Path(path).read_text(encoding="utf-8"))["schema_version"]

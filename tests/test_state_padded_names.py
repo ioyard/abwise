@@ -6,9 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
-
-from abwise.cli import cli
+from click.testing import Result
+from conftest import run_cli
 
 METHODS = {
     "sequential": ["--method", "sequential"],
@@ -24,8 +23,9 @@ def look(tmp_path: Path, method: str, n: int, *extra: str) -> Result:
         {"name": " B ", "visitors": n, "conversions": n // 8},
     ]
     data.write_text(json.dumps({"experiment_name": "c", "variants": variants}), encoding="utf-8")
-    args = ["analyze", str(data), "--no-config", "--state", str(tmp_path / "s.json")]
-    return CliRunner().invoke(cli, [*args, *METHODS[method], *extra])
+    return run_cli(
+        "analyze", data, "--no-config", "--state", tmp_path / "s.json", *METHODS[method], *extra
+    )
 
 
 def pad(node: object) -> object:

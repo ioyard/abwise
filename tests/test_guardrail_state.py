@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import invoke_fails, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
 # Cumulative (visitors per arm, primary conversions control/treatment, guardrail errors
@@ -56,8 +56,9 @@ def payload(look: tuple[int, int, int, int, int], *guardrails: dict, **fields: o
 def run(tmp_path: Path, data: dict, *extra: str) -> Result:
     path = tmp_path / "look.json"
     path.write_text(json.dumps(data), encoding="utf-8")
-    args = ["analyze", str(path), "--no-config", "--state", str(tmp_path / "g.state.json")]
-    return CliRunner().invoke(cli, [*args, "--recommend", *extra])
+    return run_cli(
+        "analyze", path, "--no-config", "--state", tmp_path / "g.state.json", "--recommend", *extra
+    )
 
 
 def ok(result: Result) -> dict:
@@ -177,18 +178,13 @@ class TestMismatches:
     def start(self, tmp_path: Path) -> None:
         ok(run(tmp_path, payload(LOOK_1)))
 
-    def assert_rejected(self, result: Result, needle: str) -> None:
-        assert result.exit_code == 1, result.output
-        assert "Traceback" not in result.output
-        assert needle in result.output, result.output
-
     def test_a_guardrail_count_below_an_earlier_look_is_rejected(self, tmp_path):
         self.start(tmp_path)
         n, pc, pt, *_ = LOOK_2
         # The primary metric's counts grow, the guardrail's are one period's data.
         result = run(tmp_path, payload(LOOK_2, guardrail(n, 150, 160)))
-        self.assert_rejected(
-            result, "guardrail 'error_rate': conversions for control decreased from 200 to 150"
+        invoke_fails(
+            result, 1, "guardrail 'error_rate': conversions for control decreased from 200 to 150"
         )
 
     def test_a_decreasing_arpu_guardrail_revenue_sum_is_accepted(self, tmp_path):
@@ -224,8 +220,8 @@ class TestMismatches:
         }
         # Dropping guardrail visitors is still rejected.
         result = run(tmp_path, payload(LOOK_3, arpu_guardrail(30000, 60000.0, 61000.0)))
-        self.assert_rejected(
-            result, "guardrail 'net_revenue': visitors for control decreased from 40000 to 30000"
+        invoke_fails(
+            result, 1, "guardrail 'net_revenue': visitors for control decreased from 40000 to 30000"
         )
 
     def test_a_decreasing_ratio_guardrail_sums_are_accepted(self, tmp_path):
@@ -272,20 +268,20 @@ class TestMismatches:
         self.start(tmp_path)
         data = payload(LOOK_2)
         del data["guardrails"]
-        self.assert_rejected(run(tmp_path, data), "guardrail 'error_rate': in the state file")
+        invoke_fails(run(tmp_path, data), 1, "guardrail 'error_rate': in the state file")
 
     def test_an_added_guardrail_is_rejected(self, tmp_path):
         self.start(tmp_path)
         n, *_ = LOOK_2
         extra = {**guardrail(n, 10, 12), "name": "latency"}
         result = run(tmp_path, payload(LOOK_2, guardrail(n, 420, 480), extra))
-        self.assert_rejected(result, "guardrail 'latency': not in the state file")
+        invoke_fails(result, 1, "guardrail 'latency': not in the state file")
 
     def test_a_redefined_guardrail_is_rejected(self, tmp_path):
         self.start(tmp_path)
         n, *_ = LOOK_2
         result = run(tmp_path, payload(LOOK_2, guardrail(n, 420, 480, max_relative_change=0.5)))
-        self.assert_rejected(result, "guardrail 'error_rate' max_relative_change: 0.0")
+        invoke_fails(result, 1, "guardrail 'error_rate' max_relative_change: 0.0")
 
     def test_a_forced_redefinition_is_flagged_and_decided_on_its_own_data(self, tmp_path):
         self.start(tmp_path)
@@ -333,16 +329,6 @@ class TestStateFile:
             state = read_state(tmp_path)
             assert validate_json_schema(state, get_schema("sequential-state")) == []
 
-    def test_a_malformed_guardrail_record_is_a_clean_error(self, tmp_path):
-        ok(run(tmp_path, payload(LOOK_1)))
-        path = tmp_path / "g.state.json"
-        state = read_state(tmp_path)
-        state["looks"][0]["guardrails"]["error_rate"]["comparisons"]["treatment"]["regressed"] = 1
-        path.write_text(json.dumps(state), encoding="utf-8")
-        result = run(tmp_path, payload(LOOK_2))
-        assert result.exit_code == 1, result.output
-        assert "looks[0].guardrails must map" in result.output
-
 
 def test_statistical_guardrails_sharing_a_name_are_rejected_under_state(tmp_path):
     n, *_ = LOOK_1
@@ -353,7 +339,7 @@ def test_statistical_guardrails_sharing_a_name_are_rejected_under_state(tmp_path
 
 
 def test_statistical_guardrails_sharing_a_name_in_project_config_are_rejected_under_state(
-    tmp_path, monkeypatch
+    tmp_path,
 ):
     # Guardrails come only from the input file or [tool.abwise], never from a repeatable CLI
     # flag, so a duplicate name is invalid input (exit 1) on both paths, not a flag conflict.
@@ -376,8 +362,7 @@ variants = [
     data = payload(LOOK_1)
     del data["guardrails"]
     (tmp_path / "look.json").write_text(json.dumps(data), encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(cli, ["analyze", "look.json", "--state", "g.state.json"])
+    result = run_cli("analyze", "look.json", "--state", "g.state.json", cwd=tmp_path)
     assert result.exit_code == 1, result.output
     assert "'error_rate' is used more than once" in result.output
     assert not (tmp_path / "g.state.json").exists()

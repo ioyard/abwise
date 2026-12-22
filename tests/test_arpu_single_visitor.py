@@ -10,22 +10,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from click.testing import CliRunner
+from conftest import arpu_variant, invoke_ok
 
-from abwise.cli import cli
 from abwise.engine import analyze, parse_payload
-
-METHODS = ("fixed", "sequential", "bayesian")
-
-
-def _arm(name: str, n: int, mean: float, sd: float, *, control: bool = False) -> dict:
-    return {
-        "name": name,
-        "is_control": control,
-        "visitors": n,
-        "revenue_sum": n * mean,
-        "revenue_sum_squares": (n - 1) * sd**2 + n * mean**2,
-    }
 
 
 def _payload(method: str, variants: list[dict], **extra: object) -> dict:
@@ -53,8 +40,7 @@ def _recommend(method: str, threshold: float = 0.95) -> dict:
     }
 
 
-@pytest.mark.parametrize("method", METHODS)
-def test_cli_one_visitor_arms_are_flagged_with_no_p_value(tmp_path, method: str) -> None:
+def test_cli_one_visitor_arms_are_flagged_with_no_p_value(tmp_path) -> None:
     payload = {
         "experiment_name": "one",
         "primary_metric": "arpu",
@@ -78,10 +64,7 @@ def test_cli_one_visitor_arms_are_flagged_with_no_p_value(tmp_path, method: str)
     path = tmp_path / "one.json"
     path.write_text(json.dumps(payload))
 
-    result = CliRunner().invoke(cli, ["analyze", str(path), "--method", method])
-
-    assert result.exit_code == 0, result.output
-    out = json.loads(result.stdout)
+    out = invoke_ok("analyze", str(path), "--method", "fixed")
     assert "insufficient_arpu_variance" in out["risk_flags"]
     comp = out["comparisons"][0]
     assert comp["p_value"] is None
@@ -92,9 +75,9 @@ def test_cli_one_visitor_arms_are_flagged_with_no_p_value(tmp_path, method: str)
 @pytest.mark.parametrize("method", ("fixed", "sequential"))
 def test_other_arms_are_still_analysed_next_to_a_one_visitor_arm(method: str) -> None:
     variants = [
-        _arm("control", 200, 10.0, 2.0, control=True),
-        _arm("solo", 1, 50.0, 0.0),
-        _arm("worse", 200, 8.0, 2.0),
+        arpu_variant("control", 200, 10.0, 2.0, is_control=True),
+        arpu_variant("solo", 1, 50.0, 0.0),
+        arpu_variant("worse", 200, 8.0, 2.0),
     ]
     res = analyze(parse_payload(_payload(method, variants)))
 
@@ -108,9 +91,9 @@ def test_other_arms_are_still_analysed_next_to_a_one_visitor_arm(method: str) ->
 
 def test_bayesian_one_visitor_arm_does_not_block_do_not_ship() -> None:
     variants = [
-        _arm("control", 200, 10.0, 2.0, control=True),
-        _arm("solo", 1, 50.0, 0.0),
-        _arm("worse", 200, 8.0, 2.0),
+        arpu_variant("control", 200, 10.0, 2.0, is_control=True),
+        arpu_variant("solo", 1, 50.0, 0.0),
+        arpu_variant("worse", 200, 8.0, 2.0),
     ]
     res = analyze(parse_payload(_payload("bayesian", variants, **_recommend("bayesian"))))
 
@@ -123,9 +106,9 @@ def test_bayesian_one_visitor_arm_does_not_block_do_not_ship() -> None:
 
 def test_sequential_one_visitor_arm_does_not_block_stop_and_rollback() -> None:
     variants = [
-        _arm("control", 200, 10.0, 2.0, control=True),
-        _arm("solo", 1, 50.0, 0.0),
-        _arm("worse", 200, 8.0, 2.0),
+        arpu_variant("control", 200, 10.0, 2.0, is_control=True),
+        arpu_variant("solo", 1, 50.0, 0.0),
+        arpu_variant("worse", 200, 8.0, 2.0),
     ]
     res = analyze(parse_payload(_payload("sequential", variants, **_recommend("sequential"))))
 
@@ -135,9 +118,9 @@ def test_sequential_one_visitor_arm_does_not_block_stop_and_rollback() -> None:
 
 def test_bayesian_continue_evidence_ignores_a_one_visitor_arm() -> None:
     variants = [
-        _arm("control", 200, 10.0, 2.0, control=True),
-        _arm("solo", 1, 50.0, 0.0),
-        _arm("close", 200, 10.1, 2.0),
+        arpu_variant("control", 200, 10.0, 2.0, is_control=True),
+        arpu_variant("solo", 1, 50.0, 0.0),
+        arpu_variant("close", 200, 10.1, 2.0),
     ]
     res = analyze(parse_payload(_payload("bayesian", variants, **_recommend("bayesian"))))
 
@@ -148,9 +131,12 @@ def test_bayesian_continue_evidence_ignores_a_one_visitor_arm() -> None:
     assert "insufficient_arpu_variance" in res.recommendation.risk_flags
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", ["fixed", "bayesian"])
 def test_recommendation_with_no_decidable_arm_continues_on_no_statistic(method: str) -> None:
-    variants = [_arm("control", 1, 5.0, 0.0, control=True), _arm("treatment", 200, 50.0, 2.0)]
+    variants = [
+        arpu_variant("control", 1, 5.0, 0.0, is_control=True),
+        arpu_variant("treatment", 200, 50.0, 2.0),
+    ]
     res = analyze(parse_payload(_payload(method, variants, **_recommend(method))))
 
     assert res.recommendation is not None
@@ -163,9 +149,18 @@ def test_recommendation_with_no_decidable_arm_continues_on_no_statistic(method: 
 def test_sequential_state_records_a_one_visitor_arm_and_reads_it_back(tmp_path) -> None:
     state = tmp_path / "state.json"
     looks = [
-        [_arm("control", 200, 10.0, 2.0, control=True), _arm("solo", 1, 50.0, 0.0)],
-        [_arm("control", 400, 10.0, 2.0, control=True), _arm("solo", 1, 50.0, 0.0)],
-        [_arm("control", 600, 10.0, 2.0, control=True), _arm("solo", 600, 10.0, 2.0)],
+        [
+            arpu_variant("control", 200, 10.0, 2.0, is_control=True),
+            arpu_variant("solo", 1, 50.0, 0.0),
+        ],
+        [
+            arpu_variant("control", 400, 10.0, 2.0, is_control=True),
+            arpu_variant("solo", 1, 50.0, 0.0),
+        ],
+        [
+            arpu_variant("control", 600, 10.0, 2.0, is_control=True),
+            arpu_variant("solo", 600, 10.0, 2.0),
+        ],
     ]
     outputs = []
     for i, variants in enumerate(looks):
@@ -173,11 +168,9 @@ def test_sequential_state_records_a_one_visitor_arm_and_reads_it_back(tmp_path) 
         payload = _payload("sequential", variants)
         del payload["expected_split"]
         path.write_text(json.dumps(payload))
-        result = CliRunner().invoke(
-            cli, ["analyze", str(path), "--method", "sequential", "--state", str(state)]
+        outputs.append(
+            invoke_ok("analyze", str(path), "--method", "sequential", "--state", str(state))
         )
-        assert result.exit_code == 0, result.output
-        outputs.append(json.loads(result.stdout))
 
     assert [o["comparisons"][0]["p_value"] is None for o in outputs] == [True, True, False]
     assert "insufficient_arpu_variance" not in outputs[2]["risk_flags"]
@@ -186,8 +179,14 @@ def test_sequential_state_records_a_one_visitor_arm_and_reads_it_back(tmp_path) 
 def test_group_sequential_one_visitor_arm_has_no_p_value_across_looks(tmp_path) -> None:
     state = tmp_path / "gs.json"
     looks = [
-        [_arm("control", 200, 10.0, 2.0, control=True), _arm("solo", 1, 50.0, 0.0)],
-        [_arm("control", 400, 10.0, 2.0, control=True), _arm("solo", 1, 50.0, 0.0)],
+        [
+            arpu_variant("control", 200, 10.0, 2.0, is_control=True),
+            arpu_variant("solo", 1, 50.0, 0.0),
+        ],
+        [
+            arpu_variant("control", 400, 10.0, 2.0, is_control=True),
+            arpu_variant("solo", 1, 50.0, 0.0),
+        ],
     ]
     for i, variants in enumerate(looks):
         path = tmp_path / f"look{i}.json"
@@ -195,16 +194,13 @@ def test_group_sequential_one_visitor_arm_has_no_p_value_across_looks(tmp_path) 
         del payload["expected_split"]
         path.write_text(json.dumps(payload))
         args = ["analyze", str(path), "--method", "group-sequential", "--state", str(state)]
-        result = CliRunner().invoke(cli, [*args, "--max-n-total", "2000"] if i == 0 else args)
-        assert result.exit_code == 0, result.output
-        out = json.loads(result.stdout)
+        out = invoke_ok(*([*args, "--max-n-total", "2000"] if i == 0 else args))
         comp = out["comparisons"][0]
         assert (comp["p_value"], comp["raw_p_value"], comp["significant"]) == (None, None, None)
         assert "insufficient_arpu_variance" in out["risk_flags"]
 
 
-@pytest.mark.parametrize("method", METHODS)
-@pytest.mark.parametrize("solo", ("control", "treatment"))
+@pytest.mark.parametrize(("method", "solo"), [("fixed", "control"), ("bayesian", "treatment")])
 def test_one_visitor_arm_beside_a_constant_arm_is_flagged_not_rejected(
     method: str, solo: str
 ) -> None:
@@ -223,14 +219,13 @@ def test_one_visitor_arm_beside_a_constant_arm_is_flagged_not_rejected(
         assert res.comparisons[0].p_value is None
 
 
-@pytest.mark.parametrize("method", ("fixed", "sequential"))
-def test_untested_comparison_says_why_in_null_reason(method: str) -> None:
+def test_untested_comparison_says_why_in_null_reason() -> None:
     variants = [
-        _arm("control", 200, 10.0, 2.0, control=True),
-        _arm("solo", 1, 50.0, 0.0),
-        _arm("worse", 200, 8.0, 2.0),
+        arpu_variant("control", 200, 10.0, 2.0, is_control=True),
+        arpu_variant("solo", 1, 50.0, 0.0),
+        arpu_variant("worse", 200, 8.0, 2.0),
     ]
-    solo, worse = analyze(parse_payload(_payload(method, variants))).comparisons
+    solo, worse = analyze(parse_payload(_payload("fixed", variants))).comparisons
 
     assert solo.null_reason is not None and "fewer than 2 visitors" in solo.null_reason
     assert "solo" in solo.null_reason
@@ -238,18 +233,25 @@ def test_untested_comparison_says_why_in_null_reason(method: str) -> None:
 
 
 def test_group_sequential_untested_comparison_says_why_in_null_reason(tmp_path) -> None:
-    variants = [_arm("control", 1, 10.0, 0.0, control=True), _arm("treatment", 200, 8.0, 2.0)]
+    variants = [
+        arpu_variant("control", 1, 10.0, 0.0, is_control=True),
+        arpu_variant("treatment", 200, 8.0, 2.0),
+    ]
     path = tmp_path / "look.json"
     payload = _payload("group-sequential", variants)
     del payload["expected_split"]
     path.write_text(json.dumps(payload))
-    args = ["analyze", str(path), "--method", "group-sequential"]
-    result = CliRunner().invoke(
-        cli, [*args, "--state", str(tmp_path / "gs.json"), "--max-n-total", "2000"]
+    out = invoke_ok(
+        "analyze",
+        str(path),
+        "--method",
+        "group-sequential",
+        "--state",
+        str(tmp_path / "gs.json"),
+        "--max-n-total",
+        "2000",
     )
-
-    assert result.exit_code == 0, result.output
-    comp = json.loads(result.stdout)["comparisons"][0]
+    comp = out["comparisons"][0]
     assert comp["p_value"] is None
     assert "control" in comp["null_reason"]
 

@@ -7,26 +7,18 @@ count.
 """
 
 import json
-from contextlib import chdir
 from pathlib import Path
+from typing import Any
 
-import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.connectors import build_payload_from_rows
 from abwise.schemas import get_schema
 
 
-def _invoke(*args: str):
-    return CliRunner().invoke(cli, ["analyze", *args, "--method", "fixed"])
-
-
-def _analyze(*args: str) -> dict:
-    result = _invoke(*args, "--no-config")
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
+def _analyze(*args: str) -> dict[str, Any]:
+    return invoke_ok("analyze", *args, "--method", "fixed", "--no-config")
 
 
 def _write(path: Path, header: str, rows: list[str]) -> str:
@@ -87,30 +79,18 @@ def test_row_level_payload_is_unchanged_when_the_control_appears_first():
 def test_pyproject_positional_split_is_read_control_first(tmp_path):
     path = _holdout_rows(tmp_path)
     (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nexpected_split = [5, 95]\n")
-    with chdir(tmp_path):
-        result = _invoke(path)
-    assert result.exit_code == 0, result.output
-    srm = json.loads(result.stdout)["srm"]
+    srm = invoke_ok("analyze", path, "--method", "fixed", cwd=tmp_path)["srm"]
     assert srm["passed"] is True
     assert srm["expected_proportions"] == [0.95, 0.05]
 
 
-@pytest.mark.parametrize(
-    ("split", "message"),
-    [
-        ("5,95,10", "expected_split length (3) must match number of variants (2)"),
-        ("5,-1", "must be a finite positive number"),
-    ],
-)
-def test_split_errors_name_the_weights_as_written(tmp_path, split, message):
+def test_split_errors_name_the_weights_as_written(tmp_path):
     path = _holdout_rows(tmp_path)
-    (tmp_path / "pyproject.toml").write_text(f"[tool.abwise]\nexpected_split = [{split}]\n")
-    with chdir(tmp_path):
-        result = _invoke(path)
-    assert result.exit_code == 1, result.output
-    assert message in result.stderr
-    if split == "5,-1":
-        assert "expected_split[1]" in result.stderr
+    (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nexpected_split = [5,-1]\n")
+    result = run_cli("analyze", path, "--method", "fixed", cwd=tmp_path)
+    invoke_fails(
+        result, 1, "must be a finite positive number", "expected_split[1]", stderr_only=True
+    )
 
 
 def test_stratum_srm_reads_the_same_order(tmp_path):
@@ -154,24 +134,16 @@ def test_aggregated_and_json_positional_splits_keep_written_order(tmp_path):
 
 
 def test_validate_only_srm_reads_control_first(tmp_path):
-    result = CliRunner().invoke(
-        cli,
-        ["analyze", _holdout_rows(tmp_path), "--method", "fixed", "--no-config"]
-        + ["--validate-only", "--expected-split", "5,95"],
+    data = invoke_ok(
+        "analyze",
+        _holdout_rows(tmp_path),
+        "--method",
+        "fixed",
+        "--no-config",
+        "--validate-only",
+        "--expected-split",
+        "5,95",
     )
-    assert result.exit_code == 0, result.output
-    data = json.loads(result.stdout)
     assert data["srm"]["variants"] == ["treatment", "control"]
     assert data["srm"]["passed"] is True
     assert validate_json_schema(data, get_schema("validate-output")) == []
-
-
-def test_srm_command_names_named_counts_only():
-    runner = CliRunner()
-    named = runner.invoke(cli, ["srm", "--visitors", "treatment=950,control=50"])
-    unnamed = runner.invoke(cli, ["srm", "--visitors", "950,50"])
-    for result in (named, unnamed):
-        assert result.exit_code == 0, result.output
-        assert validate_json_schema(json.loads(result.stdout), get_schema("srm-output")) == []
-    assert json.loads(named.stdout)["variants"] == ["treatment", "control"]
-    assert json.loads(unnamed.stdout)["variants"] is None

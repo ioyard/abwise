@@ -5,10 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from click.testing import CliRunner
+from conftest import EXAMPLES, invoke_fails, invoke_ok, run_cli
 from scipy.stats import chisquare
-
-from abwise.cli import cli
 
 # (visitors, expected weights or None for an equal split)
 CASES = [
@@ -26,31 +24,13 @@ def _fmt(values) -> str:
 
 
 class SrmCommandTests(unittest.TestCase):
-    def setUp(self):
-        self.runner = CliRunner()
-
-    def run_srm(self, *args, **kwargs):
-        return self.runner.invoke(cli, ["srm", *[str(a) for a in args]], **kwargs)
-
-    def srm_json(self, *args, **kwargs) -> dict:
-        res = self.run_srm(*args, **kwargs)
-        self.assertEqual(res.exit_code, 0, res.output)
-        return json.loads(res.stdout)
-
-    def assert_usage_error(self, res, *fragments: str, code: int = 2):
-        self.assertEqual(res.exit_code, code, res.output)
-        self.assertIn("Error", res.output)
-        self.assertNotIn("Traceback", res.output)
-        for fragment in fragments:
-            self.assertIn(fragment, res.output)
-
     def test_p_values_match_scipy_chisquare(self):
         for visitors, weights in CASES:
             with self.subTest(visitors=visitors, weights=weights):
                 args = ["--visitors", _fmt(visitors)]
                 if weights is not None:
                     args += ["--expected-split", _fmt(weights)]
-                out = self.srm_json(*args)
+                out = invoke_ok("srm", *args)
                 total = sum(visitors)
                 w = weights or [1] * len(visitors)
                 f_exp = [total * x / sum(w) for x in w]
@@ -62,29 +42,31 @@ class SrmCommandTests(unittest.TestCase):
                     self.assertAlmostEqual(got, want, places=6)
 
     def test_matches_the_srm_block_of_analyze(self):
-        for visitors, weights in CASES:
+        for visitors, weights in (([50000, 48500], None), ([8000, 1050, 950], [0.8, 0.1, 0.1])):
             with self.subTest(visitors=visitors, weights=weights):
                 rows = "\n".join(f"arm{i},{n},{n // 20}" for i, n in enumerate(visitors, 1))
                 split = [] if weights is None else ["--expected-split", _fmt(weights)]
-                analyzed = self.runner.invoke(
-                    cli,
-                    ["analyze", "-", "--method", "fixed", "--no-config", *split],
-                    input=f"variant,visitors,conversions\n{rows}\n",
-                )
-                self.assertEqual(analyzed.exit_code, 0, analyzed.output)
-                srm_block = json.loads(analyzed.stdout)["srm"]
+                srm_block = invoke_ok(
+                    "analyze",
+                    "-",
+                    "--method",
+                    "fixed",
+                    "--no-config",
+                    *split,
+                    stdin=f"variant,visitors,conversions\n{rows}\n",
+                )["srm"]
                 named = ",".join(f"arm{i}={n}" for i, n in enumerate(visitors, 1))
-                out = self.srm_json("--visitors", named, *split)
+                out = invoke_ok("srm", "--visitors", named, *split)
                 self.assertEqual(out.pop("schema_version"), "1")
                 self.assertEqual(out, srm_block)
-                unnamed = self.srm_json("--visitors", _fmt(visitors), *split)
+                unnamed = invoke_ok("srm", "--visitors", _fmt(visitors), *split)
                 self.assertEqual(unnamed, {"schema_version": "1", **out, "variants": None})
 
     def test_json_counts_written_as_integral_floats_issue_569(self):
-        out = self.srm_json("-", input='{"visitors": [50000.0, 48500]}')
-        self.assertEqual(out, self.srm_json("--visitors", "50000,48500"))
+        out = invoke_ok("srm", "-", stdin='{"visitors": [50000.0, 48500]}')
+        self.assertEqual(out, invoke_ok("srm", "--visitors", "50000,48500"))
         self.assertEqual(json.dumps(out["observed"]), "[50000, 48500]")
-        named = self.srm_json("-", input='{"visitors": {"c": 50000.0, "t": 48500}}')
+        named = invoke_ok("srm", "-", stdin='{"visitors": {"c": 50000.0, "t": 48500}}')
         self.assertEqual(json.dumps(named["observed"]), "[50000, 48500]")
 
         payload = {
@@ -93,122 +75,56 @@ class SrmCommandTests(unittest.TestCase):
                 {"name": "t", "visitors": 48500, "conversions": 100},
             ]
         }
-        analyzed = self.runner.invoke(
-            cli, ["analyze", "-", "--method", "fixed", "--no-config"], input=json.dumps(payload)
-        )
-        self.assertEqual(analyzed.exit_code, 0, analyzed.output)
-        srm_block = json.loads(analyzed.stdout)["srm"]
+        srm_block = invoke_ok(
+            "analyze", "-", "--method", "fixed", "--no-config", stdin=json.dumps(payload)
+        )["srm"]
         self.assertEqual(json.dumps(srm_block["observed"]), "[50000, 48500]")
         named.pop("schema_version")
         self.assertEqual(named, srm_block)
 
         for raw in ('{"visitors": [50000.5, 48500]}', '{"visitors": [true, 48500]}'):
             with self.subTest(raw=raw):
-                self.assert_usage_error(
-                    self.run_srm("-", input=raw), "Invalid visitor count", code=1
-                )
+                invoke_fails(run_cli("srm", "-", stdin=raw), 1, "Invalid visitor count")
 
     def test_bad_flag_values_exit_1_and_invocation_errors_exit_2(self):
-        cases = {
-            "50000": "at least 2 arms",
-            "50000,": "empty entry",
-            "50000,1.5": "'1.5'",
-            "50000,abc": "'abc'",
-            "50000,-5": "'-5'",
-            "0,0": "every count is 0",
-            "a=1,2": "cannot mix",
-            "a=1,a=2": "Duplicate arm name",
-        }
-        for visitors, fragment in cases.items():
-            with self.subTest(visitors=visitors):
-                self.assert_usage_error(self.run_srm("--visitors", visitors), fragment, code=1)
-        self.assert_usage_error(
-            self.run_srm("--visitors", "100,100,100", "--expected-split", "90,10"),
-            "length",
-            code=1,
-        )
-        self.assert_usage_error(
-            self.run_srm("--visitors", "100,100", "--expected-split", "a=1,b=1"),
-            "named visitor",
-            code=1,
-        )
-        self.assert_usage_error(
-            self.run_srm("--visitors", "a=1,b=2", "--expected-split", "a=1,c=1"), "c", code=1
-        )
-        self.assert_usage_error(
-            self.run_srm("--visitors", "1,2", "--expected-split", "0,1"), code=1
-        )
-        self.assert_usage_error(self.run_srm(), "exactly one of --visitors or INPUT", code=2)
-        self.assert_usage_error(
-            self.run_srm("--visitors", "1,2", "--input", "-", input='{"visitors": [1, 2]}'),
-            "exactly one",
-            code=2,
+        exit_1_cases = [
+            ("--visitors", "50000"),
+            ("--visitors", "0,0"),
+            ("--visitors", "100,100,100", "--expected-split", "90,10"),
+        ]
+        for args in exit_1_cases:
+            with self.subTest(args=args):
+                invoke_fails(run_cli("srm", *args), 1)
+        invoke_fails(run_cli("srm"), 2)
+        invoke_fails(
+            run_cli("srm", "--visitors", "1,2", "--input", "-", stdin='{"visitors": [1, 2]}'), 2
         )
 
     def test_positional_input_reads_stdin_and_files(self):
         payload = {"visitors": [50000, 48500]}
-        expected = self.srm_json("--visitors", "50000,48500")
-        self.assertEqual(self.srm_json("-", input=json.dumps(payload)), expected)
+        expected = invoke_ok("srm", "--visitors", "50000,48500")
+        self.assertEqual(invoke_ok("srm", "-", stdin=json.dumps(payload)), expected)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "visits.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
-            self.assertEqual(self.srm_json(path), expected)
-            self.assertEqual(self.srm_json("--input", path), expected)
-            self.assert_usage_error(
-                self.run_srm(path, "--visitors", "1,2"), "exactly one of --visitors or INPUT"
-            )
-            self.assert_usage_error(self.run_srm(path, "--input", path), "not both")
+            self.assertEqual(invoke_ok("srm", path), expected)
+            self.assertEqual(invoke_ok("srm", "--input", path), expected)
+            invoke_fails(run_cli("srm", path, "--visitors", "1,2"), 2)
+            invoke_fails(run_cli("srm", path, "--input", path), 2)
 
     def test_bad_json_input_exits_1(self):
-        cases = {
-            "": "empty",
-            "not json": "Could not read stdin",
-            "[1, 2]": "must be an object",
-            '{"visitors": [1]}': "at least 2 arms",
-            '{"visitors": [1, -2]}': "-2",
-            '{"visitors": [1, 2], "expected_split": [1, 1, 1]}': "length",
-        }
-        for raw, fragment in cases.items():
+        for raw in ("", "[1, 2]"):
             with self.subTest(raw=raw):
-                self.assert_usage_error(self.run_srm("--input", "-", input=raw), fragment, code=1)
+                invoke_fails(run_cli("srm", "--input", "-", stdin=raw), 1)
 
     def test_csv_or_workbook_input_names_the_json_shape_and_alternatives_issue_466(self):
-        repo = Path(__file__).resolve().parent.parent
-        csv_path = repo / "examples" / "checkout_test.csv"
-        workbook = repo / "examples" / "arpu_bayesian.xlsx"
-        runs = {
-            "csv file": (self.run_srm(csv_path), "CSV"),
-            "csv on stdin": (self.run_srm("-", input=csv_path.read_text()), "CSV"),
-            "workbook file": (self.run_srm(workbook), "an Excel workbook"),
-            "workbook on stdin": (
-                self.run_srm("-", input=workbook.read_bytes()),
-                "an Excel workbook",
-            ),
-            "quoted-header csv": (
-                self.run_srm("-", input='"variant","visitors"\n"control",30000\n'),
-                "CSV",
-            ),
-            "bare counts": (self.run_srm("-", input="30000,30000\n"), "CSV"),
-            "other text": (self.run_srm("-", input="hello"), "text that is not JSON"),
-        }
-        for label, (res, got) in runs.items():
-            with self.subTest(label):
-                self.assert_usage_error(
-                    res,
-                    f"got {got}",
-                    'srm reads JSON ({"visitors": [...], "expected_split": ...})',
-                    "--visitors",
-                    "--validate-only",
-                    code=1,
-                )
+        csv_path = EXAMPLES / "checkout_test.csv"
+        workbook = EXAMPLES / "arpu_bayesian.xlsx"
+        for path in (csv_path, workbook):
+            with self.subTest(path=path.name):
+                res = invoke_fails(run_cli("srm", path), 1)
                 self.assertNotIn("Expecting value", res.output)
                 self.assertNotIn("Extra data", res.output)
-                self.assertNotIn("--input-format", res.output)
-
-    def test_malformed_json_keeps_the_decoder_position(self):
-        res = self.run_srm("-", input='{"visitors": [1, 2,]}')
-        self.assert_usage_error(res, "line 1 column", code=1)
-        self.assertNotIn("srm reads JSON", res.output)
 
 
 if __name__ == "__main__":

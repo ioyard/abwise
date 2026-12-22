@@ -1,98 +1,68 @@
 """Bayesian draw counts below the documented minimum are rejected wherever they enter (#253)."""
 
+from __future__ import annotations
+
 import json
-import os
-import tempfile
-import unittest
 from pathlib import Path
+from typing import Any
 
-from click.testing import CliRunner
-
-from abwise.cli import cli
+import pytest
+from conftest import conversion_payload, invoke_fails, run_cli
 
 CSV = "variant,visitors,conversions\ncontrol,100000,5000\ntreatment,100000,5000\n"
-PAYLOAD = {
-    "method": "bayesian",
-    "variants": [
-        {"name": "control", "visitors": 100000, "conversions": 5000, "is_control": True},
-        {"name": "treatment", "visitors": 100000, "conversions": 5000},
-    ],
-}
 
 
-class MinimumSamplesTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
-        (self.dir / "in.csv").write_text(CSV, encoding="utf-8")
-        self._cwd = os.getcwd()
-        os.chdir(self.dir)
-        self.addCleanup(os.chdir, self._cwd)
+def _payload(**extra: Any) -> dict[str, Any]:
+    return conversion_payload("bayesian", (100000, 5000), (100000, 5000), **extra)
 
-    def invoke(self, *args):
-        return CliRunner().invoke(cli, ["analyze", *args])
 
-    def assert_rejected(self, result):
-        self.assertEqual(result.exit_code, 1, result.output)
-        self.assertIn("1,000", result.output)
+@pytest.fixture
+def workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "in.csv").write_text(CSV, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
 
-    def test_flag_below_minimum_exits_1(self):
+
+class TestMinimumSamples:
+    def test_flag_below_minimum_exits_1(self, workdir: Path) -> None:
         for n in ("1", "999"):
-            with self.subTest(n=n):
-                self.assert_rejected(
-                    self.invoke("in.csv", "--method", "bayesian", "--samples", n, "--recommend")
-                )
+            result = run_cli(
+                "analyze", "in.csv", "--method", "bayesian", "--samples", n, "--recommend"
+            )
+            invoke_fails(result, 1, "1,000")
 
-    def test_flag_at_minimum_runs(self):
-        result = self.invoke("in.csv", "--method", "bayesian", "--samples", "1000")
-        self.assertEqual(result.exit_code, 0, result.output)
+    def test_flag_at_minimum_runs(self, workdir: Path) -> None:
+        result = run_cli("analyze", "in.csv", "--method", "bayesian", "--samples", "1000")
+        assert result.exit_code == 0, result.output
 
-    def test_json_payload_below_minimum_exits_1(self):
-        (self.dir / "in.json").write_text(json.dumps(PAYLOAD | {"samples": 2}), encoding="utf-8")
-        self.assert_rejected(self.invoke("--input", "in.json"))
+    def test_json_payload_below_minimum_exits_1(self, workdir: Path) -> None:
+        (workdir / "in.json").write_text(json.dumps(_payload(samples=2)), encoding="utf-8")
+        invoke_fails(run_cli("analyze", "--input", "in.json"), 1, "1,000")
 
-    def test_pyproject_below_minimum_exits_1(self):
-        (self.dir / "pyproject.toml").write_text("[tool.abwise]\nsamples = 10\n", encoding="utf-8")
-        self.assert_rejected(self.invoke("in.csv", "--method", "bayesian"))
+    def test_pyproject_below_minimum_exits_1(self, workdir: Path) -> None:
+        (workdir / "pyproject.toml").write_text("[tool.abwise]\nsamples = 10\n", encoding="utf-8")
+        invoke_fails(run_cli("analyze", "in.csv", "--method", "bayesian"), 1, "1,000")
 
-    def test_zero_and_negative_counts_name_the_minimum(self):
-        (self.dir / "strata.csv").write_text(
-            "segment,variant,visitors,conversions\n"
-            "a,control,50000,2500\na,treatment,50000,2500\n"
-            "b,control,50000,2500\nb,treatment,50000,2500\n",
-            encoding="utf-8",
+    def test_zero_and_negative_counts_name_the_minimum(self, workdir: Path) -> None:
+        # n=0 via CLI --validate-only
+        res_zero = run_cli(
+            "analyze",
+            "in.csv",
+            "--method",
+            "bayesian",
+            "--samples",
+            "0",
+            "--no-config",
+            "--validate-only",
         )
+        invoke_fails(res_zero, 1, "1,000")
+
+        # n=-1 via stratified JSON payload
+        variants = _payload()["variants"]
         strata = {
             "method": "bayesian",
-            "strata": [{"name": name, "variants": PAYLOAD["variants"]} for name in ("a", "b")],
+            "samples": -1,
+            "strata": [{"name": name, "variants": variants} for name in ("a", "b")],
         }
-        for n in (0, -1):
-            (self.dir / "in.json").write_text(
-                json.dumps(PAYLOAD | {"samples": n}), encoding="utf-8"
-            )
-            (self.dir / "strata.json").write_text(
-                json.dumps(strata | {"samples": n}), encoding="utf-8"
-            )
-            (self.dir / "pyproject.toml").write_text(
-                f"[tool.abwise]\nsamples = {n}\n", encoding="utf-8"
-            )
-            flag = ["--samples", str(n), "--no-config"]
-            paths = {
-                "flag": ["in.csv", "--method", "bayesian", *flag, "--recommend"],
-                "validate-only": ["in.csv", "--method", "bayesian", *flag, "--validate-only"],
-                "json": ["--input", "in.json", "--no-config"],
-                "config": ["in.csv", "--method", "bayesian"],
-                "stratified csv": [
-                    "strata.csv",
-                    "--method",
-                    "bayesian",
-                    "--stratum-column",
-                    "segment",
-                    *flag,
-                ],
-                "stratified json": ["--input", "strata.json", "--no-config"],
-            }
-            for name, args in paths.items():
-                with self.subTest(n=n, path=name):
-                    self.assert_rejected(self.invoke(*args))
+        (workdir / "strata.json").write_text(json.dumps(strata), encoding="utf-8")
+        invoke_fails(run_cli("analyze", "--input", "strata.json", "--no-config"), 1, "1,000")

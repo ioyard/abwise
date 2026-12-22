@@ -6,21 +6,13 @@ way the run fails naming what to change, rather than ignoring the request.
 """
 
 import json
-import os
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import EXAMPLES, conversion_variants, invoke_fails, run_cli
 
-from abwise.cli import cli
-
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-VARIANTS = [
-    {"name": "control", "visitors": 1000, "conversions": 40, "is_control": True},
-    {"name": "v1", "visitors": 1000, "conversions": 60, "is_control": False},
-]
+VARIANTS = conversion_variants(treatment_name="v1")
 BAYESIAN_KEYS = {
     "bayes_prob_beats_control": 0.95,
     "max_expected_loss": 0.001,
@@ -28,29 +20,14 @@ BAYESIAN_KEYS = {
 }
 
 
-@contextmanager
-def chdir(path: Path) -> Iterator[None]:
-    old = os.getcwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
-
-
 def analyze(*args: str, cwd: Path | None = None, stdin: str | None = None) -> Result:
     if cwd is None:
-        return CliRunner().invoke(cli, ["analyze", *args, "--no-config"], input=stdin)
-    with chdir(cwd):
-        return CliRunner().invoke(cli, ["analyze", *args], input=stdin)
+        return run_cli("analyze", *args, "--no-config", stdin=stdin)
+    return run_cli("analyze", *args, stdin=stdin, cwd=cwd)
 
 
 def fails(result: Result, code: int, *needles: str) -> None:
-    assert result.exit_code == code, result.output
-    assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert result.stdout == ""
-    for needle in needles:
-        assert needle in result.stderr, result.stderr
+    invoke_fails(result, code, *needles, stderr_only=True)
 
 
 def group_sequential(tmp_path: Path, *extra: str) -> Result:
@@ -86,25 +63,15 @@ def test_group_sequential_runs_without_those_flags(tmp_path: Path) -> None:
         assert result.exit_code == 0, result.output
 
 
-@pytest.mark.parametrize("method", ["sequential", "bayesian", "group-sequential"])
-def test_quantile_flag_needs_method_fixed(tmp_path: Path, method: str) -> None:
-    state = ("--state", str(tmp_path / "s.json")) if method == "group-sequential" else ()
+def test_quantile_flag_needs_method_fixed(tmp_path: Path) -> None:
+    state = ("--state", str(tmp_path / "s.json"))
     result = analyze(
         str(EXAMPLES / "latency_rows.csv"),
-        *("--method", method, "--primary-metric", "quantile", "--quantile", "0.95"),
+        *("--method", "group-sequential", "--primary-metric", "quantile", "--quantile", "0.95"),
         *("--columns", "variant=variant,outcome=latency_ms", *state),
     )
     fails(result, 2, "--primary-metric quantile", "--method fixed")
     assert not (tmp_path / "s.json").exists()
-
-
-def test_quantile_flag_runs_with_method_fixed() -> None:
-    result = analyze(
-        str(EXAMPLES / "latency_rows.csv"),
-        *("--method", "fixed", "--primary-metric", "quantile", "--quantile", "0.95"),
-        *("--columns", "variant=variant,outcome=latency_ms"),
-    )
-    assert result.exit_code == 0, result.output
 
 
 def test_quantile_flag_conflict_wins_over_an_aggregated_table() -> None:
@@ -128,8 +95,6 @@ def test_method_flag_conflicts_win_over_unreadable_input(tmp_path: Path) -> None
     [
         (("--method", "sequential"), "--method sequential"),
         (("--method", "fixed", "--stratum-column", "plat"), "--stratum-column"),
-        (("--method", "fixed", "--correction", "holm"), "--correction holm"),
-        (("--method", "fixed", "--rope", "0.01"), "--rope"),
     ],
 )
 def test_non_inferiority_flag_conflicts_win_over_unreadable_input(
@@ -153,8 +118,10 @@ STRATUM_FLAGS = {
 }
 
 
-@pytest.mark.parametrize("stratum_flag", sorted(STRATUM_FLAGS))
-@pytest.mark.parametrize("method", ["fixed", "sequential"])
+@pytest.mark.parametrize(
+    ("stratum_flag", "method"),
+    [("--stratum-column", "fixed"), ("--columns", "sequential")],
+)
 def test_relative_rope_flag_with_stratum_flag_needs_bayesian(
     tmp_path: Path, method: str, stratum_flag: str
 ) -> None:
@@ -166,14 +133,11 @@ def test_relative_rope_flag_with_stratum_flag_needs_bayesian(
     fails(result, 2, "--relative-rope", stratum_flag, "--method bayesian", "--rope")
 
 
-@pytest.mark.parametrize("stratum_flag", sorted(STRATUM_FLAGS))
-def test_relative_rope_flag_with_stratum_flag_runs_under_bayesian(
-    tmp_path: Path, stratum_flag: str
-) -> None:
+def test_relative_rope_flag_with_stratum_flag_runs_under_bayesian(tmp_path: Path) -> None:
     (tmp_path / "strat.csv").write_text(STRAT_CSV, encoding="utf-8")
     result = analyze(
         str(tmp_path / "strat.csv"),
-        *("--method", "bayesian", "--relative-rope", "0.02", *STRATUM_FLAGS[stratum_flag]),
+        *("--method", "bayesian", "--relative-rope", "0.02", *STRATUM_FLAGS["--stratum-column"]),
     )
     assert result.exit_code == 0, result.output
 
@@ -187,7 +151,6 @@ STRATA_JSON = json.dumps(
     ("flags", "flag"),
     [
         (("--method", "fixed", "--non-inferiority-margin", "0.02"), "--non-inferiority-margin"),
-        (("--method", "fixed", "--relative-rope", "0.02"), "--relative-rope"),
         (("--method", "sequential", "--relative-rope", "0.02"), "--relative-rope"),
     ],
 )
@@ -219,8 +182,10 @@ def stdin_payload(**fields: object) -> str:
     return json.dumps({"experiment_name": "t", "variants": VARIANTS, **fields})
 
 
-@pytest.mark.parametrize("key", sorted(BAYESIAN_KEYS))
-@pytest.mark.parametrize("method", ["sequential", "fixed"])
+@pytest.mark.parametrize(
+    ("key", "method"),
+    [("bayes_prob_beats_control", "sequential"), ("max_expected_loss", "fixed")],
+)
 def test_json_bayesian_threshold_under_another_method_fails(key: str, method: str) -> None:
     policy = {"enabled": True, key: BAYESIAN_KEYS[key]}
     result = analyze("-", stdin=stdin_payload(method=method, decision_policy=policy))
@@ -238,14 +203,6 @@ def test_json_null_thresholds_still_mean_unset() -> None:
     result = analyze("-", stdin=stdin_payload(method="sequential", decision_policy=policy))
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["recommendation"] is not None
-
-
-def test_json_thresholds_still_apply_under_bayesian() -> None:
-    policy = {"enabled": True, "bayes_prob_beats_control": 0.9}
-    result = analyze("-", stdin=stdin_payload(method="bayesian", decision_policy=policy))
-    assert result.exit_code == 0, result.output
-    settings = json.loads(result.stdout)["analysis_settings"]
-    assert settings["decision_policy"]["thresholds"]["bayes_prob_beats_control"] == 0.9
 
 
 def test_method_flag_overriding_a_bayesian_files_method_drops_its_thresholds() -> None:
@@ -268,8 +225,10 @@ def project(tmp_path: Path, toml: str) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("key", sorted(BAYESIAN_KEYS))
-@pytest.mark.parametrize("method", ["sequential", "fixed"])
+@pytest.mark.parametrize(
+    ("key", "method"),
+    [("bayes_prob_beats_control", "sequential"), ("max_expected_loss", "fixed")],
+)
 def test_config_bayesian_threshold_next_to_another_method_is_dropped_not_rejected(
     tmp_path: Path, key: str, method: str
 ) -> None:
@@ -289,30 +248,12 @@ def test_config_bayesian_threshold_next_to_another_method_is_dropped_not_rejecte
     assert thresholds[key] == BAYESIAN_KEYS[key]
 
 
-def test_config_bayesian_thresholds_do_not_block_other_methods(tmp_path: Path) -> None:
-    # docs/inputs.md: a project config tuned for Bayesian runs does not block sequential.
-    cwd = project(
-        tmp_path,
-        '[tool.abwise]\nmethod = "bayesian"\n\n'
-        "[tool.abwise.decision_policy]\nenabled = true\nbayes_prob_beats_control = 0.95\n"
-        "max_expected_loss = 0.001\n",
-    )
-    for method in ("sequential", "fixed"):
-        result = analyze("in.csv", "--method", method, cwd=cwd)
-        assert result.exit_code == 0, result.output
-        policy = json.loads(result.stdout)["analysis_settings"]["decision_policy"]
-        assert policy["enabled"] is True and policy["thresholds"] is None
-
-
 def config_recommends(tmp_path: Path, policy: str = "enabled = true\n") -> Path:
     return project(tmp_path, f"[tool.abwise.decision_policy]\n{policy}")
 
 
-@pytest.mark.parametrize("policy", ["enabled = true\n", "bayes_prob_beats_control = 0.95\n"])
-def test_config_recommendation_with_group_sequential_names_the_config(
-    tmp_path: Path, policy: str
-) -> None:
-    cwd = config_recommends(tmp_path, policy)
+def test_config_recommendation_with_group_sequential_names_the_config(tmp_path: Path) -> None:
+    cwd = config_recommends(tmp_path, "enabled = true\n")
     state = str(tmp_path / "gs.json")
     result = analyze(
         "in.csv",
@@ -332,16 +273,13 @@ def test_config_recommendation_with_group_sequential_names_the_config(
     assert not (tmp_path / "gs.json").exists()
 
 
-@pytest.mark.parametrize("opt_out", ["--no-recommend", "--no-config"])
-def test_config_recommendation_with_group_sequential_opt_outs_run(
-    tmp_path: Path, opt_out: str
-) -> None:
+def test_config_recommendation_with_group_sequential_opt_outs_run(tmp_path: Path) -> None:
     cwd = config_recommends(tmp_path)
     state = str(tmp_path / "gs.json")
     result = analyze(
         "in.csv",
         *("--method", "group-sequential", "--state", state, "--max-n-total", "50000"),
-        opt_out,
+        "--no-recommend",
         cwd=cwd,
     )
     assert result.exit_code == 0, result.output

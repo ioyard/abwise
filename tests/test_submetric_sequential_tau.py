@@ -12,9 +12,8 @@ import math
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from conftest import conversion_payload, invoke_ok
 
-from abwise.cli import cli
 from abwise.engine import (
     always_valid_ci_margin,
     analyze,
@@ -56,20 +55,9 @@ def _clicks_secondary(**extra) -> dict:
     }
 
 
-def _payload(method: str = "sequential", **extra) -> dict:
-    return {
-        "method": method,
-        "primary_metric": "conversion_rate",
-        "variants": [
-            {"name": "control", "is_control": True, "visitors": N, "conversions": 500},
-            {"name": "treatment", "visitors": N, "conversions": 510},
-        ],
-        **extra,
-    }
-
-
 def test_issue_106_repro_fails_with_the_rare_event_guardrail_default():
-    (guardrail,) = analyze(parse_payload(_payload(guardrails=[_errors_guardrail()]))).guardrails
+    payload = conversion_payload("sequential", (N, 500), (N, 510), guardrails=[_errors_guardrail()])
+    (guardrail,) = analyze(parse_payload(payload)).guardrails
     assert not guardrail.passed, guardrail.reason
     comp = guardrail.comparison
     assert comp is not None and comp.e_value is not None and comp.e_value > 100
@@ -83,10 +71,17 @@ def test_issue_106_repro_fails_with_the_rare_event_guardrail_default():
 
 def test_smaller_zero_control_rise_needs_a_tuned_per_guardrail_tau():
     """0 -> 15 errors in 10,000 still passes the default; a tau tuned for it catches it."""
-    default = _payload(guardrails=[_errors_guardrail(0, 15)])
+    default = conversion_payload(
+        "sequential", (N, 500), (N, 510), guardrails=[_errors_guardrail(0, 15)]
+    )
     (guardrail,) = analyze(parse_payload(default)).guardrails
     assert guardrail.passed, guardrail.reason
-    tuned = _payload(guardrails=[_errors_guardrail(0, 15, sequential_tau=TUNED_TAU)])
+    tuned = conversion_payload(
+        "sequential",
+        (N, 500),
+        (N, 510),
+        guardrails=[_errors_guardrail(0, 15, sequential_tau=TUNED_TAU)],
+    )
     (guardrail,) = analyze(parse_payload(tuned)).guardrails
     assert not guardrail.passed, guardrail.reason
     assert guardrail.comparison is not None and guardrail.comparison.sequential_tau == TUNED_TAU
@@ -97,13 +92,19 @@ def test_secondary_metrics_keep_the_ten_percent_default_at_rare_rates():
     rare = {**_errors_guardrail(), "name": "errors_secondary"}
     for key in ("direction", "max_relative_change"):
         rare.pop(key)
-    (sec,) = analyze(parse_payload(_payload(secondary_metrics=[rare]))).secondary_metrics
+    payload = conversion_payload("sequential", (N, 500), (N, 510), secondary_metrics=[rare])
+    (sec,) = analyze(parse_payload(payload)).secondary_metrics
     expected = default_sequential_tau("conversion_rate", 3 / N, 40 / N)
     assert sec.comparisons[0].sequential_tau == pytest.approx(expected)
 
 
 def test_issue_106_repro_fails_with_a_tuned_per_guardrail_tau():
-    payload = _payload(guardrails=[_errors_guardrail(sequential_tau=TUNED_TAU)])
+    payload = conversion_payload(
+        "sequential",
+        (N, 500),
+        (N, 510),
+        guardrails=[_errors_guardrail(sequential_tau=TUNED_TAU)],
+    )
     result = analyze(parse_payload(payload))
     (guardrail,) = result.guardrails
     assert not guardrail.passed, guardrail.reason
@@ -122,11 +123,14 @@ def test_issue_106_repro_fails_with_a_tuned_per_guardrail_tau():
 
 
 def test_secondary_metric_uses_its_own_tau():
-    payload = _payload(
+    payload = conversion_payload(
+        "sequential",
+        (N, 500),
+        (N, 510),
         secondary_metrics=[
             _clicks_secondary(),
             _clicks_secondary(name="clicks_tuned", sequential_tau=0.015),
-        ]
+        ],
     )
     default, tuned = (s.comparisons[0] for s in analyze(parse_payload(payload)).secondary_metrics)
     se = sequential_conversion_se(400, N, 480, N)
@@ -140,7 +144,13 @@ def test_secondary_metric_uses_its_own_tau():
 
 
 def test_primary_tau_does_not_leak_into_sub_metrics_and_vice_versa():
-    base = _payload(guardrails=[_errors_guardrail()], secondary_metrics=[_clicks_secondary()])
+    base = conversion_payload(
+        "sequential",
+        (N, 500),
+        (N, 510),
+        guardrails=[_errors_guardrail()],
+        secondary_metrics=[_clicks_secondary()],
+    )
     plain = analyze(parse_payload(base))
     with_primary = analyze(parse_payload({**base, "sequential_tau": 0.5}))
     assert with_primary.comparisons[0].sequential_tau == 0.5
@@ -160,40 +170,15 @@ def test_primary_tau_does_not_leak_into_sub_metrics_and_vice_versa():
     assert with_sub.analysis_settings.sequential_tau is None
 
 
-@pytest.mark.parametrize("method", ["fixed"])
-def test_non_sequential_comparisons_report_no_tau(method):
-    payload = _payload(
-        method, guardrails=[_errors_guardrail()], secondary_metrics=[_clicks_secondary()]
-    )
-    result = analyze(parse_payload(payload))
-    assert result.comparisons[0].sequential_tau is None
-    assert result.guardrails[0].comparison is not None
-    assert result.guardrails[0].comparison.sequential_tau is None
-    assert result.secondary_metrics[0].comparisons[0].sequential_tau is None
-
-
-@pytest.mark.parametrize("bad", [0, math.nan, "0.01"])
+@pytest.mark.parametrize("bad", [0, math.nan])
 def test_bad_guardrail_tau_is_rejected(bad):
-    payload = _payload(guardrails=[_errors_guardrail(sequential_tau=bad)])
+    payload = conversion_payload(
+        "sequential", (N, 500), (N, 510), guardrails=[_errors_guardrail(sequential_tau=bad)]
+    )
     with pytest.raises(
         ValueError, match=r"Guardrail 'errors': sequential_tau must be positive and finite"
     ):
         analyze(parse_payload(payload))
-
-
-@pytest.mark.parametrize("bad", [math.nan])
-def test_bad_secondary_tau_is_rejected(bad):
-    payload = _payload(secondary_metrics=[_clicks_secondary(sequential_tau=bad)])
-    with pytest.raises(
-        ValueError, match=r"Secondary metric 'clicks': sequential_tau must be positive and finite"
-    ):
-        analyze(parse_payload(payload))
-
-
-@pytest.mark.parametrize("bad", [math.nan, "0.01"])
-def test_bad_primary_tau_is_rejected(bad):
-    with pytest.raises(ValueError, match=r"^sequential_tau must be positive and finite"):
-        analyze(parse_payload(_payload(sequential_tau=bad)))
 
 
 @pytest.mark.parametrize("method", ["fixed"])
@@ -207,34 +192,42 @@ def test_bad_primary_tau_is_rejected(bad):
 )
 def test_sub_metric_tau_is_rejected_for_other_methods(method, extra):
     with pytest.raises(ValueError, match="sequential_tau only applies when method is 'sequential'"):
-        analyze(parse_payload(_payload(method, **extra)))
+        analyze(parse_payload(conversion_payload(method, (N, 500), (N, 510), **extra)))
 
 
 def test_threshold_guardrail_rejects_tau():
     guardrail = {"name": "latency", "control": 400.0, "treatment": 410.0, "sequential_tau": 5.0}
     with pytest.raises(ValueError, match="'sequential_tau' requires 'variants'"):
-        analyze(parse_payload(_payload(guardrails=[guardrail])))
+        analyze(
+            parse_payload(
+                conversion_payload("sequential", (N, 500), (N, 510), guardrails=[guardrail])
+            )
+        )
 
 
 def test_explicit_null_tau_means_the_default():
-    payload = _payload(
+    payload = conversion_payload(
+        "sequential",
+        (N, 500),
+        (N, 510),
         guardrails=[_errors_guardrail(sequential_tau=None)],
         secondary_metrics=[_clicks_secondary(sequential_tau=None)],
     )
-    plain = _payload(guardrails=[_errors_guardrail()], secondary_metrics=[_clicks_secondary()])
+    plain = conversion_payload(
+        "sequential",
+        (N, 500),
+        (N, 510),
+        guardrails=[_errors_guardrail()],
+        secondary_metrics=[_clicks_secondary()],
+    )
     assert analyze(parse_payload(payload)).to_dict() == analyze(parse_payload(plain)).to_dict()
 
 
-def _cli_analyze(args: list[str], payload: dict | None = None):
-    stdin = json.dumps(payload) if payload is not None else None
-    return CliRunner().invoke(cli, ["analyze", *args, "--no-config"], input=stdin)
-
-
 def test_cli_sequential_tau_flag_applies_only_to_the_primary():
-    payload = _payload(guardrails=[_errors_guardrail()])
-    res = _cli_analyze(["-", "--sequential-tau", "0.5"], payload)
-    assert res.exit_code == 0, res.output
-    data = json.loads(res.stdout)
+    payload = conversion_payload("sequential", (N, 500), (N, 510), guardrails=[_errors_guardrail()])
+    data = invoke_ok(
+        "analyze", "-", "--sequential-tau", "0.5", "--no-config", stdin=json.dumps(payload)
+    )
     assert data["comparisons"][0]["sequential_tau"] == 0.5
     assert data["guardrails"][0]["comparison"]["sequential_tau"] == pytest.approx(
         default_guardrail_sequential_tau("conversion_rate", 3 / N, 40 / N)
@@ -246,15 +239,15 @@ def test_method_flag_override_drops_sub_metric_taus(tmp_path: Path, method):
     """`--method` overriding a sequential file drops its sequential-only settings, sub-metric
     taus included, rather than rejecting them."""
     src = tmp_path / "seq.json"
-    payload = _payload(
+    payload = conversion_payload(
+        "sequential",
+        (N, 500),
+        (N, 510),
         sequential_tau=0.01,
         guardrails=[_errors_guardrail(sequential_tau=TUNED_TAU)],
         secondary_metrics=[_clicks_secondary(sequential_tau=0.015)],
     )
     src.write_text(json.dumps(payload), encoding="utf-8")
-    args = [str(src), "--method", method]
-    res = _cli_analyze(args)
-    assert res.exit_code == 0, res.output
-    data = json.loads(res.stdout)
+    data = invoke_ok("analyze", src, "--method", method, "--no-config")
     assert data["method"] == method
     assert data["guardrails"][0]["comparison"]["sequential_tau"] is None

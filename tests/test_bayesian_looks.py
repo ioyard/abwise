@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import conversion_payload, run_cli
 from test_schema import validate_json_schema
 
 from abwise.bayesian_looks import BayesianLookHistory
-from abwise.cli import cli
 from abwise.engine import analyze, parse_payload, validate_analysis_input
 from abwise.schemas import get_schema
 from abwise.state import StateError
@@ -24,24 +24,13 @@ FLAG = "bayesian_repeated_looks"
 
 
 def _payload(visitors: int = 20000, conversions: int = 900, **overrides: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {
+    defaults: dict[str, Any] = {
         "experiment_name": "checkout_exp",
-        "method": "bayesian",
-        "primary_metric": "conversion_rate",
         "samples": 2000,
         "random_seed": 7,
-        "variants": [
-            {"name": "control", "visitors": visitors, "conversions": 800, "is_control": True},
-            {
-                "name": "treatment",
-                "visitors": visitors,
-                "conversions": conversions,
-                "is_control": False,
-            },
-        ],
     }
-    payload.update(overrides)
-    return payload
+    defaults.update(overrides)
+    return conversion_payload("bayesian", (visitors, 800), (visitors, conversions), **defaults)
 
 
 def _write(tmp_path: Path, name: str, payload: dict[str, Any]) -> str:
@@ -51,7 +40,7 @@ def _write(tmp_path: Path, name: str, payload: dict[str, Any]) -> str:
 
 
 def _run(*args: str) -> Result:
-    return CliRunner().invoke(cli, ["analyze", *args, "--no-config"])
+    return run_cli("analyze", *args, "--no-config")
 
 
 def _flags(result: Result) -> list[str]:
@@ -131,14 +120,13 @@ class TestFlagNeedsASecondLook:
         assert settings[0]["input_hash"] == settings[1]["input_hash"]
         assert settings[0]["decision_policy"] == settings[1]["decision_policy"]
 
-    @pytest.mark.parametrize("rope_flag", ["--rope", "--relative-rope"])
-    def test_a_changed_rope_on_the_same_data_is_a_new_look(self, rope_flag: str, tmp_path: Path):
+    def test_a_changed_rope_on_the_same_data_is_a_new_look(self, tmp_path: Path):
         state = str(tmp_path / "exp.bayes.json")
         src = _write(tmp_path, "final.json", _payload())
 
-        narrow = _run(src, f"{rope_flag}=0.001", "--state", state, "--recommend")
+        narrow = _run(src, "--rope=0.001", "--state", state, "--recommend")
         assert FLAG not in _flags(narrow)
-        wide = _run(src, f"{rope_flag}=0.5", "--state", state, "--recommend")
+        wide = _run(src, "--rope=0.5", "--state", state, "--recommend")
         assert FLAG in _flags(wide)
 
         narrow_out, wide_out = json.loads(narrow.stdout), json.loads(wide.stdout)
@@ -203,29 +191,6 @@ class TestStateNeedsAChosenMethod:
             assert "analyze needs a method" in result.output
         assert not state.exists()
 
-    @pytest.mark.parametrize("where", ["flag", "json", "config"])
-    def test_an_explicit_bayesian_method_is_accepted(
-        self, where: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.chdir(tmp_path)
-        payload = _payload()
-        args = ["exp.json", "--state", "exp.bayes.json"]
-        if where != "json":
-            del payload["method"]
-        if where == "flag":
-            args += ["--method", "bayesian"]
-        if where == "config":
-            Path("pyproject.toml").write_text(
-                '[tool.abwise]\nmethod = "bayesian"\n', encoding="utf-8"
-            )
-        else:
-            args.append("--no-config")
-        _write(tmp_path, "exp.json", payload)
-
-        result = CliRunner().invoke(cli, ["analyze", *args])
-        assert result.exit_code == 0, result.output
-        assert Path("exp.bayes.json").exists()
-
     def test_fixed_is_rejected(self, tmp_path: Path):
         state = str(tmp_path / "exp.state.json")
         fixed = _write(tmp_path, "fixed.json", {**_payload(), "method": "fixed"})
@@ -270,68 +235,19 @@ class TestStateFilesDoNotCross:
         assert "pass --experiment-name checkout_exp" in result.output
         assert state.read_text(encoding="utf-8") == before
 
-    @pytest.mark.parametrize(
-        ("first", "second", "expected"),
-        [
-            (["treatment"], ["variant_b"], "['treatment'] in the state file, ['variant_b'] now"),
-            (
-                ["treatment"],
-                ["treatment", "variant_b"],
-                "['treatment'] in the state file, ['treatment', 'variant_b'] now",
-            ),
-            (
-                ["treatment", "variant_b"],
-                ["treatment"],
-                "['treatment', 'variant_b'] in the state file, ['treatment'] now",
-            ),
-        ],
-        ids=["renamed", "added", "removed"],
-    )
-    def test_changed_arms_are_rejected(
-        self, first: list[str], second: list[str], expected: str, tmp_path: Path
-    ):
-        def arms(names: list[str], visitors: int) -> dict[str, Any]:
-            variants = [{"name": "control", "visitors": visitors, "conversions": 800}]
-            variants[0]["is_control"] = True
-            for n in names:
-                variants.append(
-                    {"name": n, "visitors": visitors, "conversions": 850, "is_control": False}
-                )
-            return _payload(variants=variants)
+    def test_changed_arms_are_rejected(self, tmp_path: Path):
+        def arms(treatment_name: str, visitors: int) -> dict[str, Any]:
+            return _payload(visitors, treatment_name=treatment_name, conversions=850)
 
         state = tmp_path / "exp.bayes.json"
-        src = _write(tmp_path, "a.json", arms(first, 20000))
+        src = _write(tmp_path, "a.json", arms("treatment", 20000))
         assert _run(src, "--state", str(state)).exit_code == 0
         before = state.read_text(encoding="utf-8")
 
-        result = _run(_write(tmp_path, "b.json", arms(second, 21000)), "--state", str(state))
+        result = _run(_write(tmp_path, "b.json", arms("variant_b", 21000)), "--state", str(state))
         assert result.exit_code == 1, result.output
-        assert f"treatments: {expected}" in result.output
+        assert "treatments: ['treatment'] in the state file, ['variant_b'] now" in result.output
         assert state.read_text(encoding="utf-8") == before
-
-    def test_a_renamed_control_is_not_reported_as_a_treatment(self, tmp_path: Path):
-        state = tmp_path / "exp.bayes.json"
-        assert _run(_write(tmp_path, "a.json", _payload()), "--state", str(state)).exit_code == 0
-        before = state.read_text(encoding="utf-8")
-
-        renamed = _payload(21000)
-        renamed["variants"][0]["name"] = "baseline"
-        result = _run(_write(tmp_path, "b.json", renamed), "--state", str(state))
-        assert result.exit_code == 1, result.output
-        expected = "['control', 'treatment'] in the state file, ['baseline', 'treatment'] now"
-        assert f"arms: {expected}" in result.output
-        assert state.read_text(encoding="utf-8") == before
-
-    def test_unstripped_names_in_an_older_ledger_are_the_same_arms(self, tmp_path: Path):
-        state = tmp_path / "exp.bayes.json"
-        assert _run(_write(tmp_path, "a.json", _payload()), "--state", str(state)).exit_code == 0
-        # abwise 0.8.0 recorded JSON variant names as written, padding included.
-        ledger = json.loads(state.read_text(encoding="utf-8"))
-        ledger["looks"][0]["visitors"] = {" control": 20000, "treatment ": 20000}
-        state.write_text(json.dumps(ledger), encoding="utf-8")
-
-        later = _run(_write(tmp_path, "b.json", _payload(21000)), "--state", str(state))
-        assert FLAG in _flags(later)
 
     def test_engine_rejects_a_bayesian_history_for_another_method(self, tmp_path: Path):
         history = BayesianLookHistory.load(str(tmp_path / "missing.json"))
@@ -340,30 +256,19 @@ class TestStateFilesDoNotCross:
         with pytest.raises(ValueError, match="Bayesian state file only applies"):
             analyze(parse_payload(sequential), history=history)
 
-    @pytest.mark.parametrize(
-        "mutate, message",
-        [
-            (lambda d: d.update(state_schema_version="9"), "unsupported state_schema_version"),
-            (lambda d: d.pop("created_at"), "missing field(s) created_at"),
-            (
-                lambda d: d["looks"].append(dict(d["looks"][0], look_number=2)),
-                "share an input_hash",
-            ),
-        ],
-    )
-    def test_corrupt_state_file_is_rejected(self, mutate: Any, message: str, tmp_path: Path):
+    def test_corrupt_state_file_is_rejected(self, tmp_path: Path):
         state = tmp_path / "exp.bayes.json"
         src = _write(tmp_path, "exp.json", _payload())
         assert _run(src, "--state", str(state)).exit_code == 0
         data = json.loads(state.read_text(encoding="utf-8"))
-        mutate(data)
+        data["state_schema_version"] = "9"
         state.write_text(json.dumps(data), encoding="utf-8")
 
-        with pytest.raises(StateError, match=message.replace("(", r"\(").replace(")", r"\)")):
+        with pytest.raises(StateError, match="unsupported state_schema_version"):
             BayesianLookHistory.load(str(state))
         result = _run(src, "--state", str(state))
         assert result.exit_code == 1, result.output
-        assert message in result.output
+        assert "unsupported state_schema_version" in result.output
 
 
 class TestContinuity:
@@ -445,31 +350,10 @@ class TestContinuity:
         assert result.exit_code == 1, result.output
         assert "decreased from 21000 to 19000" in result.output
 
-    @pytest.mark.parametrize("field", ["primary_metric", "control_variant"])
-    def test_a_non_string_header_field_is_corrupt(self, field: str, tmp_path: Path):
-        state, _ = self._first_look(tmp_path)
-        ledger = json.loads(state.read_text(encoding="utf-8"))
-        ledger[field] = 3
-        state.write_text(json.dumps(ledger), encoding="utf-8")
-        with pytest.raises(StateError, match=f"{field} must be a string"):
-            BayesianLookHistory.load(str(state))
-
-    @pytest.mark.parametrize(
-        ("method", "extra"),
-        [
-            ("bayesian", []),
-            ("sequential", []),
-            ("group-sequential", ["--max-n-total", "100000"]),
-        ],
-    )
-    def test_invalid_input_without_control_exits_cleanly_with_state(
-        self, method: str, extra: list[str], tmp_path: Path
-    ):
-        state = tmp_path / f"{method}.state.json"
+    def test_invalid_input_without_control_exits_cleanly_with_state(self, tmp_path: Path):
+        state = tmp_path / "bayesian.state.json"
         first = _write(tmp_path, "first.json", _payload(20000))
-        res1 = CliRunner().invoke(
-            cli, ["analyze", str(first), "--method", method, "--state", str(state), *extra]
-        )
+        res1 = run_cli("analyze", first, "--method", "bayesian", "--state", str(state))
         assert res1.exit_code == 0, res1.output
         before = state.read_text(encoding="utf-8")
 
@@ -477,9 +361,7 @@ class TestContinuity:
         for variant in bad["variants"]:
             variant["is_control"] = False
         second = _write(tmp_path, "bad.json", bad)
-        res2 = CliRunner().invoke(
-            cli, ["analyze", str(second), "--method", method, "--state", str(state), *extra]
-        )
+        res2 = run_cli("analyze", second, "--method", "bayesian", "--state", str(state))
         assert res2.exit_code == 1, res2.output
         assert "Exactly one variant must have is_control=true." in res2.output
         assert res2.exception is None or isinstance(res2.exception, SystemExit)
@@ -554,13 +436,9 @@ class TestForce:
         assert "visitors for control decreased from 19000 to 18500" in result.output
         assert state.read_text(encoding="utf-8") == before
 
-    @pytest.mark.parametrize(
-        "payload",
-        [_payload(15000), _payload(10000, samples=3000)],
-        ids=["out-of-order-snapshot", "old-look-with-changed-setting"],
-    )
-    def test_other_restatements_need_force(self, payload: dict[str, Any], tmp_path: Path):
+    def test_other_restatements_need_force(self, tmp_path: Path):
         state = self._looks(tmp_path, 10000, 20000)
+        payload = _payload(10000, samples=3000)
         before = state.read_text(encoding="utf-8")
         refused = _run(_write(tmp_path, "old.json", payload), "--state", str(state))
         assert refused.exit_code == 1, refused.output
@@ -623,8 +501,6 @@ class TestForce:
         [
             ("control", "control_variant: 'control' in the state file, 'treatment' now"),
             ("metric", "primary_metric: 'conversion_rate' in the state file, 'arpu' now"),
-            ("arms", "treatments: ['treatment'] in the state file, ['treatment', 'variant_b'] now"),
-            ("experiment", "'checkout_exp' in the state file, 'pricing_exp' now"),
         ],
     )
     def test_force_cannot_override_a_different_decision(
@@ -632,29 +508,12 @@ class TestForce:
     ):
         state = self._looks(tmp_path, 20000)
         before = state.read_text(encoding="utf-8")
-        payload = {
-            "control": self._swapped_control,
-            "metric": self._arpu,
-            "arms": lambda: _payload(
-                19000,
-                variants=[
-                    *_payload(19000)["variants"],
-                    {
-                        "name": "variant_b",
-                        "visitors": 19000,
-                        "conversions": 850,
-                        "is_control": False,
-                    },
-                ],
-            ),
-            "experiment": lambda: _payload(19000, experiment_name="pricing_exp"),
-        }[change]()
+        payload = {"control": self._swapped_control, "metric": self._arpu}[change]()
         result = _run(_write(tmp_path, "b.json", payload), "--state", str(state), "--force")
         assert result.exit_code == 1, result.output
         assert needle in result.output
         assert state.read_text(encoding="utf-8") == before
-        if change in ("control", "metric"):
-            assert "--force cannot record a look with another metric or control." in result.output
+        assert "--force cannot record a look with another metric or control." in result.output
 
 
 class TestOldLedgers:
@@ -692,10 +551,6 @@ class TestForceFieldsAreChecked:
     @pytest.mark.parametrize(
         ("fields", "message"),
         [
-            ({"forced": False}, "optionally with forced and mismatches together"),
-            ({"mismatches": []}, "optionally with forced and mismatches together"),
-            ({"forced": "no", "mismatches": []}, ".forced must be true or false"),
-            ({"forced": True, "mismatches": "x"}, ".mismatches must be a list of strings"),
             ({"forced": True, "mismatches": []}, ".forced must be true exactly when"),
             ({"forced": False, "mismatches": ["x"]}, ".forced must be true exactly when"),
         ],

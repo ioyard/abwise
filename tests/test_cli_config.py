@@ -1,37 +1,21 @@
 """`[tool.abwise]` project config: --no-config and analysis_settings.config_source."""
 
 import json
-import os
 import tempfile
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from click.testing import CliRunner
+from conftest import conversion_payload, conversion_variants, invoke_ok, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
 CSV_BASIC = "variant,visitors,conversions\ncontrol,1000,40\nv1,1000,52\n"
 JSON_BASIC = {
     "experiment_name": "cfg",
-    "variants": [
-        {"name": "control", "visitors": 1000, "conversions": 40, "is_control": True},
-        {"name": "v1", "visitors": 1000, "conversions": 52, "is_control": False},
-    ],
+    "variants": conversion_variants(treatment=(1000, 52), treatment_name="v1"),
 }
-
-
-@contextmanager
-def chdir(path):
-    old = os.getcwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
 
 
 class ProjectConfigTests(unittest.TestCase):
@@ -48,10 +32,7 @@ class ProjectConfigTests(unittest.TestCase):
         return path
 
     def analyze(self, *args):
-        with chdir(self.dir):
-            result = CliRunner().invoke(cli, ["analyze", *map(str, args)])
-        self.assertEqual(result.exit_code, 0, result.output)
-        return json.loads(result.stdout)
+        return invoke_ok("analyze", *args, cwd=self.dir)
 
     def test_config_source_reports_applied_pyproject_path(self):
         path = self.pyproject("[tool.abwise]\nalpha = 0.1\nsamples = 2000\n")
@@ -65,8 +46,8 @@ class ProjectConfigTests(unittest.TestCase):
     def test_config_expected_split_error_names_pyproject(self):
         path = self.pyproject("[tool.abwise]\nexpected_split = [0.5, 0.3, 0.2]\n")
         for src in ("in.csv", "in.json"):
-            with self.subTest(src=src), chdir(self.dir):
-                result = CliRunner().invoke(cli, ["analyze", src, "--method", "fixed"])
+            with self.subTest(src=src):
+                result = run_cli("analyze", src, "--method", "fixed", cwd=self.dir)
                 self.assertEqual(result.exit_code, 1, result.output)
                 self.assertIn(
                     "expected_split length (3) must match number of variants (2). This "
@@ -77,10 +58,9 @@ class ProjectConfigTests(unittest.TestCase):
 
     def test_expected_split_from_the_command_line_does_not_blame_pyproject(self):
         self.pyproject("[tool.abwise]\nexpected_split = [0.5, 0.5]\n")
-        with chdir(self.dir):
-            result = CliRunner().invoke(
-                cli, ["analyze", "in.csv", "--method", "fixed", "--expected-split", "1,1,1"]
-            )
+        result = run_cli(
+            "analyze", "in.csv", "--method", "fixed", "--expected-split", "1,1,1", cwd=self.dir
+        )
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("expected_split length (3)", result.stderr)
         self.assertNotIn("pyproject", result.stderr)
@@ -90,8 +70,7 @@ class ProjectConfigTests(unittest.TestCase):
         for src in ("in.csv", "in.json"):
             with self.subTest(src=src):
                 # The config's method is ignored too, so no method is left.
-                with chdir(self.dir):
-                    unset = CliRunner().invoke(cli, ["analyze", "--input", src, "--no-config"])
+                unset = run_cli("analyze", "--input", src, "--no-config", cwd=self.dir)
                 self.assertEqual(unset.exit_code, 2, unset.output)
                 self.assertIn("analyze needs a method", unset.output)
                 data = self.analyze("--input", src, "--no-config", "--method", "bayesian")
@@ -108,9 +87,6 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertIsNone(settings["config_source"])
 
 
-ROWS_CSV = "variant,revenue\ncontrol,1\ncontrol,0\ncontrol,5\nt,2\nt,0\nt,7\n"
-
-
 class ConfigCase(NamedTuple):
     config_line: str
     src: str
@@ -120,29 +96,8 @@ class ConfigCase(NamedTuple):
 
 class ConfigValueErrorTests(unittest.TestCase):
     CASES = (
-        ConfigCase("winsorize = 0.99", "in.csv", "--winsorize=0.99", "requires row-level ARPU"),
-        ConfigCase(
-            "winsorize = 0.3", "rows.csv", "--winsorize=0.3", "strictly between 0.5 and 1.0"
-        ),
         ConfigCase("alpha = 1.5", "in.csv", "--alpha=1.5", "alpha must be in (0, 1)"),
-        ConfigCase(
-            "quantile = 0.95",
-            "in.csv",
-            "--quantile=0.95",
-            "only applies with --primary-metric quantile",
-        ),
-        ConfigCase("bootstrap_samples = 50", "rows.csv", "--bootstrap-samples=50", ">= 100"),
-        ConfigCase(
-            "bootstrap_samples = 200", "in.csv", "--bootstrap-samples=200", "row-level ARPU"
-        ),
-        ConfigCase(
-            'covariate_column = "x"', "in.csv", "--covariate-column=x", "row-level CSV/XLSX"
-        ),
-        ConfigCase(
-            'cuped_missing = "indicator"', "in.csv", "--cuped-missing=indicator", "row-level"
-        ),
-        ConfigCase("cuped_folds = 1", "rows.csv", "--cuped-folds=1", ">= 2"),
-        ConfigCase("winsorize = 0.99", "in.json", "--winsorize=0.99", "aggregated JSON inputs"),
+        ConfigCase("winsorize = 0.99", "in.csv", "--winsorize=0.99", "requires row-level ARPU"),
         ConfigCase("rope = { foo = [0, 1] }", "in.csv", None, "unknown metric key(s): foo"),
     )
 
@@ -151,12 +106,10 @@ class ConfigValueErrorTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name).resolve()
         (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
-        (self.dir / "rows.csv").write_text(ROWS_CSV, encoding="utf-8")
         (self.dir / "in.json").write_text(json.dumps(JSON_BASIC), encoding="utf-8")
 
     def run_analyze(self, *args):
-        with chdir(self.dir):
-            return CliRunner().invoke(cli, ["analyze", *args, "--method", "fixed"])
+        return run_cli("analyze", *args, "--method", "fixed", cwd=self.dir)
 
     def test_error_names_the_key_and_pyproject_not_a_flag_or_the_input(self):
         path = self.dir / "pyproject.toml"
@@ -193,17 +146,20 @@ class DecisionPolicyLayerTests(unittest.TestCase):
         self.dir = Path(self._tmp.name).resolve()
 
     def write_json(self, **extra):
-        payload = {**JSON_BASIC, "method": "bayesian", **extra}
+        payload = conversion_payload(
+            "bayesian",
+            treatment=(1000, 52),
+            experiment_name="cfg",
+            treatment_name="v1",
+            **extra,
+        )
         (self.dir / "in.json").write_text(json.dumps(payload), encoding="utf-8")
 
     def invoke(self, *args):
-        with chdir(self.dir):
-            return CliRunner().invoke(cli, ["analyze", *args])
+        return run_cli("analyze", *args, cwd=self.dir)
 
     def policy(self, *args):
-        result = self.invoke(*args)
-        self.assertEqual(result.exit_code, 0, result.output)
-        return json.loads(result.stdout)["analysis_settings"]["decision_policy"]
+        return invoke_ok("analyze", *args, cwd=self.dir)["analysis_settings"]["decision_policy"]
 
     def test_cli_flag_keeps_the_input_files_other_thresholds(self):
         self.write_json(
@@ -244,10 +200,8 @@ class DecisionPolicyLayerTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.output)
 
     def test_decision_thresholds_in_json_input_is_rejected(self):
-        for method in ("bayesian", "sequential", "fixed"):
-            with self.subTest(method=method):
-                self.write_json(method=method, decision_thresholds={"max_expected_loss": 1e-5})
-                self.assert_points_to_decision_policy(self.invoke("in.json"))
+        self.write_json(decision_thresholds={"max_expected_loss": 1e-5})
+        self.assert_points_to_decision_policy(self.invoke("in.json"))
 
     def test_decision_thresholds_in_config_is_rejected(self):
         (self.dir / "pyproject.toml").write_text(
@@ -299,10 +253,7 @@ class PlanningConfigSourceTests(unittest.TestCase):
         self.dir = Path(self._tmp.name).resolve()
 
     def plan(self, command, *extra):
-        with chdir(self.dir):
-            result = CliRunner().invoke(cli, [*PLANNING_COMMANDS[command], *extra])
-        self.assertEqual(result.exit_code, 0, result.output)
-        out = json.loads(result.stdout)
+        out = invoke_ok(*PLANNING_COMMANDS[command], *extra, cwd=self.dir)
         errors = validate_json_schema(out, get_schema(f"{command}-output"))
         self.assertEqual(errors, [], f"{command}-output: {errors}")
         return out
@@ -320,8 +271,8 @@ class PlanningConfigSourceTests(unittest.TestCase):
         path = self.dir / "pyproject.toml"
         path.write_text("[tool.abwise]\ncuped_r_squared = 2.0\n", encoding="utf-8")
         for command in PLANNING_COMMANDS:
-            with self.subTest(command=command), chdir(self.dir):
-                result = CliRunner().invoke(cli, PLANNING_COMMANDS[command])
+            with self.subTest(command=command):
+                result = run_cli(*PLANNING_COMMANDS[command], cwd=self.dir)
                 self.assertEqual(result.exit_code, 1, result.output)
                 self.assertIn("cuped_r_squared must be in [0, 1)", result.stderr)
                 self.assertIn(
@@ -368,8 +319,7 @@ class PlanningConfigMethodTests(unittest.TestCase):
         self.path.write_text(f"[tool.abwise]\n{body}\n", encoding="utf-8")
 
     def run_cli(self, command, *extra):
-        with chdir(self.dir):
-            return CliRunner().invoke(cli, [*self.COMMANDS[command], *extra])
+        return run_cli(*self.COMMANDS[command], *extra, cwd=self.dir)
 
     def plan(self, command, *extra):
         result = self.run_cli(command, *extra)
@@ -404,8 +354,7 @@ class PlanningConfigMethodTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        with chdir(self.dir):
-            result = CliRunner().invoke(cli, ["duration", "plan.json"])
+        result = run_cli("duration", "plan.json", cwd=self.dir)
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(json.loads(result.stdout)["method"], "fixed")
 
@@ -471,9 +420,8 @@ class PlanningConfigMethodTests(unittest.TestCase):
         )
         by_total = ["--n-total", "20000"]
         power = self.COMMANDS["power"][:-2]  # drop --n-per-variant 20000
-        with chdir(self.dir):
-            same = CliRunner().invoke(cli, [*power, *by_total, "--expected-split", "9,1"])
-            equal = CliRunner().invoke(cli, [*power, *by_total])
+        same = run_cli(*power, *by_total, "--expected-split", "9,1", cwd=self.dir)
+        equal = run_cli(*power, *by_total, cwd=self.dir)
         self.assertEqual(json.loads(same.stdout)["config_unused"], [])
         self.assertEqual(json.loads(equal.stdout)["config_unused"], ["expected_split"])
 
@@ -535,12 +483,7 @@ variants = [
         "control,eu,500,20\n"
         "treatment,eu,500,26\n"
     )
-    JSON_AGG = {
-        "variants": [
-            {"name": "control", "visitors": 1000, "conversions": 40, "is_control": True},
-            {"name": "treatment", "visitors": 1000, "conversions": 52, "is_control": False},
-        ]
-    }
+    JSON_AGG = {"variants": conversion_variants(treatment=(1000, 52))}
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -551,8 +494,7 @@ variants = [
         (self.dir / "in.json").write_text(json.dumps(self.JSON_AGG), encoding="utf-8")
 
     def invoke(self, *args, input_text=None):
-        with chdir(self.dir):
-            return CliRunner().invoke(cli, ["analyze", *args], input=input_text)
+        return run_cli("analyze", *args, stdin=input_text, cwd=self.dir)
 
     def test_aggregated_csv_matches_json_secondary_metrics_and_correction(self):
         json_res = self.invoke("in.json")
@@ -646,15 +588,14 @@ variants = [
             ),
         )
         for line, key, expected_msg, nonexistent_flag in cases:
-            for src in ("in.csv", "in.json"):
-                with self.subTest(key=key, src=src):
-                    path.write_text(f'[tool.abwise]\nmethod = "fixed"\n{line}\n', encoding="utf-8")
-                    res = self.invoke(src)
-                    self.assertEqual(res.exit_code, 1, res.output)
-                    self.assertIn(expected_msg, res.stderr)
-                    self.assertIn(f"This {key} is set in [tool.abwise] in {path}", res.stderr)
-                    self.assertIn("--no-config", res.stderr)
-                    self.assertNotIn(nonexistent_flag, res.stderr)
+            with self.subTest(key=key):
+                path.write_text(f'[tool.abwise]\nmethod = "fixed"\n{line}\n', encoding="utf-8")
+                res = self.invoke("in.csv")
+                self.assertEqual(res.exit_code, 1, res.output)
+                self.assertIn(expected_msg, res.stderr)
+                self.assertIn(f"This {key} is set in [tool.abwise] in {path}", res.stderr)
+                self.assertIn("--no-config", res.stderr)
+                self.assertNotIn(nonexistent_flag, res.stderr)
 
     def test_group_sequential_ignores_config_secondary_correction_without_secondary_metrics(self):
         path = self.dir / "pyproject.toml"

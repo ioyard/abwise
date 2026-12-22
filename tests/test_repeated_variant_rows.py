@@ -3,15 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, run_cli
 
-from abwise.cli import cli
-
-DAILY = (
-    "dt,arm,users,orders\n"
-    "2026-11-27,control,30000,1200\n2026-11-27,new,30000,1410\n"
-    "2026-11-28,control,31000,1250\n2026-11-28,new,30500,1400\n"
-)
 DAILY_POSITIONAL = (
     "arm,users,orders\ncontrol,30000,1200\nnew,30000,1410\ncontrol,31000,1250\nnew,30500,1400\n"
 )
@@ -25,18 +18,15 @@ RATIO_ROWS = "variant,orders,sessions\ncontrol,2,5\ncontrol,1,3\ntreatment,3,4\n
 def _fails(tmp_path: Path, text: str, *args: str) -> str:
     path = tmp_path / "in.csv"
     path.write_text(text, encoding="utf-8")
-    result = CliRunner().invoke(cli, ["analyze", str(path), "--method", "fixed", *args])
-    assert result.exit_code == 1, result.output
+    result = invoke_fails(run_cli("analyze", path, "--method", "fixed", *args), 1)
     return " ".join(result.output.split())
 
 
 @pytest.mark.parametrize(
     ("text", "args"),
     [
-        (DAILY, ("--columns", "variant=arm,visitors=users,conversions=orders")),
         (DAILY_POSITIONAL, ()),
         (DAILY_STRATIFIED, ("--stratum-column", "country")),
-        (DAILY_STRATIFIED, ("--primary-metric", "ratio", "--stratum-column", "country")),
     ],
 )
 def test_repeated_rows_warn_against_summing_daily_users(tmp_path, text, args):

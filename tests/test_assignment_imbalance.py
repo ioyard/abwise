@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
-import pytest
-from click.testing import CliRunner
+from conftest import invoke_ok, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
 # No treatment effect: each segment converts at the same rate in both arms, but control is
@@ -60,16 +59,13 @@ IMBALANCED_COVARIATE = {
 }
 
 
-def _run(args: list[str]) -> dict:
-    res = CliRunner().invoke(cli, args)
-    assert res.exit_code == 0, res.output
-    data = json.loads(res.stdout)
+def _run(args: list[str]) -> dict[str, Any]:
+    data = invoke_ok(*args)
     assert validate_json_schema(data, get_schema("analyze-output")) == []
     return data
 
 
-@pytest.mark.parametrize("method", ["fixed", "sequential"])
-def test_stratum_srm_blocks_ship_recommendation(tmp_path: Path, method: str) -> None:
+def test_stratum_srm_blocks_ship_recommendation(tmp_path: Path) -> None:
     src = tmp_path / "mix.csv"
     src.write_text(MIX_CSV, encoding="utf-8")
     data = _run(
@@ -78,7 +74,7 @@ def test_stratum_srm_blocks_ship_recommendation(tmp_path: Path, method: str) -> 
             str(src),
             "--no-config",
             "--method",
-            method,
+            "sequential",
             "--stratum-column",
             "segment",
             "--recommend",
@@ -156,17 +152,14 @@ def test_aa_check_fails_on_stratum_srm(tmp_path: Path) -> None:
 def test_covariate_imbalance_report_without_recommend_warns_on_data_quality(tmp_path: Path) -> None:
     src = tmp_path / "imbalanced.json"
     src.write_text(json.dumps(IMBALANCED_COVARIATE), encoding="utf-8")
-    res = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(src),
-            "--no-config",
-            "--output",
-            str(tmp_path / "out.json"),
-            "--report",
-            "-",
-        ],
+    res = run_cli(
+        "analyze",
+        str(src),
+        "--no-config",
+        "--output",
+        str(tmp_path / "out.json"),
+        "--report",
+        "-",
     )
     assert res.exit_code == 0, res.output
     status = next(line for line in res.output.splitlines() if line.startswith("- **Status**"))

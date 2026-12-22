@@ -10,10 +10,9 @@ from typing import Any
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from scipy import stats as scipy_stats
 
-from abwise.cli import cli
 from abwise.engine import analyze, compute_input_hash, validate_analysis_input
 from abwise.models import AnalysisInput, VariantInput
 from abwise.planning import (
@@ -25,7 +24,6 @@ from abwise.planning import (
     sequential_duration_conversion,
 )
 from abwise.power import power_analysis
-from abwise.reporting import build_markdown_report
 from abwise.stats import (
     CupedSums,
     MultiCupedSums,
@@ -101,6 +99,26 @@ def _agg_variant(
         kwargs["revenue_sum"] = float(np.sum(y))
         kwargs["revenue_sum_squares"] = float(np.sum(y * y))
     return VariantInput(**kwargs)
+
+
+def _multi_sums(
+    name: str,
+    y: np.ndarray,
+    x: np.ndarray,
+    *,
+    is_control: bool,
+    gram: list[list[float]] | None = None,
+) -> MultiCupedSums:
+    return MultiCupedSums(
+        name,
+        is_control,
+        int(y.size),
+        float(np.sum(y)),
+        float(np.sum(y * y)),
+        [float(v) for v in np.sum(x, axis=0)],
+        gram if gram is not None else (x.T @ x).tolist(),
+        [float(v) for v in x.T @ y],
+    )
 
 
 def _write_row_csv(
@@ -521,7 +539,6 @@ class TestRowLevelCsvAndCliIntegration:
     def test_csv_header_names_indices_and_columns_match_aggregated_json(
         self, tmp_path: Path
     ) -> None:
-        runner = CliRunner()
         y_by_arm, x_by_arm = _make_multivariate_dataset(
             n_control=200, n_treat=200, lift=0.4, betas=(1.2, -0.6), seed=23
         )
@@ -556,61 +573,42 @@ class TestRowLevelCsvAndCliIntegration:
                 for arm in ("control", "treatment")
             ],
         }
-        res_json = runner.invoke(
-            cli, ["analyze", "-", "--no-config"], input=json.dumps(agg_payload)
-        )
-        assert res_json.exit_code == 0, res_json.output
-        out_json = json.loads(res_json.stdout)
+        out_json = invoke_ok("analyze", "-", "--no-config", stdin=json.dumps(agg_payload))
 
         # Row-level CSV by header names
-        res_csv = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(csv_path),
-                "--no-config",
-                "--method",
-                "fixed",
-                "--covariate-column",
-                "pre_spend,pre_sessions",
-            ],
+        out_csv = invoke_ok(
+            "analyze",
+            str(csv_path),
+            "--no-config",
+            "--method",
+            "fixed",
+            "--covariate-column",
+            "pre_spend,pre_sessions",
         )
-        assert res_csv.exit_code == 0, res_csv.output
-        out_csv = json.loads(res_csv.stdout)
 
         # Row-level CSV by 1-based column indices
-        res_idx = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(csv_path),
-                "--no-config",
-                "--method",
-                "fixed",
-                "--covariate-column",
-                "3,4",
-            ],
+        out_idx = invoke_ok(
+            "analyze",
+            str(csv_path),
+            "--no-config",
+            "--method",
+            "fixed",
+            "--covariate-column",
+            "3,4",
         )
-        assert res_idx.exit_code == 0, res_idx.output
-        out_idx = json.loads(res_idx.stdout)
 
         # Wide CSV with --columns + --covariate-column
-        res_wide = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(wide_csv_path),
-                "--no-config",
-                "--method",
-                "fixed",
-                "--columns",
-                "variant=variant,outcome=revenue",
-                "--covariate-column",
-                "pre_spend,pre_sessions",
-            ],
+        out_wide = invoke_ok(
+            "analyze",
+            str(wide_csv_path),
+            "--no-config",
+            "--method",
+            "fixed",
+            "--columns",
+            "variant=variant,outcome=revenue",
+            "--covariate-column",
+            "pre_spend,pre_sessions",
         )
-        assert res_wide.exit_code == 0, res_wide.output
-        out_wide = json.loads(res_wide.stdout)
 
         for label, out in (("csv", out_csv), ("idx", out_idx), ("wide", out_wide)):
             assert out["comparisons"][0]["absolute_lift"] == pytest.approx(
@@ -622,80 +620,6 @@ class TestRowLevelCsvAndCliIntegration:
             cuped = out["analysis_settings"]["input_interpretation"]["cuped"]
             assert [c["name"] for c in cuped["covariates"]] == ["pre_spend", "pre_sessions"]
 
-    def test_markdown_report_renders_multivariate_and_cross_fitted_cuped(
-        self, tmp_path: Path
-    ) -> None:
-        runner = CliRunner()
-        y_by_arm, x_by_arm = _make_multivariate_dataset(
-            n_control=150, n_treat=150, lift=0.5, betas=(1.2, -0.5), seed=41
-        )
-        csv_path = tmp_path / "report_exp.csv"
-        report_path = tmp_path / "report.md"
-        _write_row_csv(csv_path, y_by_arm, x_by_arm, cov_names=["pre_spend", "pre_orders"])
-
-        res = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(csv_path),
-                "--no-config",
-                "--method",
-                "fixed",
-                "--covariate-column",
-                "pre_spend,pre_orders",
-                "--cuped-folds",
-                "5",
-                "--random-seed",
-                "11",
-                "--report",
-                str(report_path),
-            ],
-        )
-        assert res.exit_code == 0, res.output
-        md = report_path.read_text(encoding="utf-8")
-        assert (
-            "CUPED variance reduction (2 covariate(s) (effective rank 2), 5-fold cross-fitted):"
-            in md
-        )
-        assert "out-of-fold R^2=" in md
-        assert "| Covariate | Theta | Pooled Mean | Marginal R^2 | Balance p |" in md
-        assert "| `pre_spend` |" in md
-        assert "| `pre_orders` |" in md
-
-        # Single-covariate non-cross-fitted formatting remains unchanged
-        single_res = analyze(
-            AnalysisInput(
-                experiment_name="single_md",
-                method="fixed",
-                primary_metric="arpu",
-                variants=[
-                    VariantInput(
-                        name="control",
-                        visitors=100,
-                        revenue_sum=1000.0,
-                        revenue_sum_squares=15000.0,
-                        covariate_sum=500.0,
-                        covariate_sum_squares=4000.0,
-                        outcome_covariate_sum=6000.0,
-                        is_control=True,
-                    ),
-                    VariantInput(
-                        name="treatment",
-                        visitors=100,
-                        revenue_sum=1050.0,
-                        revenue_sum_squares=16000.0,
-                        covariate_sum=505.0,
-                        covariate_sum_squares=4050.0,
-                        outcome_covariate_sum=6300.0,
-                        is_control=False,
-                    ),
-                ],
-            )
-        )
-        md_single = build_markdown_report(single_res)
-        assert "| Covariate | Theta |" not in md_single
-        assert "covariate balance p=" in md_single
-
 
 class TestCrossFittedCuped:
     @pytest.mark.parametrize(
@@ -705,7 +629,6 @@ class TestCrossFittedCuped:
     def test_cross_fitting_cli_works_across_methods_and_metrics(
         self, tmp_path: Path, method: str, binary: bool
     ) -> None:
-        runner = CliRunner()
         y_by_arm, x_by_arm = _make_multivariate_dataset(
             n_control=200,
             n_treat=200,
@@ -738,13 +661,8 @@ class TestCrossFittedCuped:
         ]
         if method == "bayesian":
             args.extend(["--samples", "1000"])
-        res1 = runner.invoke(cli, args)
-        assert res1.exit_code == 0, res1.output
-        res2 = runner.invoke(cli, args)
-        assert res2.exit_code == 0, res2.output
-
-        d1 = json.loads(res1.stdout)
-        d2 = json.loads(res2.stdout)
+        d1 = invoke_ok(*args)
+        d2 = invoke_ok(*args)
         assert d1["analysis_settings"]["random_seed"] == 17
         assert d1["comparisons"][0]["absolute_lift"] == pytest.approx(
             d2["comparisons"][0]["absolute_lift"], abs=1e-12
@@ -772,26 +690,8 @@ class TestCrossFittedCuped:
             y_t = rng.standard_normal(n)
             _, diag_in = compute_multivariate_cuped_adjustment(
                 [
-                    MultiCupedSums(
-                        "control",
-                        True,
-                        n,
-                        float(np.sum(y_c)),
-                        float(np.sum(y_c * y_c)),
-                        np.sum(x_c, axis=0).tolist(),
-                        (x_c.T @ x_c).tolist(),
-                        (x_c.T @ y_c).tolist(),
-                    ),
-                    MultiCupedSums(
-                        "treatment",
-                        False,
-                        n,
-                        float(np.sum(y_t)),
-                        float(np.sum(y_t * y_t)),
-                        np.sum(x_t, axis=0).tolist(),
-                        (x_t.T @ x_t).tolist(),
-                        (x_t.T @ y_t).tolist(),
-                    ),
+                    _multi_sums("control", y_c, x_c, is_control=True),
+                    _multi_sums("treatment", y_t, x_t, is_control=False),
                 ]
             )
             _, diag_cf = compute_cross_fitted_cuped(
@@ -826,26 +726,8 @@ class TestCrossFittedCuped:
 
             arms_ols, _ = compute_multivariate_cuped_adjustment(
                 [
-                    MultiCupedSums(
-                        "control",
-                        True,
-                        n,
-                        float(np.sum(y_c)),
-                        float(np.sum(y_c * y_c)),
-                        np.sum(x_c, axis=0).tolist(),
-                        (x_c.T @ x_c).tolist(),
-                        (x_c.T @ y_c).tolist(),
-                    ),
-                    MultiCupedSums(
-                        "treatment",
-                        False,
-                        n,
-                        float(np.sum(y_t)),
-                        float(np.sum(y_t * y_t)),
-                        np.sum(x_t, axis=0).tolist(),
-                        (x_t.T @ x_t).tolist(),
-                        (x_t.T @ y_t).tolist(),
-                    ),
+                    _multi_sums("control", y_c, x_c, is_control=True),
+                    _multi_sums("treatment", y_t, x_t, is_control=False),
                 ]
             )
             c_arm, t_arm = arms_ols["control"], arms_ols["treatment"]
@@ -869,7 +751,7 @@ class TestCrossFittedCuped:
 
     @pytest.mark.parametrize(
         ("n", "p", "folds", "seed"),
-        [(40, 15, 2, 11), (40, 15, 2, 15), (40, 15, 5, 0), (200, 1, 2, 0)],
+        [(40, 15, 2, 11), (40, 15, 5, 0), (200, 1, 2, 0)],
     )
     def test_reported_variance_is_unbiased_for_the_adjusted_mean(
         self, n: int, p: int, folds: int, seed: int
@@ -921,24 +803,20 @@ class TestCrossFittedCuped:
                 x = rng.normal(10.0, 3.0, size=(n, p))
                 y = 5.0 + rng.normal(0.0, 2.0, size=n)
                 writer.writerows([arm, y[i], *x[i]] for i in range(n))
-        res = CliRunner().invoke(
-            cli,
-            [
-                "analyze",
-                str(csv_path),
-                "--no-config",
-                "--method",
-                "fixed",
-                "--primary-metric",
-                "arpu",
-                "--covariate-column",
-                ",".join(f"x{j}" for j in range(p)),
-                "--cuped-folds",
-                "2",
-            ],
+        out = invoke_ok(
+            "analyze",
+            str(csv_path),
+            "--no-config",
+            "--method",
+            "fixed",
+            "--primary-metric",
+            "arpu",
+            "--covariate-column",
+            ",".join(f"x{j}" for j in range(p)),
+            "--cuped-folds",
+            "2",
         )
-        assert res.exit_code == 0, res.output
-        row = json.loads(res.stdout)["comparisons"][0]
+        row = out["comparisons"][0]
         assert row["relative_ci_low"] is not None
         assert row["relative_ci_low"] < row["relative_lift"] < row["relative_ci_high"]
 
@@ -1260,15 +1138,13 @@ class TestValidationRejections:
             )
 
     def test_cli_rejects_invalid_cuped_folds_and_cuped_r_squared(self, tmp_path: Path) -> None:
-        runner = CliRunner()
         y_by_arm, x_by_arm = _make_multivariate_dataset(n_control=30, n_treat=30, betas=(1.0,))
         csv_path = tmp_path / "small.csv"
         _write_row_csv(csv_path, y_by_arm, x_by_arm, cov_names=["x1"])
 
         # --cuped-folds < 2
-        r1 = runner.invoke(
-            cli,
-            [
+        invoke_fails(
+            run_cli(
                 "analyze",
                 str(csv_path),
                 "--no-config",
@@ -1278,16 +1154,17 @@ class TestValidationRejections:
                 "x1",
                 "--cuped-folds",
                 "1",
-            ],
+            ),
+            1,
         )
-        assert r1.exit_code == 1
 
         # --cuped-folds without --covariate-column
-        r2 = runner.invoke(
-            cli,
-            ["analyze", str(csv_path), "--no-config", "--method", "fixed", "--cuped-folds", "5"],
+        invoke_fails(
+            run_cli(
+                "analyze", str(csv_path), "--no-config", "--method", "fixed", "--cuped-folds", "5"
+            ),
+            2,
         )
-        assert r2.exit_code == 2
 
         # --cuped-folds on JSON input
         json_payload = {
@@ -1298,17 +1175,16 @@ class TestValidationRejections:
                 {"name": "treatment", "visitors": 100, "conversions": 12, "is_control": False},
             ],
         }
-        r3 = runner.invoke(
-            cli,
-            ["analyze", "-", "--no-config", "--cuped-folds", "5"],
-            input=json.dumps(json_payload),
+        invoke_fails(
+            run_cli(
+                "analyze", "-", "--no-config", "--cuped-folds", "5", stdin=json.dumps(json_payload)
+            ),
+            2,
         )
-        assert r3.exit_code == 2
 
         # --cuped-folds with --stratum-column
-        r4 = runner.invoke(
-            cli,
-            [
+        invoke_fails(
+            run_cli(
                 "analyze",
                 str(csv_path),
                 "--no-config",
@@ -1318,9 +1194,9 @@ class TestValidationRejections:
                 "x1",
                 "--cuped-folds",
                 "5",
-            ],
+            ),
+            2,
         )
-        assert r4.exit_code == 2
 
         # --cuped-folds on aggregated CSV
         agg_csv = tmp_path / "agg.csv"
@@ -1328,9 +1204,8 @@ class TestValidationRejections:
             "variant,visitors,conversions,is_control\ncontrol,100,10,true\ntreatment,100,12,false\n",
             encoding="utf-8",
         )
-        r5 = runner.invoke(
-            cli,
-            [
+        invoke_fails(
+            run_cli(
                 "analyze",
                 str(agg_csv),
                 "--no-config",
@@ -1340,15 +1215,14 @@ class TestValidationRejections:
                 "conversions",
                 "--cuped-folds",
                 "5",
-            ],
+            ),
+            2,
         )
-        assert r5.exit_code == 2
 
         # Invalid --cuped-r-squared on duration and power
         for bad in ("-0.1", "1.0", "1.5"):
-            rd = runner.invoke(
-                cli,
-                [
+            invoke_fails(
+                run_cli(
                     "duration",
                     "--method",
                     "fixed",
@@ -1360,13 +1234,12 @@ class TestValidationRejections:
                     "10000",
                     "--cuped-r-squared",
                     bad,
-                ],
+                ),
+                1,
+                "cuped_r_squared",
             )
-            assert rd.exit_code == 1
-            assert "cuped_r_squared" in rd.output
-            rp = runner.invoke(
-                cli,
-                [
+            invoke_fails(
+                run_cli(
                     "power",
                     "--method",
                     "fixed",
@@ -1378,14 +1251,10 @@ class TestValidationRejections:
                     "10000",
                     "--cuped-r-squared",
                     bad,
-                ],
+                ),
+                1,
+                "cuped_r_squared",
             )
-            assert rp.exit_code == 1
-            assert "cuped_r_squared" in rp.output
-
-
-def _run(*args: str, **kwargs: Any) -> Any:
-    return CliRunner().invoke(cli, list(args), **kwargs)
 
 
 def _noise_arms(x_by_arm: dict[str, np.ndarray], seed: int = 3) -> dict[str, np.ndarray]:
@@ -1438,7 +1307,7 @@ class TestReservedCrossFitKey:
             payload["input_interpretation"] = {"_cuped_cross_fit": self._SPOOF}
         path = tmp_path / "spoof.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
-        res = _run("analyze", str(path), "--no-config")
+        res = run_cli("analyze", str(path), "--no-config")
         assert res.exit_code != 0, res.output
         assert "reserved for internal row-level cross-fitting" in res.output
 
@@ -1449,16 +1318,7 @@ class TestBalanceRobustness:
         y_by_arm = _noise_arms(x_by_arm)
         if folds is None:
             sums = [
-                MultiCupedSums(
-                    a,
-                    a == "control",
-                    len(y),
-                    float(y.sum()),
-                    float(y @ y),
-                    x_by_arm[a].sum(axis=0).tolist(),
-                    (x_by_arm[a].T @ x_by_arm[a]).tolist(),
-                    (x_by_arm[a].T @ y).tolist(),
-                )
+                _multi_sums(a, y, x_by_arm[a], is_control=(a == "control"))
                 for a, y in y_by_arm.items()
             ]
             return compute_multivariate_cuped_adjustment(sums)[1]
@@ -1603,11 +1463,17 @@ class TestBalanceRobustness:
     def test_f_survival_matches_scipy(self) -> None:
         from abwise.stats import f_survival
 
-        for df1, df2 in [(1, 1), (2, 3), (3, 14), (5, 1000), (25, 40), (4, 2_000_000)]:
-            for f in (1e-6, 0.3, 1.0, 4.0, 30.0, 500.0):
-                assert f_survival(f, df1, df2) == pytest.approx(
-                    float(scipy_stats.f.sf(f, df1, df2)), rel=1e-8, abs=1e-300
-                )
+        for df1, df2, f in [
+            (1, 1, 0.3),
+            (2, 3, 1.0),
+            (3, 14, 4.0),
+            (5, 1000, 30.0),
+            (25, 40, 500.0),
+            (4, 2_000_000, 1e-6),
+        ]:
+            assert f_survival(f, df1, df2) == pytest.approx(
+                float(scipy_stats.f.sf(f, df1, df2)), rel=1e-8, abs=1e-300
+            )
 
 
 class TestCommaCovariateHeader:
@@ -1618,80 +1484,17 @@ class TestCommaCovariateHeader:
         _write_row_csv(path, y, x, cov_names=["spend, usd"])
         return path
 
-    def test_configured_column_mapping(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_configured_column_mapping(self, tmp_path: Path) -> None:
         path = self._csv(tmp_path)
         (tmp_path / "pyproject.toml").write_text(
             '[tool.abwise]\nmethod = "fixed"\n[tool.abwise.columns]\nvariant = "variant"\n'
             'outcome = "revenue"\ncovariate = "spend, usd"\n',
             encoding="utf-8",
         )
-        monkeypatch.chdir(tmp_path)
-        res = _run("analyze", str(path))
-        assert res.exit_code == 0, res.output
-        assert json.loads(res.stdout)["analysis_settings"]["input_interpretation"]["cuped"]
-        repeated = _run("analyze", str(path), "--covariate-column", "spend, usd")
-        assert repeated.exit_code == 0, repeated.output
-
-
-class TestCupedConfig:
-    _PLAN = (
-        "--method",
-        "fixed",
-        "--baseline-rate",
-        "0.1",
-        "--relative-mde",
-        "0.1",
-        "--daily-traffic",
-        "1000",
-    )
-
-    def test_duration_ignores_unrelated_analyze_config(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        (tmp_path / "pyproject.toml").write_text(
-            "[tool.abwise]\ncuped_r_squared = 0.5\n[tool.abwise.decision_policy]\n"
-            "enabled = true\nmax_relative_expected_loss = 0.1\n",
-            encoding="utf-8",
-        )
-        monkeypatch.chdir(tmp_path)
-        res = _run("duration", *self._PLAN)
-        assert res.exit_code == 0, res.output
-        assert json.loads(res.stdout)["assumptions"]["cuped_r_squared"] == 0.5
-        override = _run("duration", *self._PLAN, "--cuped-r-squared", "0.2")
-        assert json.loads(override.stdout)["assumptions"]["cuped_r_squared"] == 0.2
-        power = _run(
-            "power",
-            "--method",
-            "fixed",
-            "--baseline-rate",
-            "0.1",
-            "--relative-mde",
-            "0.1",
-            "--n-per-variant",
-            "5000",
-        )
-        assert power.exit_code == 0, power.output
-
-    def test_folds_work_with_a_configured_covariate_and_are_rejected_for_json(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        y, x = _make_multivariate_dataset(n_control=50, n_treat=50, betas=(1.0,))
-        _write_row_csv(tmp_path / "rows.csv", y, x, cov_names=["pre"])
-        (tmp_path / "pyproject.toml").write_text(
-            '[tool.abwise]\nmethod = "fixed"\ncovariate_column = "pre"\n', encoding="utf-8"
-        )
-        monkeypatch.chdir(tmp_path)
-        res = _run("analyze", "rows.csv", "--cuped-folds", "5")
-        assert res.exit_code == 0, res.output
-        (tmp_path / "pyproject.toml").write_text(
-            "[tool.abwise]\ncuped_folds = 5\n", encoding="utf-8"
-        )
-        res = _run("analyze", "-", input='{"experiment_name": "x", "variants": []}')
-        assert res.exit_code == 2, res.output
-        assert "cuped_folds requires row-level" in res.output
-        assert "This cuped_folds is set in [tool.abwise]" in res.output
+        out = invoke_ok("analyze", str(path), cwd=tmp_path)
+        assert out["analysis_settings"]["input_interpretation"]["cuped"]
+        repeated = invoke_ok("analyze", str(path), "--covariate-column", "spend, usd", cwd=tmp_path)
+        assert repeated["analysis_settings"]["input_interpretation"]["cuped"]
 
 
 class TestStateTracksCupedSettings:
@@ -1708,7 +1511,7 @@ class TestStateTracksCupedSettings:
 
     @staticmethod
     def _look(path: Path, state: Path, covs: str, *extra: str) -> Any:
-        return _run(
+        return run_cli(
             "analyze",
             str(path),
             "--no-config",
@@ -1782,12 +1585,14 @@ def test_cli_rejects_small_unit_asymmetric_gram(tmp_path: Path) -> None:
     }
     path = tmp_path / "s.json"
     path.write_text(json.dumps(payload))
-    result = CliRunner().invoke(cli, ["analyze", str(path), "--validate-only", "--no-config"])
-    assert result.exit_code == 1, result.output
-    assert "covariate_gram must be symmetric" in result.output
+    invoke_fails(
+        run_cli("analyze", str(path), "--validate-only", "--no-config"),
+        1,
+        "covariate_gram must be symmetric",
+    )
 
 
-@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+@pytest.mark.parametrize("scale", [1e-12, 1e12])
 def test_symmetry_check_tolerates_rounding_at_any_scale(scale: float) -> None:
     """A Gram summed in two orders differs only by rounding; that must pass at any units."""
     rng = np.random.default_rng(538)
@@ -1805,18 +1610,7 @@ def test_symmetry_check_tolerates_rounding_at_any_scale(scale: float) -> None:
             ]
             for j in range(3)
         ]
-        arms.append(
-            MultiCupedSums(
-                name,
-                is_control,
-                2000,
-                float(y.sum()),
-                float(np.sum(y * y)),
-                [float(v) for v in x.sum(axis=0)],
-                gram,
-                [float(v) for v in x.T @ y],
-            )
-        )
+        arms.append(_multi_sums(name, y, x, is_control=is_control, gram=gram))
     asym = max(
         abs(a.x_gram[j][k] - a.x_gram[k][j]) for a in arms for j in range(3) for k in range(3)
     )

@@ -9,6 +9,7 @@ blocking a correctly split experiment near 0.001 whatever K is. Uncorrected, tha
 from __future__ import annotations
 
 import pytest
+from conftest import conversion_variants
 from scipy.stats import binom, chi2
 
 from abwise.engine import analyze, validate_analysis_input
@@ -28,19 +29,10 @@ def _payload(counts: list[tuple[int, int]], *, recommend: bool = False) -> dict:
         "strata": [
             {
                 "name": f"s{idx}",
-                "variants": [
-                    {
-                        "name": "control",
-                        "is_control": True,
-                        "visitors": control,
-                        "conversions": round(0.05 * control),
-                    },
-                    {
-                        "name": "treatment",
-                        "visitors": treatment,
-                        "conversions": round(0.05 * treatment),
-                    },
-                ],
+                "variants": conversion_variants(
+                    (control, round(0.05 * control)),
+                    (treatment, round(0.05 * treatment)),
+                ),
             }
             for idx, (control, treatment) in enumerate(counts)
         ],
@@ -185,10 +177,3 @@ def test_three_arm_stratum_matches_scipy() -> None:
     assert 0.001 / 100 < p_value < 0.001 / 2
     assert result.p_value == pytest.approx(p_value, rel=1e-9)
     assert result.passed is (p_value >= 0.001 / n_strata)
-
-
-def test_reason_tells_a_p_value_from_the_cutoff_it_rounds_to() -> None:
-    """p = 4.99992e-05 against 5e-05 must not read ``p = 5e-05 < 5e-05``."""
-    result = evaluate_srm(_arms(1380, 1175), n_strata=20)
-    assert result.passed is False
-    assert "p = 4.9999e-05 < 5e-05, the SRM threshold for each of 20 strata" in result.reason

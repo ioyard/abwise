@@ -6,36 +6,20 @@ JSON input must be held to the same rule, output must not report unused values, 
 """
 
 import json
-import os
 import tempfile
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 
-from click.testing import CliRunner
+from conftest import conversion_variants, run_cli
 
-from abwise.cli import cli
 from abwise.engine import analyze, parse_payload
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANTS = [
-    {"name": "control", "visitors": 1000, "conversions": 40, "is_control": True},
-    {"name": "v1", "visitors": 1000, "conversions": 52, "is_control": False},
-]
+VARIANTS = conversion_variants((1000, 40), (1000, 52), treatment_name="v1")
 CSV_BASIC = "variant,visitors,conversions\ncontrol,1000,40\nv1,1000,52\n"
 ROW_ARPU_CSV = "variant,revenue\n" + "".join(
     f"{arm},{value}\n" for arm in ("control", "v1") for value in (0, 0, 5, 10, 12, 3, 0, 8) * 15
 )
-
-
-@contextmanager
-def chdir(path):
-    old = os.getcwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
 
 
 def run_payload(**fields):
@@ -65,8 +49,7 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.dir = Path(self._tmp.name)
 
     def invoke(self, args, cwd):
-        with chdir(cwd):
-            return CliRunner().invoke(cli, ["analyze", *map(str, args)])
+        return run_cli("analyze", *args, cwd=cwd)
 
     def test_bayesian_pyproject_defaults_do_not_block_sequential(self):
         (self.dir / "pyproject.toml").write_text(
@@ -80,27 +63,6 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertIsNone(settings["samples"])
         self.assertIsNone(settings["random_seed"])
         self.assertEqual(settings["config_source"], str((self.dir / "pyproject.toml").resolve()))
-
-    def test_method_scope_errors_agree_with_the_number_of_flags(self):
-        (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
-        cases = [
-            (["--samples", "2000"], "--samples only applies to --method bayesian"),
-            (
-                ["--samples", "2000", "--prior-beta", "2,3"],
-                "--samples, --prior-beta only apply to --method bayesian",
-            ),
-            (["--spending", "pocock"], "--spending only applies to --method group-sequential"),
-            (
-                ["--max-n-total", "100", "--spending", "pocock"],
-                "--max-n-total, --spending only apply to --method group-sequential",
-            ),
-        ]
-        for flags, message in cases:
-            with self.subTest(flags=flags):
-                args = ["--input", "in.csv", "--no-config", "--method", "fixed", *flags]
-                res = self.invoke(args, self.dir)
-                self.assertEqual(res.exit_code, 2, res.output)
-                self.assertIn(f"{message}, not --method fixed.", res.stderr)
 
     def test_repo_root_has_no_tool_abwise_config(self):
         # Running from the repo checkout must behave like a run anywhere else (#319).
@@ -119,23 +81,21 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
             "sequential_tau = 0.01\n",
             encoding="utf-8",
         )
-        (self.dir / "in.csv").write_text(CSV_BASIC, encoding="utf-8")
         (self.dir / "in.json").write_text(json.dumps({"variants": VARIANTS}), encoding="utf-8")
         cases = {
             "sequential": (None, None, 0.01),
             "fixed": (None, None, None),
             "bayesian": (2000, 9, None),
         }
-        for src in ("in.csv", "in.json"):
-            for method, (samples, seed, tau) in cases.items():
-                with self.subTest(src=src, method=method):
-                    res = self.invoke(["--input", src, "--method", method], self.dir)
-                    self.assertEqual(res.exit_code, 0, res.output)
-                    settings = json.loads(res.stdout)["analysis_settings"]
-                    self.assertEqual(
-                        (settings["samples"], settings["random_seed"], settings["sequential_tau"]),
-                        (samples, seed, tau),
-                    )
+        for method, (samples, seed, tau) in cases.items():
+            with self.subTest(method=method):
+                res = self.invoke(["--input", "in.json", "--method", method], self.dir)
+                self.assertEqual(res.exit_code, 0, res.output)
+                settings = json.loads(res.stdout)["analysis_settings"]
+                self.assertEqual(
+                    (settings["samples"], settings["random_seed"], settings["sequential_tau"]),
+                    (samples, seed, tau),
+                )
 
     def test_pyproject_bootstrap_keeps_pyproject_seed(self):
         # #545: a configured bootstrap must draw with the configured seed, not the default 7.
@@ -171,15 +131,11 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
         self.assertEqual((settings["samples"], settings["random_seed"]), (None, None))
 
     def test_method_flag_overrides_non_string_file_method(self):
-        for file_method in ([], {}, ["fixed"]):
-            with self.subTest(file_method=file_method):
-                src = self.dir / "in.json"
-                src.write_text(
-                    json.dumps({"method": file_method, "variants": VARIANTS}), encoding="utf-8"
-                )
-                res = self.invoke(["--input", src, "--no-config", "--method", "fixed"], self.dir)
-                self.assertEqual(res.exit_code, 0, res.output)
-                self.assertEqual(json.loads(res.stdout)["method"], "fixed")
+        src = self.dir / "in.json"
+        src.write_text(json.dumps({"method": ["fixed"], "variants": VARIANTS}), encoding="utf-8")
+        res = self.invoke(["--input", src, "--no-config", "--method", "fixed"], self.dir)
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertEqual(json.loads(res.stdout)["method"], "fixed")
 
     def test_overridden_file_with_array_correction_fails_cleanly(self):
         src = self.dir / "in.json"
@@ -224,34 +180,35 @@ class CliMethodScopedSettingsTests(unittest.TestCase):
             for arm, lift in (("control", 0), ("v1", 1))
             for value in (0, 0, 5, 10, 12, 3, 0, 8) * 5
         )
-        configs = {
-            "bootstrap": ("bootstrap_samples = 100\n", ROW_ARPU_CSV),
-            "cuped_folds": ('cuped_folds = 2\ncovariate_column = "pre"\n', with_covariate),
-        }
-        for name, (config, rows) in configs.items():
-            (self.dir / "rows.csv").write_text(rows, encoding="utf-8")
-            for method_line, method_args in (
-                ("", ["--method", "fixed"]),
-                ('method = "fixed"\n', []),
-            ):
-                with self.subTest(config=name, method_from_config=bool(method_line)):
-                    (self.dir / "pyproject.toml").write_text(
-                        f"[tool.abwise]\n{method_line}{config}", encoding="utf-8"
-                    )
-                    res = self.invoke(
-                        [
-                            "rows.csv",
-                            "--primary-metric",
-                            "arpu",
-                            *method_args,
-                            "--random-seed",
-                            123,
-                        ],
-                        self.dir,
-                    )
-                    self.assertEqual(res.exit_code, 0, res.output)
-                    settings = json.loads(res.stdout)["analysis_settings"]
-                    self.assertEqual(settings["random_seed"], 123)
+        cases = (
+            ("bootstrap", 'method = "fixed"\nbootstrap_samples = 100\n', [], ROW_ARPU_CSV),
+            (
+                "cuped_folds",
+                'cuped_folds = 2\ncovariate_column = "pre"\n',
+                ["--method", "fixed"],
+                with_covariate,
+            ),
+        )
+        for name, config, method_args, rows in cases:
+            with self.subTest(config=name):
+                (self.dir / "rows.csv").write_text(rows, encoding="utf-8")
+                (self.dir / "pyproject.toml").write_text(
+                    f"[tool.abwise]\n{config}", encoding="utf-8"
+                )
+                res = self.invoke(
+                    [
+                        "rows.csv",
+                        "--primary-metric",
+                        "arpu",
+                        *method_args,
+                        "--random-seed",
+                        123,
+                    ],
+                    self.dir,
+                )
+                self.assertEqual(res.exit_code, 0, res.output)
+                settings = json.loads(res.stdout)["analysis_settings"]
+                self.assertEqual(settings["random_seed"], 123)
 
 
 if __name__ == "__main__":

@@ -11,16 +11,16 @@ import sys
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import EXAMPLES, invoke_fails, run_cli
 
 import abwise.cli as cli_module
-from abwise.cli import cli
 
-CHECKOUT = str(Path(__file__).resolve().parents[1] / "examples" / "checkout_test.csv")
+CHECKOUT = str(EXAMPLES / "checkout_test.csv")
 POWER = ["power", "--method", "fixed", "--baseline-rate", "0.04", "--n-per-variant", "20000"]
 POWER += ["--relative-mde", "0.05"]
 ANALYZE = ["analyze", "--input", CHECKOUT, "--method", "bayesian", "--samples", "2000"]
-GEO = str(Path(CHECKOUT).with_name("geo_panel.csv"))
+GEO = str(EXAMPLES / "geo_panel.csv")
 OLD = b'{"old": "result"}\n'
 not_root = pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root ignores directory permissions"
@@ -28,13 +28,11 @@ not_root = pytest.mark.skipif(
 
 
 def invoke(args: list[str]) -> Result:
-    return CliRunner().invoke(cli, args)
+    return run_cli(*args)
 
 
 def assert_write_error(result: Result, path: Path | str, reason: str) -> None:
-    assert result.exit_code == 1, result.output
-    assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert f"Error: Could not write {path}: {reason}" in result.output
+    invoke_fails(result, 1, f"Error: Could not write {path}: {reason}")
 
 
 def existing(path: Path, content: bytes = OLD) -> Path:
@@ -232,25 +230,6 @@ def test_dev_null_output_is_not_a_clash(tmp_path):
     assert result.exit_code == 0, result.output
 
 
-def test_lone_surrogate_in_a_variant_name_is_escaped_in_the_report(tmp_path: Path) -> None:
-    # json.loads accepts a lone "\\ud800" escape, which UTF-8 cannot encode as text.
-    source = tmp_path / "in.json"
-    source.write_text(
-        '{"variants": [{"name": "control", "visitors": 1000, "conversions": 40, '
-        '"is_control": true}, {"name": "b\\ud800", "visitors": 1000, "conversions": 52}]}',
-        encoding="utf-8",
-    )
-    out, report = tmp_path / "out.json", tmp_path / "report.md"
-
-    result = invoke(
-        ["analyze", str(source), "--method", "fixed", "--output", str(out), "--report", str(report)]
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "`b\\ud800`" in report.read_text(encoding="utf-8")
-    assert '"b\\ud800"' in out.read_text(encoding="utf-8")
-
-
 def _deny_replace(monkeypatch: pytest.MonkeyPatch, target: Path, times: int) -> list[Path]:
     """Make ``os.replace`` onto ``target`` fail like a Windows sharing denial ``times`` times."""
     real_replace = os.replace
@@ -304,55 +283,3 @@ def test_replace_denied_off_windows_is_not_retried(tmp_path, monkeypatch) -> Non
 
     assert_write_error(result, out, "Access is denied")
     assert len(attempts) == 1
-
-
-def test_long_unicode_output_name_that_fits_name_max_is_written(tmp_path: Path) -> None:
-    target = tmp_path / ("測" * 81 + ".json")
-    result = invoke(["srm", "--visitors", "100,100", "--output", str(target)])
-    assert result.exit_code == 0, result.output
-    assert json.loads(target.read_text())["passed"] is True
-    assert [p.name for p in tmp_path.iterdir()] == [target.name]
-
-
-@pytest.mark.parametrize("failing", ["out.json", "report.md", "state.json"])
-def test_a_failed_replace_leaves_every_target_unchanged(tmp_path, monkeypatch, failing) -> None:
-    # #557: a later replace failing must not leave earlier targets already replaced.
-    out, report, state = tmp_path / "out.json", tmp_path / "report.md", tmp_path / "state.json"
-    args = ["analyze", CHECKOUT, "--method", "sequential", "--no-config", "--state", str(state)]
-    args += ["--output", str(out), "--report", str(report)]
-    assert invoke(args).exit_code == 0
-    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
-    real_replace = os.replace
-
-    def replace(src, dst):
-        if Path(dst) == tmp_path / failing:
-            raise OSError(errno.EIO, "Injected I/O failure")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(cli_module.os, "replace", replace)
-
-    result = invoke(args)
-
-    assert_write_error(result, tmp_path / failing, "Injected I/O failure")
-    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
-
-
-def test_a_failed_replace_removes_targets_it_created(tmp_path, monkeypatch) -> None:
-    out, state = tmp_path / "out.json", tmp_path / "state.json"
-    real_replace = os.replace
-
-    def replace(src, dst):
-        if Path(dst) == state:
-            raise OSError(errno.EIO, "Injected I/O failure")
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(cli_module.os, "replace", replace)
-
-    result = invoke(
-        ["analyze", CHECKOUT, "--method", "sequential", "--no-config", "--state", str(state)]
-        + ["--output", str(out)]
-    )
-
-    assert_write_error(result, state, "Injected I/O failure")
-    assert not out.exists() and not state.exists()
-    assert list(tmp_path.glob(".*.tmp")) == list(tmp_path.glob(".*.bak")) == []

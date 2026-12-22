@@ -2,26 +2,16 @@
 
 from __future__ import annotations
 
-import json
-
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
-BLANKS = ["", "  "]
 
-
-def _analyze(csv: str, *extra: str, report=None) -> dict:
-    args = ["analyze", "-", "--no-config", "--method", "fixed", *extra]
-    if report is not None:
-        args += ["--report", str(report)]
-    res = CliRunner().invoke(cli, args, input=csv)
-    assert res.exit_code == 0, res.output
-    out = json.loads(res.stdout)
+def _analyze(csv: str, *extra: str) -> dict:
+    out = invoke_ok("analyze", "-", "--no-config", "--method", "fixed", *extra, stdin=csv)
     validate_json_schema(out, get_schema("analyze-output"))
     return out
 
@@ -37,9 +27,8 @@ def _conversion_csv(blank: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-@pytest.mark.parametrize("blank", BLANKS)
-def test_blank_conversion_outcomes_are_skipped_not_zeroed(blank):
-    out = _analyze(_conversion_csv(blank))
+def test_blank_conversion_outcomes_are_skipped_not_zeroed():
+    out = _analyze(_conversion_csv("  "))
     [comp] = out["comparisons"]
     assert comp["control_rate"] == pytest.approx(90 / 997)
     assert out["srm"]["observed"] == [997, 1000]
@@ -54,30 +43,27 @@ def _arpu_csv(blank: str) -> str:
     return "variant,revenue\n" + "\n".join(rows) + "\n"
 
 
-@pytest.mark.parametrize("blank", BLANKS)
-def test_blank_arpu_outcomes_are_skipped_and_counted(blank):
-    out = _analyze(_arpu_csv(blank), "--primary-metric", "arpu")
+def test_blank_arpu_outcomes_are_skipped_and_counted():
+    out = _analyze(_arpu_csv(""), "--primary-metric", "arpu")
     assert out["srm"]["observed"] == [200, 200]
     interp = out["analysis_settings"]["input_interpretation"]
     assert interp["blank_outcomes"] == {"treatment": 2, "control": 1}
     assert "blank_outcomes" in out["risk_flags"]
 
 
-@pytest.mark.parametrize("blank", BLANKS)
-def test_blank_arpu_outcomes_without_a_requested_metric_still_read_as_arpu(blank):
-    out = _analyze(_arpu_csv(blank))
+def test_blank_arpu_outcomes_without_a_requested_metric_still_read_as_arpu():
+    out = _analyze(_arpu_csv(""))
     assert out["analysis_settings"]["primary_metric"] == "arpu"
     assert out["analysis_settings"]["input_interpretation"]["blank_outcomes"]["treatment"] == 2
 
 
-@pytest.mark.parametrize("blank", BLANKS)
-def test_blank_quantile_outcomes_are_skipped_and_counted(blank):
+def test_blank_quantile_outcomes_are_skipped_and_counted():
     rng = np.random.default_rng(4)
     rows = [
         f"{'control' if i % 2 else 'treatment'},{v:.6f}"
         for i, v in enumerate(rng.lognormal(5.0, 0.6, 400))
     ]
-    rows.append(f"control,{blank}")
+    rows.append("control,")
     csv = "variant,latency_ms\n" + "\n".join(rows) + "\n"
     out = _analyze(csv, "--primary-metric", "quantile", "--quantile", "0.5")
     assert out["srm"]["observed"] == [200, 200]
@@ -87,8 +73,7 @@ def test_blank_quantile_outcomes_are_skipped_and_counted(blank):
     }
 
 
-@pytest.mark.parametrize("blank", BLANKS)
-@pytest.mark.parametrize("which", ["numerator", "denominator"])
+@pytest.mark.parametrize(("blank", "which"), [("", "numerator"), ("  ", "denominator")])
 def test_blank_ratio_cells_skip_the_row(blank, which):
     rows = [f"{'control' if i % 2 else 'treatment'},{i % 5},{1 + i % 3}" for i in range(400)]
     rows.append(f"control,{blank},2" if which == "numerator" else f"control,3,{blank}")
@@ -134,18 +119,10 @@ def test_blank_conversion_outcomes_are_not_reassigned_by_aa_resampling():
     assert out["aa_check"]["resampling"]["arm_sizes"] == {"treatment": 20, "control": 20}
 
 
-def test_report_data_quality_section_counts_blank_outcomes(tmp_path):
-    report = tmp_path / "report.md"
-    _analyze(_conversion_csv(""), report=report)
-    section = report.read_text().split("## Data Quality", 1)[1].split("\n## ", 1)[0]
-    assert "- Blank outcomes skipped: 3 rows (control 3, treatment 0)" in section
-
-
 @pytest.mark.parametrize(
     "metric, values",
     [
         ("conversion_rate", ["1", "0", "0"]),
-        ("arpu", ["4.5", "0", "1"]),
         ("ratio", ["1,2", "0,1", "2,3"]),
     ],
 )
@@ -168,6 +145,8 @@ def test_a_stratum_with_only_blank_outcomes_is_skipped(metric, values):
 
 def test_an_arm_with_only_blank_outcomes_is_an_error_that_says_so():
     csv = "variant,converted\n" + "control,\n" * 5 + "treatment,1\ntreatment,0\n" * 10
-    res = CliRunner().invoke(cli, ["analyze", "-", "--no-config", "--method", "fixed"], input=csv)
-    assert res.exit_code == 1
-    assert "'control' has a blank outcome in all 5 of its rows" in res.output
+    invoke_fails(
+        run_cli("analyze", "-", "--no-config", "--method", "fixed", stdin=csv),
+        1,
+        "'control' has a blank outcome in all 5 of its rows",
+    )

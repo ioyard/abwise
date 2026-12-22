@@ -8,35 +8,27 @@ stays well defined.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
-
-from abwise.cli import cli
+from conftest import invoke_ok
 
 
 def _analyze(tmp_path: Path, rows: Sequence[tuple[str, float]], *extra: str) -> dict:
     csv = tmp_path / "s.csv"
     csv.write_text("variant,revenue\n" + "".join(f"{v},{r}\n" for v, r in rows))
-    result = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(csv),
-            "--method",
-            "bayesian",
-            "--primary-metric",
-            "arpu",
-            "--recommend",
-            "--no-config",
-            *extra,
-        ],
+    return invoke_ok(
+        "analyze",
+        csv,
+        "--method",
+        "bayesian",
+        "--primary-metric",
+        "arpu",
+        "--recommend",
+        "--no-config",
+        *extra,
     )
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
 
 
 ISSUE_ROWS = [("c", 1000), ("c", 1002), ("t", 1020), ("t", 1022)]

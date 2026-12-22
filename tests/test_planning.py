@@ -100,13 +100,14 @@ def test_bayesian_duration_does_not_stop_on_a_day_under_target():
     assert plan.estimated_days == 5.0
     assert d["assurance_at_selected_day"] - 3 * d["assurance_mc_se"] >= 0.8
 
-    def test_bayesian_simulation_size_over_the_memory_limit_is_refused(self):
-        for plan in (
-            lambda: bayesian_duration_conversion(0.05, 0.1, 1000, sims=10_001),
-            lambda: bayesian_duration_arpu(50.0, 0.05, 1000, baseline_sd=20.0, sims=10_001),
-        ):
-            with self.assertRaisesRegex(ValueError, r"20,002,000 .* limit of 20,000,000"):
-                plan()
+
+def test_bayesian_simulation_size_over_the_memory_limit_is_refused():
+    for plan in (
+        lambda: bayesian_duration_conversion(0.05, 0.1, 1000, sims=10_001),
+        lambda: bayesian_duration_arpu(50.0, 0.05, 1000, baseline_sd=20.0, sims=10_001),
+    ):
+        with pytest.raises(ValueError, match=r"20,002,000 .* limit of 20,000,000"):
+            plan()
 
 
 if __name__ == "__main__":

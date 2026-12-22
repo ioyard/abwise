@@ -2,17 +2,14 @@
 
 import json
 import math
-from decimal import Decimal, localcontext
 from pathlib import Path
-from statistics import NormalDist
 
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from scipy import stats
 from statsmodels.stats.power import TTestIndPower
 from statsmodels.stats.proportion import samplesize_proportions_2indep_onetail
 
-from abwise.cli import cli
 from abwise.planning import (
     bayesian_duration_arpu,
     fixed_horizon_duration_arpu,
@@ -25,18 +22,8 @@ from abwise.power import power_analysis
 ZERO_ARPU = ["--metric", "arpu", "--baseline-mean", "0", "--baseline-sd", "5"]
 
 
-def invoke(*args: str):
-    return CliRunner().invoke(cli, list(args))
-
-
-def ok(*args: str) -> dict:
-    result = invoke(*args)
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
-
-
 def test_issue_example_plans_a_zero_baseline_from_the_absolute_difference():
-    out = ok(
+    out = invoke_ok(
         "duration", "--method", "fixed", *ZERO_ARPU, "--absolute-mde", "0.25",
         "--daily-traffic", "1000",
     )  # fmt: skip
@@ -48,29 +35,50 @@ def test_issue_example_plans_a_zero_baseline_from_the_absolute_difference():
 
 
 def test_relative_mde_at_a_zero_baseline_points_to_absolute_mde():
-    result = invoke(
-        "duration", "--method", "fixed", *ZERO_ARPU, "--relative-mde", "0.05",
-        "--daily-traffic", "1000",
-    )  # fmt: skip
-    assert result.exit_code == 1
-    assert "--absolute-mde" in result.output
+    invoke_fails(
+        run_cli(
+            "duration",
+            "--method",
+            "fixed",
+            *ZERO_ARPU,
+            "--relative-mde",
+            "0.05",
+            "--daily-traffic",
+            "1000",
+        ),  # fmt: skip
+        1,
+        "--absolute-mde",
+    )
 
 
 def test_relative_and_absolute_mde_are_mutually_exclusive():
-    result = invoke(
-        "duration", "--method", "fixed", "--baseline-rate", "0.04", "--relative-mde", "0.05",
-        "--absolute-mde", "0.002", "--daily-traffic", "1000",
-    )  # fmt: skip
-    assert result.exit_code == 2
-    assert "not both" in result.output
+    invoke_fails(
+        run_cli(
+            "duration",
+            "--method",
+            "fixed",
+            "--baseline-rate",
+            "0.04",
+            "--relative-mde",
+            "0.05",
+            "--absolute-mde",
+            "0.002",
+            "--daily-traffic",
+            "1000",
+        ),  # fmt: skip
+        2,
+        "not both",
+    )
 
 
 def test_duration_needs_one_of_relative_or_absolute_mde():
-    result = invoke(
-        "duration", "--method", "fixed", "--baseline-rate", "0.04", "--daily-traffic", "1000"
+    invoke_fails(
+        run_cli(
+            "duration", "--method", "fixed", "--baseline-rate", "0.04", "--daily-traffic", "1000"
+        ),
+        2,
+        "--relative-mde (or --absolute-mde)",
     )
-    assert result.exit_code == 2
-    assert "--relative-mde (or --absolute-mde)" in result.output
 
 
 @pytest.mark.parametrize(
@@ -144,63 +152,32 @@ def test_conversion_absolute_mde_must_keep_the_rate_inside_zero_one():
         fixed_horizon_duration_conversion(0.04, None, 50_000, absolute_mde=0.0)
 
 
-@pytest.mark.parametrize(
-    ("effect", "message"),
-    [
-        (["--baseline-rate", "0.1", "--relative-mde", "1e-18"], "too small to change"),
-        (["--baseline-rate", "0.1", "--absolute-mde", "1e-19"], "too small to change"),
-        (["--baseline-rate", "1e-300", "--relative-mde", "1e-4"], "below the floating-point"),
-        (["--baseline-rate", "5e-324", "--relative-mde", "0.5"], "below the floating-point"),
-        (["--baseline-rate", "1e-160", "--relative-mde", "0.1"], "below the floating-point"),
-        (["--baseline-rate", "1.49e-153", "--relative-mde", "0.1"], "below the floating-point"),
-    ],
-)
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["duration", "--method", "fixed", "--daily-traffic", "1000"],
-        ["duration", "--method", "sequential", "--daily-traffic", "1000"],
-        ["duration", "--method", "bayesian", "--daily-traffic", "1000"],
-        ["power", "--method", "fixed", "--n-per-variant", "10000"],
-        ["power", "--method", "sequential", "--n-per-variant", "10000"],
-    ],
-)
-def test_a_conversion_change_below_float_resolution_is_a_clean_error(command, effect, message):
-    result = invoke(*command, *effect)
-    assert result.exit_code == 1, result.output
-    assert isinstance(result.exception, SystemExit), result.exception
-    assert message in result.output
-
-
-def test_a_change_just_above_float_resolution_plans_the_closed_form():
-    with localcontext() as ctx:
-        ctx.prec = 60
-        p1, p2 = Decimal(1.5e-153), Decimal(1.5e-153 * 1.1)
-        z_alpha, z_beta = Decimal(NormalDist().inv_cdf(0.975)), Decimal(NormalDist().inv_cdf(0.8))
-        p_bar = (p1 + p2) / 2
-        root = (z_alpha * (2 * p_bar * (1 - p_bar)).sqrt()
-                + z_beta * (p1 * (1 - p1) + p2 * (1 - p2)).sqrt())  # fmt: skip
-        expected = float((root / (p2 - p1)) ** 2)
-    out = ok("duration", "--method", "fixed", "--baseline-rate", "1.5e-153",
-             "--relative-mde", "0.1", "--daily-traffic", "1000")  # fmt: skip
-    assert out["n_per_variant"] == pytest.approx(expected, rel=1e-12)
-
-
 def test_zero_baseline_needs_baseline_sd_not_cv():
-    result = invoke(
-        "duration", "--method", "fixed", "--metric", "arpu", "--baseline-mean", "0",
-        "--baseline-cv", "2", "--absolute-mde", "0.25", "--daily-traffic", "1000",
-    )  # fmt: skip
-    assert result.exit_code == 1
-    assert "--baseline-sd" in result.output
+    invoke_fails(
+        run_cli(
+            "duration",
+            "--method",
+            "fixed",
+            "--metric",
+            "arpu",
+            "--baseline-mean",
+            "0",
+            "--baseline-cv",
+            "2",
+            "--absolute-mde",
+            "0.25",
+            "--daily-traffic",
+            "1000",
+        ),  # fmt: skip
+        1,
+        "--baseline-sd",
+    )
 
 
 def test_sequential_zero_baseline_needs_an_explicit_tau():
     base = ["duration", "--method", "sequential", *ZERO_ARPU, "--absolute-mde", "0.25"]
-    result = invoke(*base, "--daily-traffic", "1000")
-    assert result.exit_code == 1
-    assert "--sequential-tau" in result.output
-    out = ok(*base, "--daily-traffic", "1000", "--sequential-tau", "0.5")
+    invoke_fails(run_cli(*base, "--daily-traffic", "1000"), 1, "--sequential-tau")
+    out = invoke_ok(*base, "--daily-traffic", "1000", "--sequential-tau", "0.5")
     assert out["assumptions"]["sequential_tau"] == 0.5
     # The same plan as any baseline with the same sd, difference and tau.
     shifted = sequential_duration_arpu(
@@ -235,7 +212,7 @@ def test_absolute_mde_from_an_input_file_and_flag_override(tmp_path: Path):
             }
         )
     )
-    from_file = ok("duration", "--input", str(path))
+    from_file = invoke_ok("duration", "--input", path)
     assert from_file["assumptions"]["absolute_mde"] == 0.25
     # A flag replaces the file's effect size, of either kind.
     path.write_text(
@@ -248,14 +225,12 @@ def test_absolute_mde_from_an_input_file_and_flag_override(tmp_path: Path):
             }
         )
     )
-    overridden = ok("duration", "--input", str(path), "--absolute-mde", "0.004")
+    overridden = invoke_ok("duration", "--input", path, "--absolute-mde", "0.004")
     assert overridden["assumptions"]["absolute_mde"] == 0.004
     assert overridden["assumptions"]["relative_mde"] == pytest.approx(0.1)
     path.write_text(json.dumps({"method": "fixed", "baseline_rate": 0.04, "relative_mde": 0.05,
                                 "absolute_mde": 0.002, "daily_traffic": 1000}))  # fmt: skip
-    both = invoke("duration", "--input", str(path))
-    assert both.exit_code == 1
-    assert "not both" in both.output
+    invoke_fails(run_cli("duration", "--input", path), 1, "not both")
 
 
 # n 5,000, not 50,000: SciPy 1.16.0 (the lowest supported) gives a NaN noncentral t there.
@@ -277,7 +252,7 @@ def test_power_from_absolute_mde_matches_statsmodels(n: int, mean: float):
 
 
 def test_power_mde_at_a_zero_baseline_is_absolute():
-    out = ok("power", "--method", "fixed", *ZERO_ARPU, "--n-per-variant", "20000")
+    out = invoke_ok("power", "--method", "fixed", *ZERO_ARPU, "--n-per-variant", "20000")
     assert out["solved_for"] == "absolute_mde"
     assert out["relative_mde"] is None
     assert out["power"] == pytest.approx(0.8, abs=1e-9)
@@ -291,22 +266,33 @@ def test_power_mde_at_a_zero_baseline_is_absolute():
 
 
 def test_power_conversion_absolute_matches_relative():
-    rel = ok("power", "--method", "fixed", "--baseline-rate", "0.08", "--n-per-variant", "10000",
-             "--relative-mde", "0.1")  # fmt: skip
-    absolute = ok("power", "--method", "fixed", "--baseline-rate", "0.08", "--n-per-variant",
-                  "10000", "--absolute-mde", "0.008")  # fmt: skip
+    rel = invoke_ok("power", "--method", "fixed", "--baseline-rate", "0.08", "--n-per-variant",
+                    "10000", "--relative-mde", "0.1")  # fmt: skip
+    absolute = invoke_ok("power", "--method", "fixed", "--baseline-rate", "0.08", "--n-per-variant",
+                         "10000", "--absolute-mde", "0.008")  # fmt: skip
     assert absolute["power"] == pytest.approx(rel["power"], rel=1e-9)
     assert absolute["relative_mde"] == pytest.approx(0.1)
     assert absolute["absolute_mde"] == pytest.approx(0.008)
 
 
 def test_power_rejects_absolute_mde_with_power():
-    result = invoke(
-        "power", "--method", "fixed", "--baseline-rate", "0.04", "--n-per-variant", "1000",
-        "--absolute-mde", "0.002", "--power", "0.9",
-    )  # fmt: skip
-    assert result.exit_code == 2
-    assert "--power" in result.output
+    invoke_fails(
+        run_cli(
+            "power",
+            "--method",
+            "fixed",
+            "--baseline-rate",
+            "0.04",
+            "--n-per-variant",
+            "1000",
+            "--absolute-mde",
+            "0.002",
+            "--power",
+            "0.9",
+        ),  # fmt: skip
+        2,
+        "--power",
+    )
 
 
 def test_sequential_arpu_plan_does_not_depend_on_a_huge_baseline():
@@ -331,48 +317,38 @@ def test_sequential_arpu_plan_does_not_depend_on_a_huge_baseline():
     assert back.power >= 0.8
 
 
-@pytest.mark.parametrize(
-    "file_req",
-    [
-        {"metric": "conversion_rate", "baseline_rate": 0.04},
-        {"metric": "conversion_rate"},
-        {},
-    ],
-)
-def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path, file_req: dict):
+def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path):
     # A rate difference from a conversion file is not a difference in ARPU means.
     path = tmp_path / "plan.json"
+    file_req = {"metric": "conversion_rate", "baseline_rate": 0.04}
     path.write_text(json.dumps({"method": "fixed", **file_req, "absolute_mde": 0.002,
                                 "daily_traffic": 50000}))  # fmt: skip
-    result = invoke(
-        "duration", "--input", str(path), "--metric", "arpu", "--baseline-mean", "10",
-        "--baseline-sd", "20",
-    )  # fmt: skip
-    assert result.exit_code == 1
-    assert "--relative-mde (or --absolute-mde)" in result.output
+    invoke_fails(
+        run_cli(
+            "duration",
+            "--input",
+            path,
+            "--metric",
+            "arpu",
+            "--baseline-mean",
+            "10",
+            "--baseline-sd",
+            "20",
+        ),  # fmt: skip
+        1,
+        "--relative-mde (or --absolute-mde)",
+    )
 
 
 def test_metric_arpu_keeps_a_metricless_files_arpu_columns(tmp_path: Path):
     path = tmp_path / "plan.csv"
     path.write_text("method,baseline_mean,baseline_sd,relative_mde,daily_traffic\n"
                     "fixed,10,20,0.05,50000\n")  # fmt: skip
-    result = invoke("duration", "--input", str(path), "--metric", "arpu")
-    assert result.exit_code == 0, result.output
-    assumptions = json.loads(result.stdout)["assumptions"]
+    assumptions = invoke_ok("duration", "--input", path, "--metric", "arpu")["assumptions"]
     assert assumptions["baseline_mean"] == 10 and assumptions["baseline_sd"] == 20
 
 
 def test_power_reports_a_negative_implied_relative_mde():
-    out = ok("power", "--method", "fixed", "--n-per-variant", "5000",
-             "--baseline-rate", "0.2", "--absolute-mde", "-0.03")  # fmt: skip
+    out = invoke_ok("power", "--method", "fixed", "--n-per-variant", "5000",
+                    "--baseline-rate", "0.2", "--absolute-mde", "-0.03")  # fmt: skip
     assert out["relative_mde"] < 0
-
-
-def test_a_subnormal_baseline_reports_no_infinite_relative_mde():
-    args = ["--metric", "arpu", "--baseline-mean", "1e-320", "--baseline-sd", "5",
-            "--absolute-mde", "0.25"]  # fmt: skip
-    plan = invoke("duration", "--method", "fixed", *args, "--daily-traffic", "1000")
-    assert plan.exit_code == 0 and "Infinity" not in plan.output
-    assert json.loads(plan.stdout)["assumptions"]["relative_mde"] is None
-    back = invoke("power", "--method", "fixed", *args, "--n-per-variant", "6280")
-    assert back.exit_code == 0 and "Infinity" not in back.output

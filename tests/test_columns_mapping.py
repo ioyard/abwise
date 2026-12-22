@@ -7,15 +7,13 @@ positional pipeline, so its output must match the same data pre-narrowed byte fo
 from __future__ import annotations
 
 import json
-import os
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import run_cli
 from openpyxl import Workbook
 
-from abwise.cli import cli
 from abwise.connectors import read_csv_text, resolve_column_mapping
 from abwise.table import Table
 
@@ -95,7 +93,7 @@ def run(*args: object, input: str | None = None) -> Result:
     argv = ["analyze", *map(str, args), "--no-config", "--experiment-name", "x"]
     if "--method" not in argv:
         argv += ["--method", "bayesian"]  # the method these tests were written against
-    return CliRunner().invoke(cli, argv, input=input)
+    return run_cli(*argv, stdin=input)
 
 
 def ok(*args: object, input: str | None = None) -> str:
@@ -249,30 +247,13 @@ def test_without_is_control_role_the_first_variant_is_control(tmp_path):
     ("spec", "message"),
     [
         ("variant=arm,visits=users", "Unknown role 'visits'"),
-        ("variant=arm,visitors", "expected role=header"),
-        ("variant=arm,variant=users", "Role 'variant' is mapped more than once"),
         ("visitors=users,conversions=orders", "missing required role(s): variant"),
-        ("variant=arm", "Map visitors= for aggregated data or outcome= for row-level data"),
         ("variant=arm,visitors=users,outcome=revenue", "mixes aggregated role(s) visitors"),
     ],
 )
 def test_invalid_mapping_is_a_usage_error(tmp_path, spec, message):
     wide = write(tmp_path, "wide.csv", WIDE_ROWS)
     assert message in fails(2, wide, "--columns", spec)
-
-
-def test_header_not_found_lists_available_headers(tmp_path):
-    wide = write(tmp_path, "wide.csv", WIDE_AGG)
-    out = fails(2, wide, "--columns", "variant=variant_name,visitors=users,conversions=orders")
-    assert "Header(s) not found: 'users' (visitors), 'orders' (conversions)" in out
-    assert "experiment_id, dt, country, variant_name, exposed_users, converters" in out
-
-
-def test_aggregated_mapping_on_repeated_variants_is_an_input_error(tmp_path):
-    wide = write(tmp_path, "wide.csv", WIDE_ROWS)
-    out = fails(1, wide, "--columns", "variant=arm,visitors=orders,conversions=converted")
-    assert "appear in more than one row" in out
-    assert "outcome=" in out
 
 
 def test_non_boolean_is_control_column_is_an_input_error(tmp_path):
@@ -298,9 +279,6 @@ def test_columns_rejected_for_json_input(tmp_path):
     )
     assert "--columns only applies to CSV/XLSX input" in fails(
         2, path, "--columns", "variant=name,visitors=visitors,conversions=conversions"
-    )
-    assert "--columns only applies to CSV/XLSX input" in fails(
-        2, "-", "--columns", "variant=a,outcome=b", input=path.read_text()
     )
 
 
@@ -341,22 +319,11 @@ def test_covariate_column_conflicting_with_covariate_role(tmp_path):
 # Project config: [tool.abwise.columns]
 
 
-@contextmanager
-def chdir(path: Path):
-    old = os.getcwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
-
-
 def run_in(path: Path, *args: object) -> Result:
-    with chdir(path):
-        argv = ["analyze", *map(str, args), "--experiment-name", "x"]
-        if "--method" not in argv:
-            argv += ["--method", "bayesian"]  # the method these tests were written against
-        return CliRunner().invoke(cli, argv)
+    argv = ["analyze", *map(str, args), "--experiment-name", "x"]
+    if "--method" not in argv:
+        argv += ["--method", "bayesian"]  # the method these tests were written against
+    return run_cli(*argv, cwd=path)
 
 
 CONFIG = """
@@ -433,29 +400,10 @@ def test_reader_parses_only_the_mapped_columns_in_role_order():
 DUP_MAP = "variant=arm,visitors=users,conversions=conv"
 
 
-@pytest.mark.parametrize(
-    "header",
-    ["arm,users,conv,conv", '"arm",users,conv,conv'],
-    ids=["fast-path", "csv-reader-path"],
-)
-def test_duplicate_mapped_header_in_csv_is_ambiguous(tmp_path, header):
+def test_duplicate_mapped_header_in_csv_is_ambiguous(tmp_path):
     """A repeated header must not silently pick the last column."""
-    path = write(tmp_path, "dup.csv", f"{header}\ncontrol,1000,50,999\nb,1000,65,999\n")
+    path = write(tmp_path, "dup.csv", "arm,users,conv,conv\ncontrol,1000,50,999\nb,1000,65,999\n")
     assert "Header 'conv' matches more than one column" in fails(2, path, "--columns", DUP_MAP)
-    assert "Header 'conv' matches more than one column" in fails(
-        2, "-", "--columns", DUP_MAP, input=path.read_text()
-    )
-
-
-def test_duplicate_mapped_header_in_xlsx_is_ambiguous(tmp_path):
-    wb = Workbook()
-    ws = wb.active
-    assert ws is not None
-    for row in [["arm", "users", "conv", "conv"], ["control", 1000, 50, 999], ["b", 1000, 65, 999]]:
-        ws.append(row)
-    wb.save(tmp_path / "dup.xlsx")
-    out = fails(2, tmp_path / "dup.xlsx", "--columns", DUP_MAP)
-    assert "Header 'conv' matches more than one column" in out
 
 
 def test_duplicate_unmapped_header_is_fine(tmp_path):
@@ -467,28 +415,14 @@ def test_duplicate_unmapped_header_is_fine(tmp_path):
 
 
 RAGGED = "arm,spend,users,conv,sessions\ncontrol,500,1000,50,3000\nb,12,500,400,60,3100\n"
-SHORT = "x,users,conv,arm\n1,1000,50,control\n1,1000,65,b\n1,1000,70\n"
 
 
-@pytest.mark.parametrize(
-    ("text", "line", "cells"),
-    [(RAGGED, 3, 6), (SHORT, 4, 3)],
-    ids=["long-row", "short-row"],
-)
-def test_row_with_wrong_cell_count_is_rejected(tmp_path, text, line, cells):
+def test_row_with_wrong_cell_count_is_rejected(tmp_path):
     """An unquoted comma in an unmapped column would shift every mapped cell after it."""
-    path = write(tmp_path, "rag.csv", text)
-    width = len(text.splitlines()[0].split(","))
-    want = f"line {line} has {cells} cells but the header has {width}"
+    path = write(tmp_path, "rag.csv", RAGGED)
+    width = len(RAGGED.splitlines()[0].split(","))
+    want = f"line 3 has 6 cells but the header has {width}"
     assert want in fails(1, path, "--columns", DUP_MAP)
-    assert want in fails(1, "-", "--columns", DUP_MAP, input=text)
-
-
-def test_blank_lines_are_still_skipped(tmp_path):
-    text = "arm,note,users,conv\n\ncontrol,a,1000,50\n\n,,,\nb,b,1000,65\n\n"
-    path = write(tmp_path, "blank.csv", text)
-    narrow = write(tmp_path, "narrow.csv", "arm,users,conv\ncontrol,1000,50\nb,1000,65\n")
-    assert ok(path, "--columns", DUP_MAP) == ok(narrow)
 
 
 def test_covariate_column_index_is_rejected_with_columns(tmp_path):

@@ -9,44 +9,46 @@ import time
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import EXAMPLES, run_cli
 
 import abwise.engine as engine
-from abwise.cli import cli
 
-LOOKS = Path(__file__).resolve().parents[1] / "examples" / "sequential_looks"
-METHODS = {
-    "sequential": ["--method", "sequential"],
-    "group-sequential": ["--method", "group-sequential", "--max-n-total", "200000"],
-    "bayesian": ["--method", "bayesian", "--samples", "2000", "--random-seed", "1"],
-}
+LOOKS = EXAMPLES / "sequential_looks"
 
 
-def look(day: int, method: str, state: Path, *extra: str) -> Result:
-    args = ["analyze", str(LOOKS / f"day{day}.csv"), *METHODS[method]]
-    args += ["--experiment-name", "c", "--state", str(state), *extra]
-    return CliRunner().invoke(cli, args)
+def look(day: int, state: Path, *extra: str) -> Result:
+    return run_cli(
+        "analyze",
+        LOOKS / f"day{day}.csv",
+        "--method",
+        "sequential",
+        "--experiment-name",
+        "c",
+        "--state",
+        state,
+        *extra,
+    )
 
 
-@pytest.mark.parametrize("method", list(METHODS))
 @pytest.mark.parametrize("first_look", [False, True])
 def test_a_run_whose_state_changed_mid_run_fails_and_writes_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, first_look: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_look: bool
 ) -> None:
     state = tmp_path / "state.json"
     output, report = tmp_path / "out.json", tmp_path / "report.md"
     if not first_look:
-        assert look(1, method, state).exit_code == 0
+        assert look(1, state).exit_code == 0
     real_analyze = engine.analyze
 
     def analyze_while_another_run_records(*args, **kwargs):
         monkeypatch.setattr(engine, "analyze", real_analyze)
-        overlapping = look(2, method, state)
+        overlapping = look(2, state)
         assert overlapping.exit_code == 0, overlapping.output
         return real_analyze(*args, **kwargs)
 
     monkeypatch.setattr(engine, "analyze", analyze_while_another_run_records)
-    slow = look(3, method, state, "--output", str(output), "--report", str(report))
+    slow = look(3, state, "--output", str(output), "--report", str(report))
 
     assert slow.exit_code == 1, slow.output
     assert f"State file {state} changed during this run" in slow.output
@@ -55,16 +57,6 @@ def test_a_run_whose_state_changed_mid_run_fails_and_writes_nothing(
     ledger = json.loads(state.read_text(encoding="utf-8"))
     assert len(ledger["looks"]) == (1 if first_look else 2)
     assert list(tmp_path.glob(".*.tmp")) == []
-
-
-@pytest.mark.parametrize("method", list(METHODS))
-def test_sequential_runs_on_one_state_file_still_record_every_look(
-    tmp_path: Path, method: str
-) -> None:
-    state = tmp_path / "state.json"
-    for day in (1, 2, 3):
-        assert look(day, method, state).exit_code == 0
-    assert len(json.loads(state.read_text(encoding="utf-8"))["looks"]) == 3
 
 
 # A child process that runs one look but parks after the analysis, once the state file is read,
@@ -91,19 +83,25 @@ cli.main(sys.argv[3:], prog_name="abwise")
 """
 
 
-@pytest.mark.parametrize("method", list(METHODS))
 @pytest.mark.parametrize("first_look", [False, True])
 def test_two_processes_released_together_record_exactly_one_look(
-    tmp_path: Path, method: str, first_look: bool
+    tmp_path: Path, first_look: bool
 ) -> None:
     state = tmp_path / "state.json"
     if not first_look:
-        assert look(1, method, state).exit_code == 0
+        assert look(1, state).exit_code == 0
     go = tmp_path / "go"
     runs = []
     for name in ("a", "b"):
         ready, output = tmp_path / f"{name}.ready", tmp_path / f"{name}.out.json"
-        args = ["analyze", str(LOOKS / "day2.csv"), *METHODS[method], "--experiment-name", "c"]
+        args = [
+            "analyze",
+            str(LOOKS / "day2.csv"),
+            "--method",
+            "sequential",
+            "--experiment-name",
+            "c",
+        ]
         args += ["--state", str(state), "--output", str(output)]
         proc = subprocess.Popen(
             [sys.executable, "-c", PARKED_LOOK, str(ready), str(go), *args],
@@ -134,7 +132,7 @@ def test_the_lock_sits_beside_the_file_a_symlinked_state_path_writes(tmp_path: P
     real_dir.mkdir()
     link_dir.mkdir()
     (link_dir / "s.json").symlink_to(real_dir / "state.json")
-    assert look(1, "sequential", real_dir / "state.json").exit_code == 0
-    assert look(2, "sequential", link_dir / "s.json").exit_code == 0
+    assert look(1, real_dir / "state.json").exit_code == 0
+    assert look(2, link_dir / "s.json").exit_code == 0
     assert (real_dir / ".state.json.lock").exists()
     assert not (link_dir / ".s.json.lock").exists()

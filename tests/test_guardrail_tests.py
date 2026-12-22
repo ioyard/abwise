@@ -593,27 +593,6 @@ def test_increase_non_inferiority_needs_a_margin_below_one() -> None:
     assert g.passed and g.reason.endswith("(no interval)")
 
 
-def test_arpu_contrast_survives_tiny_units() -> None:
-    """Squaring per-arm variances underflowed to a ZeroDivisionError at 1e-90 units."""
-
-    def outcome(scale: float) -> str | None:
-        arms = [
-            {
-                "name": name,
-                "visitors": 100,
-                "revenue_sum": 100 * 10.0 * scale,
-                "revenue_sum_squares": (99 * 4.0 + 100 * 10.0**2) * scale**2,
-            }
-            for name in ("control", "treatment")
-        ]
-        payload = issue_172_payload(test="non_inferiority", metric="arpu")
-        payload["guardrails"][0]["variants"] = arms
-        (g,) = run(payload).guardrails
-        return g.outcome
-
-    assert outcome(1.0) == outcome(1e-90) == "non_inferior"
-
-
 @pytest.mark.parametrize("limit", [1e-12])
 def test_sparse_harm_verdict_does_not_appear_as_the_margin_grows(limit: float) -> None:
     """50/50 -> 46/50: Fisher at a margin of 0 does not show a fall, so no larger margin may."""

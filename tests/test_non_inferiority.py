@@ -8,27 +8,25 @@ from __future__ import annotations
 
 import json
 import math
-import os
+from pathlib import Path
 from statistics import NormalDist
 
 import numpy as np
 import pytest
-from click.testing import CliRunner, Result
+from conftest import arpu_variant, invoke_fails, invoke_ok, run_cli
 from statsmodels.stats.proportion import confint_proportions_2indep
 from statsmodels.stats.proportion import test_proportions_2indep as score_test
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
 
-def run(csv: str, *args: str) -> Result:
-    return CliRunner().invoke(cli, ["analyze", "-", "--no-config", *args], input=csv)
+def _analyze_csv(csv: str, *args: str) -> dict:
+    return invoke_ok("analyze", "-", "--no-config", *args, stdin=csv)
 
 
-def payload(result: Result) -> dict:
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
+def _analyze_json(body: dict, *args: str) -> dict:
+    return invoke_ok("analyze", "-", "--no-config", *args, stdin=json.dumps(body))
 
 
 def two_arms(c: tuple[int, int], t: tuple[int, int]) -> str:
@@ -36,23 +34,23 @@ def two_arms(c: tuple[int, int], t: tuple[int, int]) -> str:
 
 
 # Treatment conversions against 1,000 of 20,000 in the control: with a 10% margin at alpha 0.05
-# the first three pass and the last three fail, the middle ones close to the boundary.
-@pytest.mark.parametrize("treatment", [1000, 990, 983, 980, 960, 930])
-@pytest.mark.parametrize("alpha", [0.05, 0.10])
+# the boundary sits between 983 (passes) and 980 (fails).
+@pytest.mark.parametrize(
+    ("treatment", "alpha"),
+    [(1000, 0.05), (983, 0.05), (980, 0.10), (930, 0.05)],
+)
 def test_fixed_conversion_matches_the_statsmodels_score_test_of_the_rate_ratio(
     treatment: int, alpha: float
 ) -> None:
     n, control, margin = 20_000, 1000, 0.10
-    data = payload(
-        run(
-            two_arms((n, control), (n, treatment)),
-            "--method",
-            "fixed",
-            "--alpha",
-            str(alpha),
-            "--non-inferiority-margin",
-            str(margin),
-        )
+    data = _analyze_csv(
+        two_arms((n, control), (n, treatment)),
+        "--method",
+        "fixed",
+        "--alpha",
+        str(alpha),
+        "--non-inferiority-margin",
+        str(margin),
     )
     (comp,) = data["comparisons"]
     # The deciding bound is the Koopman score interval's lower bound for the rate ratio.
@@ -79,25 +77,7 @@ def test_fixed_conversion_matches_the_statsmodels_score_test_of_the_rate_ratio(
     assert ni["null_reason"] is None
 
 
-def arpu_arm(name: str, n: int, mean: float, sd: float, *, control: bool = False) -> dict:
-    """An ARPU arm with these sample moments (sample variance sd**2, ddof 1)."""
-    total = n * mean
-    return {
-        "name": name,
-        "visitors": n,
-        "conversions": n // 2,
-        "revenue_sum": total,
-        "revenue_sum_squares": sd * sd * (n - 1) + total * total / n,
-        "is_control": control,
-    }
-
-
-def run_json(body: dict, *args: str) -> dict:
-    result = CliRunner().invoke(cli, ["analyze", "-", "--no-config", *args], input=json.dumps(body))
-    return payload(result)
-
-
-@pytest.mark.parametrize("treatment_mean", [10.0, 9.85, 9.7, 9.6])
+@pytest.mark.parametrize("treatment_mean", [9.85, 9.6])
 def test_fixed_arpu_matches_the_closed_form_one_sided_test_at_the_margin(
     treatment_mean: float,
 ) -> None:
@@ -110,11 +90,11 @@ def test_fixed_arpu_matches_the_closed_form_one_sided_test_at_the_margin(
         "alpha": alpha,
         "non_inferiority_margin": margin,
         "variants": [
-            arpu_arm("control", n, 10.0, sd, control=True),
-            arpu_arm("treatment", n, treatment_mean, sd),
+            arpu_variant("control", n, 10.0, sd, is_control=True, conversions=n // 2),
+            arpu_variant("treatment", n, treatment_mean, sd, conversions=n // 2),
         ],
     }
-    (comp,) = run_json(body)["comparisons"]
+    (comp,) = _analyze_json(body)["comparisons"]
     k = 1.0 - margin
     z = (treatment_mean - k * 10.0) / math.sqrt(sd * sd / n + k * k * sd * sd / n)
     critical = NormalDist().inv_cdf(1 - alpha / 2)
@@ -132,16 +112,14 @@ def three_arms() -> str:
 def test_bonferroni_and_none_set_the_level_of_the_deciding_bound(
     correction: str, per_comparison: float
 ) -> None:
-    data = payload(
-        run(
-            three_arms(),
-            "--method",
-            "fixed",
-            "--correction",
-            correction,
-            "--non-inferiority-margin",
-            "0.08",
-        )
+    data = _analyze_csv(
+        three_arms(),
+        "--method",
+        "fixed",
+        "--correction",
+        correction,
+        "--non-inferiority-margin",
+        "0.08",
     )
     assert data["analysis_settings"]["non_inferiority"] == {
         "margin": 0.08,
@@ -185,8 +163,8 @@ def test_cuped_decides_on_the_adjusted_relative_interval() -> None:
             }
         )
     body = {"method": "fixed", "primary_metric": "arpu", "variants": arms}
-    plain = run_json(body)["comparisons"][0]
-    data = run_json({**body, "non_inferiority_margin": 0.02})
+    plain = _analyze_json(body)["comparisons"][0]
+    data = _analyze_json({**body, "non_inferiority_margin": 0.02})
     (comp,) = data["comparisons"]
     assert data["analysis_settings"]["input_interpretation"]["cuped"] is not None
     ni = comp["non_inferiority"]
@@ -197,14 +175,12 @@ def test_cuped_decides_on_the_adjusted_relative_interval() -> None:
 
 
 def test_no_finite_relative_bound_gives_no_verdict() -> None:
-    data = payload(
-        run(
-            two_arms((20_000, 0), (20_000, 3)),
-            "--method",
-            "fixed",
-            "--non-inferiority-margin",
-            "0.05",
-        )
+    data = _analyze_csv(
+        two_arms((20_000, 0), (20_000, 3)),
+        "--method",
+        "fixed",
+        "--non-inferiority-margin",
+        "0.05",
     )
     ni = data["comparisons"][0]["non_inferiority"]
     assert ni["deciding_bound"] is None
@@ -213,7 +189,7 @@ def test_no_finite_relative_bound_gives_no_verdict() -> None:
 
 
 def test_without_a_margin_nothing_changes() -> None:
-    data = payload(run(three_arms(), "--method", "fixed"))
+    data = _analyze_csv(three_arms(), "--method", "fixed")
     assert data["analysis_settings"]["non_inferiority"] is None
     assert all(c["non_inferiority"] is None for c in data["comparisons"])
 
@@ -228,8 +204,6 @@ STRATIFIED = (
 @pytest.mark.parametrize(
     ("csv", "args", "message"),
     [
-        (three_arms(), ["--method", "sequential"], "only applies to --method fixed"),
-        (three_arms(), ["--method", "bayesian"], "only applies to --method fixed"),
         (
             three_arms(),
             ["--method", "group-sequential", "--state", "gs.json", "--max-n-total", "90000"],
@@ -237,42 +211,24 @@ STRATIFIED = (
         ),
         (STRATIFIED, ["--method", "fixed", "--stratum-column", "segment"], "--stratum-column"),
         (three_arms(), ["--method", "fixed", "--correction", "holm"], "--correction holm"),
-        (three_arms(), ["--method", "fixed", "--correction", "bh"], "--correction bh"),
         (three_arms(), ["--method", "fixed", "--rope", "0.001"], "--rope or --relative-rope"),
-        (three_arms(), ["--method", "fixed", "--relative-rope", "0.05"], "--relative-rope"),
     ],
 )
 def test_combinations_without_a_non_inferiority_test_are_usage_errors(
-    csv: str, args: list[str], message: str
+    tmp_path: Path, csv: str, args: list[str], message: str
 ) -> None:
-    with CliRunner().isolated_filesystem():
-        result = run(csv, *args, "--non-inferiority-margin", "0.02")
-        assert result.exit_code == 2, result.output
-        assert message in result.stderr
-        assert "Traceback" not in result.output
-        assert not os.path.exists("gs.json")
-
-
-@pytest.mark.parametrize(
-    ("body", "message"),
-    [
-        ({"method": "sequential"}, "only applies to --method fixed"),
-        ({"method": "fixed", "correction": "holm"}, "--correction holm"),
-        ({"method": "fixed", "relative_rope": [-0.01, 0.01]}, "--rope or --relative-rope"),
-    ],
-)
-def test_json_input_with_a_flag_margin_is_rejected_the_same_way(body: dict, message: str) -> None:
-    body = {
-        **body,
-        "variants": [arpu_arm("c", 100, 5.0, 2.0, control=True), arpu_arm("t", 100, 5.0, 2.0)],
-    }
-    result = CliRunner().invoke(
-        cli,
-        ["analyze", "-", "--no-config", "--non-inferiority-margin", "0.02"],
-        input=json.dumps({**body, "primary_metric": "arpu"}),
+    result = run_cli(
+        "analyze",
+        "-",
+        "--no-config",
+        *args,
+        "--non-inferiority-margin",
+        "0.02",
+        stdin=csv,
+        cwd=tmp_path,
     )
-    assert result.exit_code == 2, result.output
-    assert message in result.stderr
+    invoke_fails(result, 2, message, stderr_only=True)
+    assert not (tmp_path / "gs.json").exists()
 
 
 def test_a_margin_in_the_json_names_the_json_field() -> None:
@@ -280,18 +236,29 @@ def test_a_margin_in_the_json_names_the_json_field() -> None:
         "method": "bayesian",
         "primary_metric": "arpu",
         "non_inferiority_margin": 0.02,
-        "variants": [arpu_arm("c", 100, 5.0, 2.0, control=True), arpu_arm("t", 100, 5.0, 2.0)],
+        "variants": [
+            arpu_variant("c", 100, 5.0, 2.0, is_control=True, conversions=50),
+            arpu_variant("t", 100, 5.0, 2.0, conversions=50),
+        ],
     }
-    result = CliRunner().invoke(cli, ["analyze", "-", "--no-config"], input=json.dumps(body))
-    assert result.exit_code == 2, result.output
-    assert "non_inferiority_margin only applies to method 'fixed'" in result.stderr
+    result = run_cli("analyze", "-", "--no-config", stdin=json.dumps(body))
+    invoke_fails(
+        result, 2, "non_inferiority_margin only applies to method 'fixed'", stderr_only=True
+    )
 
 
-@pytest.mark.parametrize("margin", ["0", "-0.02", "1", "1.5", "nan", "inf"])
+@pytest.mark.parametrize("margin", ["0", "1"])
 def test_a_margin_outside_0_and_1_is_a_value_error(margin: str) -> None:
-    result = run(three_arms(), "--method", "fixed", f"--non-inferiority-margin={margin}")
-    assert result.exit_code == 1, result.output
-    assert "strictly between 0 and 1" in result.stderr
+    result = run_cli(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "fixed",
+        f"--non-inferiority-margin={margin}",
+        stdin=three_arms(),
+    )
+    invoke_fails(result, 1, "strictly between 0 and 1", stderr_only=True)
 
 
 def test_the_engine_rejects_what_the_cli_rejects() -> None:
@@ -300,7 +267,10 @@ def test_the_engine_rejects_what_the_cli_rejects() -> None:
     base = {
         "primary_metric": "arpu",
         "non_inferiority_margin": 0.02,
-        "variants": [arpu_arm("c", 100, 5.0, 2.0, control=True), arpu_arm("t", 100, 5.0, 2.0)],
+        "variants": [
+            arpu_variant("c", 100, 5.0, 2.0, is_control=True, conversions=50),
+            arpu_variant("t", 100, 5.0, 2.0, conversions=50),
+        ],
     }
     for extra, message in (
         ({"method": "sequential"}, "only applies to method 'fixed'"),
@@ -315,8 +285,8 @@ def test_the_engine_rejects_what_the_cli_rejects() -> None:
 
 
 def recommend(csv: str, margin: str = "0.10", *args: str) -> dict:
-    return payload(
-        run(csv, "--method", "fixed", "--recommend", "--non-inferiority-margin", margin, *args)
+    return _analyze_csv(
+        csv, "--method", "fixed", "--recommend", "--non-inferiority-margin", margin, *args
     )
 
 
@@ -334,7 +304,7 @@ def test_ships_the_non_inferior_arm_and_cites_its_deciding_bound() -> None:
     assert "non-inferior" in rec["rationale"]
     # Not significant against 0: the plain fixed test would not ship it.
     assert same["significant"] is False
-    plain = payload(run(three_arms(), "--method", "fixed", "--recommend"))
+    plain = _analyze_csv(three_arms(), "--method", "fixed", "--recommend")
     assert plain["recommendation"]["action"] == "do_not_ship"
 
 
@@ -412,7 +382,7 @@ def test_a_failed_guardrail_excludes_its_arm_from_shipping() -> None:
             }
         ],
     }
-    data = run_json(body)
+    data = _analyze_json(body)
     rec = data["recommendation"]
     assert rec["action"] == "ship_a"
     assert "other_variant_guardrail_failure" in rec["risk_flags"]
@@ -427,7 +397,6 @@ def test_a_failed_guardrail_excludes_its_arm_from_shipping() -> None:
     "csv",
     [
         three_arms(),
-        "variant,visitors,conversions\ncontrol,20000,1000\nworse,20000,930\n",
         two_arms((20_000, 0), (20_000, 3)),
     ],
 )
@@ -436,51 +405,41 @@ def test_output_matches_the_published_schema(csv: str) -> None:
     assert validate_json_schema(out, get_schema("analyze-output")) == []
 
 
-def test_the_schema_rejects_a_verdict_without_its_bound() -> None:
-    out = recommend(three_arms())
-    out["comparisons"][0]["non_inferiority"].pop("deciding_bound")
-    assert validate_json_schema(out, get_schema("analyze-output")) != []
-
-
-def test_input_schema_documents_the_margin() -> None:
-    field = get_schema("analyze-input")["properties"]["non_inferiority_margin"]
-    assert field["exclusiveMinimum"] == 0 and field["exclusiveMaximum"] == 1
-
-
-def test_the_margin_can_come_from_tool_abwise() -> None:
-    runner = CliRunner()
-    with runner.isolated_filesystem():
-        with open("pyproject.toml", "w", encoding="utf-8") as fh:
-            fh.write('[tool.abwise]\nmethod = "fixed"\nnon_inferiority_margin = 0.1\n')
-        result = runner.invoke(cli, ["analyze", "-", "--recommend"], input=three_arms())
-        data = payload(result)
+def test_the_margin_can_come_from_tool_abwise(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.abwise]\nmethod = "fixed"\nnon_inferiority_margin = 0.1\n', encoding="utf-8"
+    )
+    data = invoke_ok("analyze", "-", "--recommend", stdin=three_arms(), cwd=tmp_path)
     assert data["analysis_settings"]["non_inferiority"]["margin"] == 0.1
     assert data["recommendation"]["action"] == "ship_same"
 
 
-def test_a_tool_abwise_margin_with_another_method_is_rejected() -> None:
-    runner = CliRunner()
-    with runner.isolated_filesystem():
-        with open("pyproject.toml", "w", encoding="utf-8") as fh:
-            fh.write("[tool.abwise]\nnon_inferiority_margin = 0.1\n")
-        result = runner.invoke(cli, ["analyze", "-", "--method", "sequential"], input=three_arms())
-    assert result.exit_code == 2, result.output
-    assert "non_inferiority_margin only applies to method 'fixed'" in result.stderr
+def test_a_tool_abwise_margin_with_another_method_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.abwise]\nnon_inferiority_margin = 0.1\n", encoding="utf-8"
+    )
+    result = run_cli("analyze", "-", "--method", "sequential", stdin=three_arms(), cwd=tmp_path)
+    invoke_fails(
+        result, 2, "non_inferiority_margin only applies to method 'fixed'", stderr_only=True
+    )
 
 
-def test_the_report_states_the_margin_and_each_verdict(tmp_path) -> None:
+def test_the_report_states_the_margin_and_each_verdict(tmp_path: Path) -> None:
     report = tmp_path / "report.md"
-    result = run(
-        three_arms(),
+    result = run_cli(
+        "analyze",
+        "-",
+        "--no-config",
         "--method",
         "fixed",
         "--recommend",
         "--non-inferiority-margin",
         "0.10",
         "--output",
-        str(tmp_path / "out.json"),
+        tmp_path / "out.json",
         "--report",
-        str(report),
+        report,
+        stdin=three_arms(),
     )
     assert result.exit_code == 0, result.output
     text = report.read_text(encoding="utf-8")

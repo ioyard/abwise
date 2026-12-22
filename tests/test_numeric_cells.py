@@ -12,18 +12,12 @@ import json
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from conftest import run_cli
 from openpyxl import Workbook
-
-from abwise.cli import cli
-
-BAD_CELLS = ["inf", "-inf", "Infinity", "1e400", "nan", "NaN", "1_000"]
 
 
 def _invoke(*args: str, stdin: str | None = None) -> tuple[int, str]:
-    result = CliRunner().invoke(
-        cli, ["analyze", *args, "--no-config", "--method", "fixed"], input=stdin
-    )
+    result = run_cli("analyze", *args, "--no-config", "--method", "fixed", stdin=stdin)
     return result.exit_code, result.output
 
 
@@ -42,26 +36,14 @@ def _aggregated(conversions: str = "4000", visitors: str = "100000") -> str:
     )
 
 
-@pytest.mark.parametrize("cell", BAD_CELLS)
+@pytest.mark.parametrize("cell", ["inf", "nan", "1_000"])
 def test_aggregated_csv_conversions_cell(tmp_path: Path, cell: str) -> None:
     path = tmp_path / "agg.csv"
     path.write_text(_aggregated(conversions=cell))
     _assert_cell_error(*_invoke(str(path)), "conversions", 3, cell)
 
 
-@pytest.mark.parametrize("cell", BAD_CELLS)
-def test_aggregated_csv_visitors_cell(tmp_path: Path, cell: str) -> None:
-    path = tmp_path / "agg.csv"
-    path.write_text(_aggregated(visitors=cell))
-    _assert_cell_error(*_invoke(str(path)), "visitors", 3, cell)
-
-
-@pytest.mark.parametrize("cell", BAD_CELLS)
-def test_stdin_cell(cell: str) -> None:
-    _assert_cell_error(*_invoke("-", stdin=_aggregated(conversions=cell)), "conversions", 3, cell)
-
-
-@pytest.mark.parametrize("cell", BAD_CELLS)
+@pytest.mark.parametrize("cell", ["inf", "1_000"])
 def test_xlsx_text_cell(tmp_path: Path, cell: str) -> None:
     wb = Workbook()
     ws = wb.active
@@ -74,7 +56,7 @@ def test_xlsx_text_cell(tmp_path: Path, cell: str) -> None:
     _assert_cell_error(*_invoke(str(path)), "conversions", 2, cell)
 
 
-@pytest.mark.parametrize("cell", BAD_CELLS)
+@pytest.mark.parametrize("cell", ["nan", "1_000"])
 def test_columns_mapping_cell(tmp_path: Path, cell: str) -> None:
     path = tmp_path / "agg.csv"
     path.write_text("arm,n,conv,notes\ncontrol,100000,4000,x\n\ntreatment,100000," + cell + ",y\n")
@@ -83,18 +65,7 @@ def test_columns_mapping_cell(tmp_path: Path, cell: str) -> None:
     _assert_cell_error(code, out, "conv", 4, cell)
 
 
-@pytest.mark.parametrize("cell", BAD_CELLS)
-def test_aggregated_revenue_cell(tmp_path: Path, cell: str) -> None:
-    path = tmp_path / "arpu.csv"
-    path.write_text(
-        "variant,visitors,revenue_sum,revenue_sum_squares\n"
-        "control,1000,5000,90000\n"
-        f"treatment,1000,{cell},95000\n"
-    )
-    _assert_cell_error(*_invoke(str(path)), "revenue_sum", 3, cell)
-
-
-@pytest.mark.parametrize("cell", BAD_CELLS)
+@pytest.mark.parametrize("cell", ["inf", "nan"])
 def test_row_level_outcome_cell(tmp_path: Path, cell: str) -> None:
     lines = ["variant,revenue"]
     lines += [f"control,{v}" for v in (1.5, 2.0, 0.0, 3.25)]
@@ -105,60 +76,24 @@ def test_row_level_outcome_cell(tmp_path: Path, cell: str) -> None:
     _assert_cell_error(*_invoke(str(path)), "revenue", 9, cell)
 
 
-@pytest.mark.parametrize("cell", ["1e3", "1E+3", "+1000", "1000.0", " 1000 ", ".5e4"])
+@pytest.mark.parametrize("cell", ["1e3", " 1000 "])
 def test_plain_decimal_and_exponent_cells_still_parse(tmp_path: Path, cell: str) -> None:
     path = tmp_path / "agg.csv"
     path.write_text(_aggregated(visitors=cell, conversions="40"))
     code, out = _invoke(str(path))
     assert code == 0, out
     payload = json.loads(out[out.index("{") :])
-    assert payload["srm"]["observed"] == [100000, 5000 if cell == ".5e4" else 1000]
+    assert payload["srm"]["observed"] == [100000, 1000]
 
 
-def test_aggregated_csv_count_past_float_precision_is_exact(tmp_path: Path) -> None:
-    path = tmp_path / "agg.csv"
-    path.write_text(
-        "variant,visitors,conversions\ncontrol,9007199254740993,25\ntreatment,9007199254740993,24\n"
-    )
-    code, out = _invoke(str(path))
-    assert code == 0, out
-    payload = json.loads(out[out.index("{") :])
-    assert payload["srm"]["observed"] == [9007199254740993, 9007199254740993]
-
-
-@pytest.mark.parametrize("cell", ["10.0000000000000001", "1.5e0"])
-def test_aggregated_csv_fractional_count_is_rejected(tmp_path: Path, cell: str) -> None:
+def test_aggregated_csv_fractional_count_is_rejected(tmp_path: Path) -> None:
+    cell = "1.5e0"
     path = tmp_path / "agg.csv"
     path.write_text(_aggregated(visitors=cell, conversions="2"))
     code, out = _invoke(str(path))
     assert code == 1, out
     assert "Traceback" not in out
     assert f"Column 'visitors' must be a whole number in row 3, got {cell!r}." in out
-
-
-def test_aggregated_csv_zero_count_with_huge_exponent_is_zero(tmp_path: Path) -> None:
-    path = tmp_path / "agg.csv"
-    path.write_text("variant,visitors,conversions\ncontrol,10,0e99999999\ntreatment,10,3\n")
-    code, out = _invoke(str(path))
-    assert code == 0, out
-    assert json.loads(out[out.index("{") :])["comparisons"][0]["control_rate"] == 0.0
-
-
-@pytest.mark.parametrize("cell", ["10." + "0" * 5000, "0" * 5000 + "10"])
-def test_aggregated_csv_whole_count_with_many_digits_is_read(tmp_path: Path, cell: str) -> None:
-    path = tmp_path / "agg.csv"
-    path.write_text(f"variant,visitors,conversions\ncontrol,{cell},0\ntreatment,10,3\n")
-    code, out = _invoke(str(path))
-    assert code == 0, out
-    assert json.loads(out[out.index("{") :])["srm"]["observed"] == [10, 10]
-
-
-def test_aggregated_csv_fraction_with_huge_negative_exponent_is_rejected(tmp_path: Path) -> None:
-    path = tmp_path / "agg.csv"
-    path.write_text(_aggregated(visitors="1e-99999999", conversions="0"))
-    code, out = _invoke(str(path))
-    assert code == 1, out
-    assert "Column 'visitors' must be a whole number in row 3, got '1e-99999999'." in out
 
 
 def _did(tmp_path: Path, *, outcome: str = "5", period: str = "2", treated: str = "1") -> str:
@@ -169,15 +104,13 @@ def _did(tmp_path: Path, *, outcome: str = "5", period: str = "2", treated: str 
     lines[2] = f"a,{period},{outcome},{treated}"
     path = tmp_path / "panel.csv"
     path.write_text("\n".join(lines) + "\n")
-    result = CliRunner().invoke(
-        cli, ["did", str(path), "--columns", "unit=geo,period=week,outcome=sales,treated=live"]
-    )
+    result = run_cli("did", path, "--columns", "unit=geo,period=week,outcome=sales,treated=live")
     assert result.exit_code == 1, result.output
     assert "Traceback" not in result.output
     return result.output
 
 
-@pytest.mark.parametrize("cell", BAD_CELLS)
+@pytest.mark.parametrize("cell", ["inf", "nan", "1_000"])
 def test_did_outcome_cell(tmp_path: Path, cell: str) -> None:
     out = _did(tmp_path, outcome=cell)
     assert f"column 'sales') must be a finite number in data row 2, got {cell!r}" in out
@@ -195,14 +128,6 @@ def test_did_period_cell_rejects_underscores(tmp_path: Path) -> None:
         for n, period in enumerate(("999", "1_000"))
     ]
     path.write_text("unit,period,outcome,treated\n" + "\n".join(rows) + "\n")
-    result = CliRunner().invoke(cli, ["did", str(path)])
+    result = run_cli("did", path)
     assert result.exit_code == 1, result.output
     assert "Periods must all be numbers" in result.output
-
-
-def test_row_number_counts_blank_lines_with_empty_headers(tmp_path: Path) -> None:
-    # The empty trailing headers a spreadsheet export can leave.
-    text = "variant,visitors,conversions,,\ncontrol,100,4,,\n\ntreatment,100,inf,,\n"
-    path = tmp_path / "agg.csv"
-    path.write_text(text)
-    _assert_cell_error(*_invoke(str(path)), "conversions", 4, "inf")

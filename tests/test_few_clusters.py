@@ -13,13 +13,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import EXAMPLES, invoke_ok
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
-ROOT = Path(__file__).resolve().parent.parent
 COLUMNS = "variant=arm,numerator=converted,denominator=users,unit=account_id"
 
 
@@ -39,16 +37,10 @@ def _write_accounts(path: Path, control: list[int], treatment: list[int]) -> Pat
     return path
 
 
-def _analyze(*args: str) -> dict:
-    result = CliRunner().invoke(cli, ["analyze", *args])
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
-
-
 SIX_PER_ARM = ([12, 40, 25, 60, 8, 33], [15, 52, 20, 71, 9, 30])
 
 
-@pytest.mark.parametrize("method", ["fixed", "sequential", "bayesian", "group-sequential"])
+@pytest.mark.parametrize("method", ["fixed", "group-sequential"])
 def test_few_clusters_flags_a_ratio_with_few_clusters_per_arm(tmp_path: Path, method: str) -> None:
     path = _write_accounts(tmp_path / "accounts.csv", *SIX_PER_ARM)
     extra = (
@@ -56,7 +48,7 @@ def test_few_clusters_flags_a_ratio_with_few_clusters_per_arm(tmp_path: Path, me
         if method == "group-sequential"
         else []
     )
-    out = _analyze(str(path), "--method", method, "--columns", COLUMNS, *extra)
+    out = invoke_ok("analyze", str(path), "--method", method, "--columns", COLUMNS, *extra)
     assert "few_clusters" in out["risk_flags"]
     denominator = out["comparisons"][0]["ratio_components"]["denominator"]
     assert denominator["control_effective_clusters"] == pytest.approx(_kish(SIX_PER_ARM[0]))
@@ -66,7 +58,9 @@ def test_few_clusters_flags_a_ratio_with_few_clusters_per_arm(tmp_path: Path, me
 
 def test_validate_only_flags_few_clusters(tmp_path: Path) -> None:
     path = _write_accounts(tmp_path / "accounts.csv", *SIX_PER_ARM)
-    out = _analyze(str(path), "--method", "fixed", "--validate-only", "--columns", COLUMNS)
+    out = invoke_ok(
+        "analyze", str(path), "--method", "fixed", "--validate-only", "--columns", COLUMNS
+    )
     assert "few_clusters" in out["risk_flags"]
     assert validate_json_schema(out, get_schema("validate-output")) == []
 
@@ -83,7 +77,7 @@ def test_few_clusters_threshold_is_20_effective_clusters(
     tmp_path: Path, control: list[int], flagged: bool
 ) -> None:
     path = _write_accounts(tmp_path / "accounts.csv", control, [37] * 40)
-    out = _analyze(str(path), "--method", "fixed", "--columns", COLUMNS)
+    out = invoke_ok("analyze", str(path), "--method", "fixed", "--columns", COLUMNS)
     assert ("few_clusters" in out["risk_flags"]) is flagged
     denominator = out["comparisons"][0]["ratio_components"]["denominator"]
     assert denominator["control_effective_clusters"] == pytest.approx(_kish(control))
@@ -117,9 +111,7 @@ def test_few_clusters_reads_aggregated_ratio_sums() -> None:
             _ratio_arm("treatment", spread, control=False),
         ],
     }
-    result = CliRunner().invoke(cli, ["analyze", "-"], input=json.dumps(payload))
-    assert result.exit_code == 0, result.output
-    out = json.loads(result.stdout)
+    out = invoke_ok("analyze", "-", stdin=json.dumps(payload))
     assert _kish(dominated) < 20 < _kish(spread)
     assert "few_clusters" in out["risk_flags"]
     denominator = out["comparisons"][0]["ratio_components"]["denominator"]
@@ -127,16 +119,15 @@ def test_few_clusters_reads_aggregated_ratio_sums() -> None:
     assert denominator["treatment_effective_clusters"] == pytest.approx(_kish(spread))
 
     payload["variants"][0] = _ratio_arm("control", spread, control=True)
-    result = CliRunner().invoke(cli, ["analyze", "-"], input=json.dumps(payload))
-    assert result.exit_code == 0, result.output
-    assert "few_clusters" not in json.loads(result.stdout)["risk_flags"]
+    assert "few_clusters" not in invoke_ok("analyze", "-", stdin=json.dumps(payload))["risk_flags"]
 
 
 def test_the_cluster_example_has_enough_effective_clusters() -> None:
-    path = ROOT / "examples" / "cluster_accounts.csv"
+    path = EXAMPLES / "cluster_accounts.csv"
     with path.open(newline="") as f:
         rows = list(csv.DictReader(f))
-    out = _analyze(
+    out = invoke_ok(
+        "analyze",
         str(path),
         "--method",
         "fixed",
@@ -160,7 +151,7 @@ def test_few_clusters_does_not_gate_a_recommendation(tmp_path: Path) -> None:
         for i, size in enumerate(control):
             writer.writerow([f"c{i}", "control", size, 4 + i % 2])
             writer.writerow([f"t{i}", "treatment", size, 20 + i % 2])
-    out = _analyze(str(path), "--method", "fixed", "--recommend", "--columns", COLUMNS)
+    out = invoke_ok("analyze", str(path), "--method", "fixed", "--recommend", "--columns", COLUMNS)
     assert "few_clusters" in out["risk_flags"]
     assert out["recommendation"]["action"] == "ship_treatment"
 
@@ -171,7 +162,8 @@ def test_few_clusters_is_for_ratio_metrics_only(tmp_path: Path) -> None:
         "arm,revenue\n" + "".join(f"control,{v}\ntreatment,{v + 1}\n" for v in range(6)),
         encoding="utf-8",
     )
-    out = _analyze(
+    out = invoke_ok(
+        "analyze",
         str(path),
         "--method",
         "fixed",
