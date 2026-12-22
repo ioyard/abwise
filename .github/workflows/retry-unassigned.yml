@@ -1,0 +1,38 @@
+name: Retry unassigned jobs
+
+# GitHub cancels a job it cannot find a runner for within 15 minutes, which turns main red
+# although nothing ran (12 of 66 macOS jobs from 2026-12-14 to 2026-12-22). Re-run CI on main
+# only when every unsuccessful job is one of those; a job that started stays red.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    # A fork PR's branch can also be called main, so check the event too.
+    if: >-
+      github.event.workflow_run.event != 'pull_request'
+      && github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run if no unsuccessful job ever got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          verdict=$(gh api "$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | if length > 0 and all(.conclusion == "cancelled" and .runner_id == 0 and .steps == [])
+              then "retry" else "leave" end')
+          echo "attempt $ATTEMPT: $verdict"
+          if [ "$verdict" = retry ]; then
+            gh api --method POST "$RUN/rerun-failed-jobs"
+          fi
