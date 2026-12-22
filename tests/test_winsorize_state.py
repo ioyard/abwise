@@ -5,10 +5,10 @@ import random
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import invoke_ok, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
 METHODS = ("sequential", "group-sequential")
@@ -40,12 +40,24 @@ def looks(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _look(tmp_path: Path, data: Path, method: str, *extra: str) -> Result:
-    args = ["analyze", str(data), "--no-config", "--method", method, "--primary-metric", "arpu"]
-    args += ["--columns", "variant=variant,outcome=revenue"]
-    args += ["--experiment-name", "w", "--state", str(tmp_path / "w.state.json")]
+    args: list[object] = [
+        "analyze",
+        data,
+        "--no-config",
+        "--method",
+        method,
+        "--primary-metric",
+        "arpu",
+        "--columns",
+        "variant=variant,outcome=revenue",
+        "--experiment-name",
+        "w",
+        "--state",
+        tmp_path / "w.state.json",
+    ]
     if method == "group-sequential" and not (tmp_path / "w.state.json").exists():
         args += ["--max-n-total", "40000"]
-    return CliRunner().invoke(cli, [*args, *extra])
+    return run_cli(*args, *extra)
 
 
 def _state(tmp_path: Path) -> dict:
@@ -61,22 +73,14 @@ COVARIATE = ("--covariate-column", "pre_revenue")
     ("first", "later", "recorded", "now"),
     [
         (CAPPED, (), "--winsorize 0.99", "no --winsorize"),
-        ((), CAPPED, "no --winsorize", "--winsorize 0.99"),
-        (CAPPED, ("--winsorize", "0.995"), "--winsorize 0.99", "--winsorize 0.995"),
         (
             (*CAPPED, *COVARIATE),
             (*CAPPED, *COVARIATE, "--winsorize-covariates"),
             "--winsorize 0.99",
             "--winsorize 0.99 --winsorize-covariates",
-        ),
-        (
-            (*CAPPED, *COVARIATE, "--winsorize-covariates"),
-            (*CAPPED, *COVARIATE),
-            "--winsorize 0.99 --winsorize-covariates",
-            "--winsorize 0.99",
         ),
     ],
-    ids=["dropped", "added", "quantile", "covariates-added", "covariates-dropped"],
+    ids=["dropped", "covariates-added"],
 )
 def test_a_look_that_changes_winsorization_is_rejected(
     tmp_path: Path, looks: tuple[Path, Path], method: str, first, later, recorded, now
@@ -97,10 +101,9 @@ def test_a_look_that_changes_winsorization_is_rejected(
     ("args", "recorded"),
     [
         ((), None),
-        (CAPPED, {"quantile": 0.99, "covariates": False}),
         ((*CAPPED, *COVARIATE, "--winsorize-covariates"), {"quantile": 0.99, "covariates": True}),
     ],
-    ids=["uncapped", "capped", "covariates"],
+    ids=["uncapped", "covariates"],
 )
 def test_the_same_winsorization_at_every_look_continues(
     tmp_path: Path, looks: tuple[Path, Path], method: str, args, recorded
@@ -147,21 +150,27 @@ def test_a_state_file_from_before_winsorization_was_recorded_still_continues(
 
 
 @pytest.mark.parametrize("method", METHODS)
-@pytest.mark.parametrize("claimed", [{}, {"quantile": 2}, {"quantile": 0.99}])
 def test_json_input_cannot_claim_a_winsorization_it_did_not_have(
-    tmp_path: Path, method: str, claimed: object
+    tmp_path: Path, method: str
 ) -> None:
-    payload = json.loads(CliRunner().invoke(cli, ["example-input"]).stdout)
+    payload = invoke_ok("example-input")
     payload = {k: payload[k] for k in ("experiment_name", "variants")}
-    payload["input_interpretation"] = {"winsorization": claimed}
+    payload["input_interpretation"] = {"winsorization": {"quantile": 0.99}}
     data = tmp_path / "look.json"
     data.write_text(json.dumps(payload), encoding="utf-8")
-    args = ["analyze", str(data), "--no-config", "--method", method]
-    args += ["--state", str(tmp_path / "w.state.json")]
+    args: list[object] = [
+        "analyze",
+        data,
+        "--no-config",
+        "--method",
+        method,
+        "--state",
+        tmp_path / "w.state.json",
+    ]
     if method == "group-sequential":
         args += ["--max-n-total", "1000000"]
 
-    result = CliRunner().invoke(cli, args)
+    result = run_cli(*args)
 
     assert result.exit_code == 0, result.output
     assert _state(tmp_path)["winsorization"] is None

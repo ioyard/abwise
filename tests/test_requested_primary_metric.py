@@ -7,13 +7,10 @@ which a `--state` file that pins `arpu` would then reject (issue #168).
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
-
-from abwise.cli import cli
+from conftest import invoke_ok
 
 ORDERS = "arm,orders\n" + "".join(
     f"{arm},{value}\n"
@@ -31,14 +28,8 @@ ORDERS = "arm,orders\n" + "".join(
 COLUMNS = ["--columns", "variant=arm,outcome=orders"]
 
 
-def run(path: Path, *extra: str) -> Result:
-    args = ["analyze", str(path), "--no-config", "--method", "sequential", *extra]
-    return CliRunner().invoke(cli, args)
-
-
-def ok(result: Result) -> dict:
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
+def ok(path: Path, *extra: str) -> dict:
+    return invoke_ok("analyze", path, "--no-config", "--method", "sequential", *extra)
 
 
 def comparison(out: dict) -> dict:
@@ -50,7 +41,7 @@ def comparison(out: dict) -> dict:
 def test_requested_arpu_is_honoured_on_a_count_column_of_zeros_and_ones(tmp_path, mapping):
     path = tmp_path / "orders.csv"
     path.write_text(ORDERS, encoding="utf-8")
-    out = ok(run(path, "--primary-metric", "arpu", *mapping))
+    out = ok(path, "--primary-metric", "arpu", *mapping)
     assert out["analysis_settings"]["primary_metric"] == "arpu"
     row = comparison(out)
     assert row["metric"] == "arpu"
@@ -61,7 +52,7 @@ def test_requested_arpu_is_honoured_on_a_count_column_of_zeros_and_ones(tmp_path
 def test_without_a_requested_metric_zeros_and_ones_are_a_conversion_rate(tmp_path):
     path = tmp_path / "orders.csv"
     path.write_text(ORDERS, encoding="utf-8")
-    out = ok(run(path, *COLUMNS))
+    out = ok(path, *COLUMNS)
     assert out["analysis_settings"]["primary_metric"] == "conversion_rate"
     assert comparison(out)["metric"] == "conversion_rate"
 
@@ -70,8 +61,8 @@ def test_arpu_state_survives_an_early_look_of_zeros_and_ones(tmp_path):
     state = ["--state", str(tmp_path / "orders.state.json"), "--primary-metric", "arpu"]
     path = tmp_path / "orders.csv"
     path.write_text(ORDERS, encoding="utf-8")
-    ok(run(path, *COLUMNS, *state))
+    ok(path, *COLUMNS, *state)
     path.write_text(ORDERS + "control,2\ntreatment,3\n", encoding="utf-8")
-    out = ok(run(path, *COLUMNS, *state))
+    out = ok(path, *COLUMNS, *state)
     assert out["analysis_settings"]["sequential_state"]["look_number"] == 2
     assert "state_mismatch" not in out["risk_flags"]

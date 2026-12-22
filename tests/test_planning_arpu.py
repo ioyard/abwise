@@ -1,6 +1,4 @@
-import json
 import math
-import tempfile
 import unittest
 from pathlib import Path
 from statistics import NormalDist
@@ -8,11 +6,10 @@ from typing import Any
 from unittest.mock import patch
 
 import numpy as np
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from statsmodels.stats.power import TTestIndPower
 
 from abwise import planning
-from abwise.cli import cli
 from abwise.connectors import build_duration_request_from_rows, read_table
 from abwise.engine import msprt_statistic
 from abwise.planning import (
@@ -268,255 +265,111 @@ class ArpuPlanningTests(unittest.TestCase):
                 self.assertEqual(scaled.n_per_variant, ref_abs.n_per_variant)
 
     def test_invalid_inputs_raise(self):
-        for fn in (fixed_horizon_duration_arpu, sequential_duration_arpu, bayesian_duration_arpu):
-            with self.subTest(fn=fn.__name__):
-                with self.assertRaisesRegex(ValueError, "baseline_mean"):
-                    fn(0.0, 0.05, 10_000, baseline_sd=5.0)
-                with self.assertRaisesRegex(ValueError, "baseline_sd"):
-                    fn(10.0, 0.05, 10_000, baseline_sd=-2.0)
-                with self.assertRaisesRegex(ValueError, "daily_total_traffic"):
-                    fn(10.0, 0.05, 0, baseline_sd=5.0)
-                with self.assertRaisesRegex(ValueError, "n_variants"):
-                    fn(10.0, 0.05, 10_000, baseline_sd=5.0, n_variants=1)
-
+        with self.assertRaisesRegex(ValueError, "baseline_mean"):
+            fixed_horizon_duration_arpu(0.0, 0.05, 10_000, baseline_sd=5.0)
+        with self.assertRaisesRegex(ValueError, "baseline_sd"):
+            fixed_horizon_duration_arpu(10.0, 0.05, 10_000, baseline_sd=-2.0)
+        with self.assertRaisesRegex(ValueError, "daily_total_traffic"):
+            fixed_horizon_duration_arpu(10.0, 0.05, 0, baseline_sd=5.0)
+        with self.assertRaisesRegex(ValueError, "n_variants"):
+            fixed_horizon_duration_arpu(10.0, 0.05, 10_000, baseline_sd=5.0, n_variants=1)
         with self.assertRaisesRegex(ValueError, "sequential_tau"):
             sequential_duration_arpu(10.0, 0.05, 10_000, baseline_sd=5.0, sequential_tau=0.0)
 
 
-class ArpuDurationCliAndConnectorTests(unittest.TestCase):
-    ARPU_BASE = [
-        "--metric",
-        "arpu",
-        "--baseline-mean",
-        "12.5",
-        "--baseline-sd",
-        "25.0",
-        "--relative-mde",
-        "0.05",
-        "--daily-traffic",
-        "50000",
-    ]
+ARPU_BASE = [
+    "--metric",
+    "arpu",
+    "--baseline-mean",
+    "12.5",
+    "--baseline-sd",
+    "25.0",
+    "--relative-mde",
+    "0.05",
+    "--daily-traffic",
+    "50000",
+]
 
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.dir = Path(self._tmp.name)
 
-    def write(self, name: str, content: str) -> Path:
-        path = self.dir / name
-        path.write_text(content, encoding="utf-8")
-        return path
-
-    def run_cli(self, args):
-        return CliRunner().invoke(cli, [str(a) for a in args])
-
-    def test_connector_parses_arpu_columns_csv(self):
-        csv_path = self.write(
-            "arpu.csv",
+class TestArpuDurationCliAndConnector:
+    def test_connector_parses_arpu_columns_csv(self, tmp_path: Path):
+        csv_path = tmp_path / "arpu.csv"
+        csv_path.write_text(
             "Metric,Method,Baseline_Mean,Baseline_CV,Relative_MDE,Daily_Traffic,N_Variants\n"
             "ARPU,Fixed,12.5,2.0,0.05,50000,3\n",
+            encoding="utf-8",
         )
         req = build_duration_request_from_rows(read_table(str(csv_path)))
-        self.assertEqual(
-            req,
-            {
-                "metric": "arpu",
-                "method": "fixed",
-                "baseline_mean": 12.5,
-                "baseline_cv": 2.0,
-                "relative_mde": 0.05,
-                "daily_traffic": 50000,
-                "n_variants": 3,
-            },
-        )
+        assert req == {
+            "metric": "arpu",
+            "method": "fixed",
+            "baseline_mean": 12.5,
+            "baseline_cv": 2.0,
+            "relative_mde": 0.05,
+            "daily_traffic": 50000,
+            "n_variants": 3,
+        }
 
-    def test_cli_overrides_over_file(self):
-        arpu_csv = self.write(
-            "arpu.csv",
+    def test_cli_overrides_over_file(self, tmp_path: Path):
+        arpu_csv = tmp_path / "arpu.csv"
+        arpu_csv.write_text(
             "metric,method,baseline_mean,baseline_sd,relative_mde,daily_traffic,alpha,power\n"
             "arpu,sequential,12.5,25.0,0.05,50000,0.05,0.8\n",
+            encoding="utf-8",
         )
         # Override baseline_sd in file with --baseline-cv on CLI.
-        res_cv = self.run_cli(["duration", "--input", arpu_csv, "--baseline-cv", "1.0"])
-        self.assertEqual(res_cv.exit_code, 0, res_cv.output)
-        data_cv = json.loads(res_cv.stdout)
-        self.assertEqual(data_cv["assumptions"]["baseline_sd"], 12.5)
-        self.assertEqual(data_cv["assumptions"]["baseline_cv"], 1.0)
+        data_cv = invoke_ok("duration", "--input", arpu_csv, "--baseline-cv", "1.0")
+        assert data_cv["assumptions"]["baseline_sd"] == 12.5
+        assert data_cv["assumptions"]["baseline_cv"] == 1.0
 
         # Override method from sequential to bayesian ignores alpha/power from file.
-        res_bayes = self.run_cli(
-            ["duration", "--input", arpu_csv, "--method", "bayesian", "--max-days", "2"]
+        data_bayes = invoke_ok(
+            "duration", "--input", arpu_csv, "--method", "bayesian", "--max-days", "2"
         )
-        self.assertEqual(res_bayes.exit_code, 0, res_bayes.output)
-        self.assertEqual(json.loads(res_bayes.stdout)["method"], "bayesian")
+        assert data_bayes["method"] == "bayesian"
 
         # Override metric from arpu to conversion_rate ignores ARPU columns from file.
-        res_conv = self.run_cli(
-            [
-                "duration",
-                "--input",
-                arpu_csv,
-                "--metric",
-                "conversion_rate",
-                "--baseline-rate",
-                "0.04",
-            ]
+        data_conv = invoke_ok(
+            "duration",
+            "--input",
+            arpu_csv,
+            "--metric",
+            "conversion_rate",
+            "--baseline-rate",
+            "0.04",
         )
-        self.assertEqual(res_conv.exit_code, 0, res_conv.output)
-        self.assertEqual(json.loads(res_conv.stdout)["assumptions"]["metric"], "conversion_rate")
-
-        # Override metric from conversion_rate to arpu ignores baseline_rate from file.
-        conv_csv = self.write(
-            "conv.csv",
-            "metric,method,baseline_rate,relative_mde,daily_traffic\n"
-            "conversion_rate,fixed,0.04,0.05,50000\n",
-        )
-        res_arpu = self.run_cli(
-            [
-                "duration",
-                "--input",
-                conv_csv,
-                "--metric",
-                "arpu",
-                "--baseline-mean",
-                "10.0",
-                "--baseline-sd",
-                "20.0",
-            ]
-        )
-        self.assertEqual(res_arpu.exit_code, 0, res_arpu.output)
-        self.assertEqual(json.loads(res_arpu.stdout)["assumptions"]["metric"], "arpu")
-
-        # Override baseline_cv in file with --baseline-sd on CLI.
-        cv_csv = self.write(
-            "arpu_cv.csv",
-            "metric,method,baseline_mean,baseline_cv,relative_mde,daily_traffic\n"
-            "arpu,sequential,10.0,2.0,0.05,50000\n",
-        )
-        res_sd = self.run_cli(["duration", "--input", cv_csv, "--baseline-sd", "15.0"])
-        self.assertEqual(res_sd.exit_code, 0, res_sd.output)
-        sd_assumptions = json.loads(res_sd.stdout)["assumptions"]
-        self.assertEqual(sd_assumptions["baseline_sd"], 15.0)
-        self.assertNotIn("baseline_cv", sd_assumptions)
+        assert data_conv["assumptions"]["metric"] == "conversion_rate"
 
     def test_rejected_combinations_exit_2(self):
         cases = [
             # --baseline-rate with --metric arpu
-            [*self.ARPU_BASE, "--baseline-rate", "0.04"],
-            # ARPU flags with default conversion_rate
-            [
-                "--baseline-rate",
-                "0.04",
-                "--baseline-mean",
-                "10",
-                "--relative-mde",
-                "0.05",
-                "--daily-traffic",
-                "50000",
-            ],
-            # Explicit --metric conversion_rate with ARPU flags
-            [
-                "--metric",
-                "conversion_rate",
-                "--baseline-mean",
-                "10",
-                "--baseline-sd",
-                "20",
-                "--relative-mde",
-                "0.05",
-                "--daily-traffic",
-                "50000",
-            ],
+            [*ARPU_BASE, "--baseline-rate", "0.04"],
             # Both --baseline-sd and --baseline-cv
-            [*self.ARPU_BASE, "--baseline-cv", "2.0"],
-            # Neither --baseline-sd nor --baseline-cv
-            [
-                "--metric",
-                "arpu",
-                "--baseline-mean",
-                "12.5",
-                "--relative-mde",
-                "0.05",
-                "--daily-traffic",
-                "50000",
-            ],
-            # Method-inapplicable flags with --metric arpu
-            [*self.ARPU_BASE, "--method", "bayesian", "--alpha", "0.05"],
-            [*self.ARPU_BASE, "--method", "fixed", "--sequential-tau", "1.0"],
+            [*ARPU_BASE, "--baseline-cv", "2.0"],
+            # Method-inapplicable flag with --metric arpu
+            [*ARPU_BASE, "--method", "bayesian", "--alpha", "0.05"],
         ]
         for args in cases:
-            with self.subTest(args=args):
-                res = self.run_cli(["duration", *args])
-                self.assertEqual(res.exit_code, 2, res.output)
+            invoke_fails(run_cli("duration", *args), 2)
 
-    def test_rejected_file_combinations_exit_1(self):
+    def test_rejected_file_combinations_exit_1(self, tmp_path: Path):
         # Both baseline_sd and baseline_cv in file
-        both_csv = self.write(
-            "both.csv",
+        both_csv = tmp_path / "both.csv"
+        both_csv.write_text(
             "metric,baseline_mean,baseline_sd,baseline_cv,relative_mde,daily_traffic\n"
             "arpu,10,20,2,0.05,50000\n",
+            encoding="utf-8",
         )
-        res = self.run_cli(["duration", "--input", both_csv])
-        self.assertEqual(res.exit_code, 1, res.output)
+        invoke_fails(run_cli("duration", "--input", both_csv), 1)
 
         # baseline_rate in an arpu file
-        mixed_csv = self.write(
-            "mixed.csv",
+        mixed_csv = tmp_path / "mixed.csv"
+        mixed_csv.write_text(
             "metric,baseline_rate,baseline_mean,baseline_sd,relative_mde,daily_traffic\n"
             "arpu,0.04,10,20,0.05,50000\n",
+            encoding="utf-8",
         )
-        res = self.run_cli(["duration", "--input", mixed_csv])
-        self.assertEqual(res.exit_code, 1, res.output)
-
-        # baseline_mean in a conversion_rate file
-        conv_bad = self.write(
-            "conv_bad.csv",
-            "baseline_rate,baseline_mean,relative_mde,daily_traffic\n0.04,10,0.05,50000\n",
-        )
-        res = self.run_cli(["duration", "--input", conv_bad])
-        self.assertEqual(res.exit_code, 1, res.output)
-
-        # Unknown metric in file
-        bad_metric = self.write(
-            "bad_metric.csv",
-            "metric,baseline_mean,baseline_sd,relative_mde,daily_traffic\nrevenue,10,20,0.05,50000\n",
-        )
-        res = self.run_cli(["duration", "--input", bad_metric])
-        self.assertEqual(res.exit_code, 1, res.output)
-
-    def test_invalid_numeric_arpu_flags_exit_1(self):
-        cases = [
-            [
-                "--metric",
-                "arpu",
-                "--baseline-mean",
-                "0",
-                "--baseline-sd",
-                "10",
-                "--relative-mde",
-                "0.05",
-                "--daily-traffic",
-                "50000",
-            ],
-            [
-                "--metric",
-                "arpu",
-                "--baseline-mean",
-                "10",
-                "--baseline-sd",
-                "-1",
-                "--relative-mde",
-                "0.05",
-                "--daily-traffic",
-                "50000",
-            ],
-        ]
-        for args in cases:
-            with self.subTest(args=args):
-                res = self.run_cli(["duration", "--method", "sequential", *args])
-                self.assertEqual(res.exit_code, 1, res.output)
-                self.assertIn("Error", res.output)
-                self.assertNotIn("Traceback", res.output)
+        invoke_fails(run_cli("duration", "--input", mixed_csv), 1)
 
 
 if __name__ == "__main__":

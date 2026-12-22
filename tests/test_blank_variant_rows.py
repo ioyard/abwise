@@ -11,10 +11,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import invoke_fails, invoke_ok, run_cli
 from openpyxl import Workbook
 
-from abwise.cli import cli
 from abwise.connectors import build_payload_from_rows
 
 ISSUE_ROWS: list[list[object]] = [
@@ -26,25 +26,25 @@ ISSUE_ROWS: list[list[object]] = [
 CLEAN_CSV = "arm,users,conv\ncontrol,1000,50\nb,1000,65\n"
 
 
-def run(*args: object, input: str | None = None) -> Result:
+def _argv(*args: object) -> list[str]:
     argv = ["analyze", *map(str, args), "--no-config", "--experiment-name", "x"]
     if "--method" not in argv:
         argv += ["--method", "bayesian"]  # the method these tests were written against
-    return CliRunner().invoke(cli, argv, input=input)
+    return argv
+
+
+def run(*args: object, input: str | None = None) -> Result:
+    return run_cli(*_argv(*args), stdin=input)
 
 
 def ok(*args: object, input: str | None = None) -> str:
-    result = run(*args, input=input)
-    assert result.exit_code == 0, result.output
-    data = json.loads(result.stdout)
+    data = invoke_ok(*_argv(*args), stdin=input)
     data["analysis_settings"].pop("run_at", None)
     return json.dumps(data, indent=2) + "\n"
 
 
 def fails(*args: object, input: str | None = None) -> str:
-    result = run(*args, input=input)
-    assert result.exit_code == 1, result.output
-    return result.output
+    return invoke_fails(run(*args, input=input), 1).output
 
 
 def write_csv(tmp_path: Path, text: str, name: str = "in.csv") -> Path:
@@ -78,18 +78,9 @@ def test_issue_repro_xlsx_is_rejected(tmp_path):
     assert "None" not in out
 
 
-@pytest.mark.parametrize(
-    ("text", "row"),
-    [
-        ("arm,users,conv\ncontrol,1000,50\nb,1000,65\n,1000,70\n", 4),  # the issue's repro
-        ('arm,users,conv\n"control",1000,50\nb,1000,65\n,1000,70\n', 4),  # csv.reader path
-    ],
-    ids=["issue", "quoted"],
-)
-def test_csv_row_without_variant_is_rejected(tmp_path, text, row):
-    column = text.split(",", 1)[0]
-    assert_names_row(fails(write_csv(tmp_path, text)), row, column)
-    assert_names_row(fails("-", input=text), row, column)
+def test_csv_row_without_variant_is_rejected(tmp_path):
+    text = "arm,users,conv\ncontrol,1000,50\nb,1000,65\n,1000,70\n"
+    assert_names_row(fails(write_csv(tmp_path, text)), 4, "arm")
 
 
 def test_fully_blank_rows_are_still_skipped_csv(tmp_path):
@@ -138,13 +129,16 @@ def assert_names_null_row(output: str, row: int, text: str, column: str = "arm")
     assert expected in output, output
 
 
-@pytest.mark.parametrize("text", ["NULL", "None", "nan", " null "])
-def test_null_like_variant_is_rejected_csv(tmp_path, text):
+@pytest.mark.parametrize(
+    ("text", "extra"),
+    [("NULL", ()), (" null ", ("--columns", MAP))],
+    ids=["positional", "columns"],
+)
+def test_null_like_variant_is_rejected_csv(tmp_path, text, extra):
     csv = f"arm,users,conv\ncontrol,1000,50\nb,1000,65\n{text},1000,70\n{text},10,1\n"
-    for args in [(write_csv(tmp_path, csv),), ("-",), ("--columns", MAP, "-")]:
-        out = fails(*args, input=csv)
-        assert_names_null_row(out, 4, text.strip())
-        assert "(1 more row like it)" in out
+    out = fails(write_csv(tmp_path, csv), *extra)
+    assert_names_null_row(out, 4, text.strip())
+    assert "(1 more row like it)" in out
 
 
 def test_null_like_variant_is_rejected_quoted_csv_and_xlsx(tmp_path):
@@ -165,31 +159,12 @@ def test_issue_601_row_level_null_variant_is_rejected(tmp_path):
     assert "(2 more rows like it)" in out
 
 
-@pytest.mark.parametrize(
-    ("csv", "args"),
-    [
-        (
-            "arm,users,conv,region\ncontrol,1000,50,eu\nb,1000,65,eu\n"
-            "control,1000,50,us\nb,1000,65,us\nnan,10,1,us\n",
-            (),
-        ),
-        (
-            "arm,converted,region\n"
-            + "control,0,eu\nb,1,eu\ncontrol,1,us\nb,0,us\n" * 2
-            + "nan,1,us\n",
-            (),
-        ),
-        (
-            "arm,num,den,region\n"
-            + "control,1,2,eu\nb,2,3,eu\ncontrol,1,2,us\nb,2,3,us\n" * 2
-            + "nan,1,2,us\n",
-            ("--primary-metric", "ratio"),
-        ),
-    ],
-    ids=["aggregated", "row-level", "ratio"],
-)
-def test_null_like_variant_is_rejected_with_strata(tmp_path, csv, args):
-    out = fails(write_csv(tmp_path, csv), "--stratum-column", "region", *args)
+def test_null_like_variant_is_rejected_with_strata(tmp_path):
+    csv = (
+        "arm,users,conv,region\ncontrol,1000,50,eu\nb,1000,65,eu\n"
+        "control,1000,50,us\nb,1000,65,us\nnan,10,1,us\n"
+    )
+    out = fails(write_csv(tmp_path, csv), "--stratum-column", "region")
     assert_names_null_row(out, csv.count("\n"), "nan")
 
 

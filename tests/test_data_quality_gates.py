@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import json
-
-from click.testing import CliRunner
-
-from abwise.cli import cli
+from conftest import invoke_ok, run_cli
 
 DIRTY = (
     "user_id,group,converted\n"
@@ -16,27 +12,22 @@ DIRTY = (
 
 
 def _run(text: str, *args: str) -> dict:
-    res = CliRunner().invoke(cli, ["analyze", "-", "--no-config", *args], input=text)
-    assert res.exit_code == 0, res.output
-    return json.loads(res.stdout)
+    return invoke_ok("analyze", "-", "--no-config", *args, stdin=text)
 
 
 def test_unit_problems_lead_the_report_status(tmp_path):
     report = tmp_path / "r.md"
-    res = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            "fixed",
-            "--report",
-            str(report),
-            "--columns",
-            "variant=group,outcome=converted,unit=user_id",
-        ],
-        input=DIRTY,
+    res = run_cli(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "fixed",
+        "--report",
+        report,
+        "--columns",
+        "variant=group,outcome=converted,unit=user_id",
+        stdin=DIRTY,
     )
     assert res.exit_code == 0, res.output
     assert "Data quality warning" in report.read_text()

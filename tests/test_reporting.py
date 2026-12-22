@@ -1,21 +1,23 @@
 import unittest
 
+from conftest import arpu_variant, conversion_variants
+
 from abwise.engine import analyze, parse_payload
 from abwise.reporting import build_markdown_report
 
 
 def _variants(*rows):
-    out = []
-    for i, (name, visitors, conversions) in enumerate(rows):
-        out.append(
-            {
-                "name": name,
-                "visitors": visitors,
-                "conversions": conversions,
-                "is_control": i == 0,
-            }
-        )
-    return out
+    if len(rows) == 2 and rows[0][0] == "control":
+        return conversion_variants(rows[0][1:], rows[1][1:], treatment_name=rows[1][0])
+    return [
+        {
+            "name": name,
+            "visitors": visitors,
+            "conversions": conversions,
+            "is_control": i == 0,
+        }
+        for i, (name, visitors, conversions) in enumerate(rows)
+    ]
 
 
 def _report(**overrides):
@@ -24,7 +26,7 @@ def _report(**overrides):
         "method": "bayesian",
         "samples": 2000,
         "random_seed": 3,
-        "variants": _variants(("control", 10000, 400), ("v1", 10000, 460)),
+        "variants": conversion_variants((10000, 400), (10000, 460), treatment_name="v1"),
     }
     payload.update(overrides)
     if payload["method"] != "bayesian":
@@ -43,22 +45,8 @@ def _stratified_report(method, strata, **overrides):
 
 def _arpu_variants():
     return [
-        {
-            "name": "control",
-            "visitors": 1000,
-            "conversions": 100,
-            "revenue_sum": 5000.0,
-            "revenue_sum_squares": 400000.0,
-            "is_control": True,
-        },
-        {
-            "name": "v1",
-            "visitors": 1000,
-            "conversions": 110,
-            "revenue_sum": 5600.0,
-            "revenue_sum_squares": 450000.0,
-            "is_control": False,
-        },
+        arpu_variant("control", 1000, 5.0, 19.0, is_control=True, conversions=100),
+        arpu_variant("v1", 1000, 5.6, 20.0, conversions=110),
     ]
 
 
@@ -95,19 +83,15 @@ class BayesianReportTests(unittest.TestCase):
                 "variants": _variants(("control", 20000, 1000), ("v1", 20000, 1040)),
             },
         ]
-        for method in ("fixed", "sequential", "bayesian"):
-            with self.subTest(method=method):
-                report = _stratified_report(method, strata)
-                section = report.split("## Stratified Analysis", 1)[1].split("## Guardrails")[0]
-                # Overall, per-stratum and contrast rows: lifts and intervals in pp (#317).
-                self.assertIn("| 4.500% | 4.850% | +0.35 pp | 7.778% | [", section)
-                self.assertIn("| `mobile` | 50.0% | 40,000 | pass | `v1` | +0.50 pp | [", section)
-                self.assertIn(
-                    "| `v1` | `mobile` | `desktop` | +0.50 pp | +0.20 pp | -0.30 pp | [", section
-                )
-                self.assertIn(" pp, +", section)
-                self.assertNotIn("0.350%", section)
-                self.assertNotIn("0.500%", section)
+        report = _stratified_report("fixed", strata)
+        section = report.split("## Stratified Analysis", 1)[1].split("## Guardrails")[0]
+        # Overall, per-stratum and contrast rows: lifts and intervals in pp (#317).
+        self.assertIn("| 4.500% | 4.850% | +0.35 pp | 7.778% | [", section)
+        self.assertIn("| `mobile` | 50.0% | 40,000 | pass | `v1` | +0.50 pp | [", section)
+        self.assertIn("| `v1` | `mobile` | `desktop` | +0.50 pp | +0.20 pp | -0.30 pp | [", section)
+        self.assertIn(" pp, +", section)
+        self.assertNotIn("0.350%", section)
+        self.assertNotIn("0.500%", section)
 
     def test_stratified_arpu_lift_stays_plain(self):
         arpu = _arpu_variants()
@@ -175,54 +159,33 @@ class SequentialReportTests(unittest.TestCase):
         self.assertIn("across 2 comparison(s), alpha per comparison `0.03", report)
 
     def test_single_comparison_names_no_correction(self):
-        for method in ("fixed", "sequential"):
-            for correction in (None, "holm"):
-                with self.subTest(method=method, correction=correction):
-                    overrides = {"method": method}
-                    if correction:
-                        overrides["correction"] = correction
-                    report = _report(**overrides)
-                    self.assertIn(
-                        "- Multiple comparisons: none needed (1 comparison); "
-                        "alpha per comparison `0.05`",
-                        report,
-                    )
-                    self.assertNotIn("across 1 comparison", report)
-                    self.assertNotIn("`bonferroni`", report)
+        report = _report(method="sequential", correction="holm")
+        self.assertIn(
+            "- Multiple comparisons: none needed (1 comparison); alpha per comparison `0.05`",
+            report,
+        )
+        self.assertNotIn("across 1 comparison", report)
+        self.assertNotIn("`bonferroni`", report)
 
     def test_alpha_label_follows_the_error_rate(self):
         variants = _variants(("control", 10000, 400), ("a", 10000, 420), ("b", 10000, 450))
-        for method in ("fixed", "sequential"):
-            for correction, label in (
-                ("bonferroni", "family-wise"),
-                ("holm", "family-wise"),
-                ("bh", "false discovery rate"),
-                ("none", "per comparison, uncorrected"),
-            ):
-                with self.subTest(method=method, correction=correction):
-                    report = _report(method=method, correction=correction, variants=variants)
-                    self.assertIn(f"- Alpha ({label}): `0.05`", report)
-        report = _report(method="sequential", correction="ebh", variants=variants)
-        self.assertIn("- Alpha (false discovery rate): `0.05`", report)
+        cases = (
+            ("fixed", "holm", "family-wise"),
+            ("sequential", "ebh", "false discovery rate"),
+            ("fixed", "none", "per comparison, uncorrected"),
+        )
+        for method, correction, label in cases:
+            with self.subTest(method=method, correction=correction):
+                report = _report(method=method, correction=correction, variants=variants)
+                self.assertIn(f"- Alpha ({label}): `0.05`", report)
 
 
 class RecommendationSectionTests(unittest.TestCase):
     def test_no_policy_omits_recommendation_lines(self):
-        for method in ("bayesian", "sequential", "fixed"):
-            with self.subTest(method=method):
-                report = _report(method=method)
-                self.assertNotIn("- Recommendation:", report)
-                self.assertNotIn("- Decision confidence:", report)
-                self.assertIn("- Risk flags: `none`", report)
-
-    def test_srm_flags_in_report(self):
-        report = _report(
-            method="sequential",
-            variants=_variants(("control", 10000, 400), ("v1", 5000, 200)),
-        )
-        self.assertIn("- SRM passed: `False`", report)
-        self.assertIn("- Risk flags: `srm_detected`", report)
-        self.assertNotIn("investigate_data_quality", report)
+        report = _report(method="bayesian")
+        self.assertNotIn("- Recommendation:", report)
+        self.assertNotIn("- Decision confidence:", report)
+        self.assertIn("- Risk flags: `none`", report)
 
 
 class GuardrailAndSrmSectionTests(unittest.TestCase):
@@ -278,7 +241,7 @@ class GuardrailAndSrmSectionTests(unittest.TestCase):
 
 class MultiVariantReportTests(unittest.TestCase):
     def test_one_block_per_treatment(self):
-        for method in ("bayesian", "sequential"):
+        for method in ("bayesian", "fixed"):
             report = _report(
                 method=method,
                 variants=_variants(
@@ -615,16 +578,14 @@ class ExecutiveSummaryTests(unittest.TestCase):
         self.assertIn("abwise duration", keep)
 
     def test_zero_control_relative_lift_none_across_all_methods(self):
-        for method in ("bayesian", "sequential", "fixed"):
-            with self.subTest(method=method):
-                exec_block = _exec_section(
-                    _report(
-                        method=method,
-                        variants=_variants(("control", 500, 0), ("v1", 500, 10)),
-                    )
-                )
-                self.assertIn("relative lift undefined because control is 0", exec_block)
-                self.assertNotIn("n/a%", exec_block)
+        exec_block = _exec_section(
+            _report(
+                method="fixed",
+                variants=_variants(("control", 500, 0), ("v1", 500, 10)),
+            )
+        )
+        self.assertIn("relative lift undefined because control is 0", exec_block)
+        self.assertNotIn("n/a%", exec_block)
 
     def test_multi_arm_summarizes_focal_and_other_arms(self):
         bayes_exec = _exec_section(

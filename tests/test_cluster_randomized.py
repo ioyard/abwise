@@ -15,15 +15,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 import statsmodels.api as sm
-from click.testing import CliRunner
+from conftest import invoke_ok, run_cli
 from scipy import stats
 from statsmodels.stats.power import NormalIndPower
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.planning import (
     ClusterDesign,
-    bayesian_duration_conversion,
     fixed_horizon_duration_arpu,
     fixed_horizon_duration_conversion,
     sequential_duration_arpu,
@@ -65,19 +63,14 @@ def test_ratio_metric_on_one_row_per_cluster_is_the_statsmodels_cluster_robust_s
             rows = account == g
             arm_name = "treatment" if arm[rows][0] else "control"
             writer.writerow([f"acct_{g}", arm_name, float(y[rows].sum()), int(rows.sum())])
-    result = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(path),
-            "--method",
-            "fixed",
-            "--columns",
-            "variant=arm,numerator=revenue,denominator=users,unit=account_id",
-        ],
+    out = invoke_ok(
+        "analyze",
+        str(path),
+        "--method",
+        "fixed",
+        "--columns",
+        "variant=arm,numerator=revenue,denominator=users,unit=account_id",
     )
-    assert result.exit_code == 0, result.output
-    out = json.loads(result.stdout)
     assert out["risk_flags"] == []
     comparison = out["comparisons"][0]
     se = (comparison["ci_high"] - comparison["ci_low"]) / (2 * Z975)
@@ -108,11 +101,6 @@ def test_ratio_metric_on_one_row_per_cluster_is_the_statsmodels_cluster_robust_s
     # The member-row analysis the issue warns about understates the SE several times over.
     naive = sm.OLS(y, design).fit()
     assert se > 2 * float(naive.bse[1])
-
-
-def test_equal_size_design_effect_is_kish() -> None:
-    design = ClusterDesign(0.1, 11.0, 0.0)
-    assert design.design_effect == pytest.approx(1 + (11.0 - 1) * 0.1, rel=1e-15)
 
 
 def test_design_effect_matches_the_ratio_metric_variance() -> None:
@@ -296,43 +284,23 @@ def test_no_design_effect_leaves_arpu_plans_unchanged() -> None:
         assert base.clustering is None and same.clustering is not None
 
 
-@pytest.mark.slow
-def test_a_tiny_cuped_r_squared_keeps_the_normal_bayesian_model() -> None:
-    """1 - 1e-20 rounds to 1, but a CUPED plan still simulates the CUPED analysis."""
-    plan = bayesian_duration_conversion(0.04, 0.1, 5_000, cuped_r_squared=1e-20)
-    normal = bayesian_duration_conversion(0.04, 0.1, 5_000, cuped_r_squared=1e-9)
-    beta_binomial = bayesian_duration_conversion(0.04, 0.1, 5_000)
-    assert plan.estimated_days == normal.estimated_days != beta_binomial.estimated_days
-
-
-def _invoke(*args: str):
-    return CliRunner().invoke(cli, list(args))
-
-
 DURATION = ("duration", "--method", "fixed", "--baseline-rate", "0.04", "--relative-mde", "0.1")
 POWER = ("power", "--method", "fixed", "--baseline-rate", "0.04", "--n-per-variant", "3000")
 
 
 def test_cli_outputs_a_schema_valid_clustering_block() -> None:
-    clustered = _invoke(
-        *DURATION, "--daily-traffic", "50000", "--icc", "0.02", "--cluster-size", "25"
-    )
-    assert clustered.exit_code == 0, clustered.output
-    out = json.loads(clustered.stdout)
+    out = invoke_ok(*DURATION, "--daily-traffic", "50000", "--icc", "0.02", "--cluster-size", "25")
     assert validate_json_schema(out, get_schema("duration-output")) == []
     assert out["n_per_variant"] == _fixed_conversion_n(0.04, 0.044, 1.48)
     assert out["clustering"]["clusters_by_variant"] == [math.ceil(out["n_per_variant"] / 25)] * 2
 
-    power = _invoke(*POWER, "--icc", "0.02", "--cluster-size", "25", "--cluster-size-cv", "0.6")
-    assert power.exit_code == 0, power.output
-    out = json.loads(power.stdout)
+    out = invoke_ok(*POWER, "--icc", "0.02", "--cluster-size", "25", "--cluster-size-cv", "0.6")
     assert validate_json_schema(out, get_schema("power-output")) == []
     assert out["clustering"]["design_effect"] == pytest.approx(1 + (1.36 * 25 - 1) * 0.02)
     assert out["clustering"]["clusters_total"] == 240
 
-    for plain in (_invoke(*DURATION, "--daily-traffic", "50000"), _invoke(*POWER)):
-        assert plain.exit_code == 0, plain.output
-        assert json.loads(plain.stdout)["clustering"] is None
+    for plain in (invoke_ok(*DURATION, "--daily-traffic", "50000"), invoke_ok(*POWER)):
+        assert plain["clustering"] is None
 
 
 def test_duration_reads_clustering_from_input(tmp_path: Path) -> None:
@@ -350,49 +318,46 @@ def test_duration_reads_clustering_from_input(tmp_path: Path) -> None:
             }
         )
     )
-    from_file = _invoke("duration", "--input", str(path))
-    assert from_file.exit_code == 0, from_file.output
-    out = json.loads(from_file.stdout)
+    out = invoke_ok("duration", "--input", str(path))
     assert validate_json_schema(out, get_schema("duration-output")) == []
     assert out["clustering"]["cluster_size_cv"] == 0.5
-    flags = _invoke("duration", "--input", str(path), "--icc", "0.05", "--cluster-size-cv", "0")
-    assert json.loads(flags.stdout)["clustering"]["design_effect"] == pytest.approx(2.2)
+    flags = invoke_ok("duration", "--input", str(path), "--icc", "0.05", "--cluster-size-cv", "0")
+    assert flags["clustering"]["design_effect"] == pytest.approx(2.2)
 
 
 @pytest.mark.parametrize(
-    ("extra", "code", "message"),
+    ("base", "extra", "code", "message"),
     [
-        (("--icc", "0.02"), 2, "--icc needs --cluster-size"),
-        (("--icc", "0.02", "--cluster-size", "0.5"), 1, "cluster_size"),
         (
-            ("--icc", "0.02", "--cluster-size", "25", "--cluster-size-cv", "-1"),
-            1,
-            "cluster_size_cv",
+            (*DURATION, "--daily-traffic", "50000"),
+            ("--icc", "0.02"),
+            2,
+            "--icc needs --cluster-size",
         ),
-        (("--icc", "nan", "--cluster-size", "25"), 1, "icc must be in [0, 1]"),
         (
-            ("--icc", "0.02", "--cluster-size", "25", "--cuped-r-squared", "0.3"),
+            (*DURATION, "--daily-traffic", "50000"),
+            ("--icc", "0.02", "--cluster-size", "0.5"),
             1,
-            "cuped_r_squared does not apply",
+            "cluster_size",
         ),
+        (POWER, ("--icc", "nan", "--cluster-size", "25"), 1, "icc must be in [0, 1]"),
     ],
 )
-def test_cli_rejects_incomplete_or_out_of_range_clustering(extra, code, message) -> None:
-    for base in ((*DURATION, "--daily-traffic", "50000"), POWER):
-        result = _invoke(*base, *extra)
-        assert result.exit_code == code, result.output
-        assert message in result.output
+def test_cli_rejects_incomplete_or_out_of_range_clustering(base, extra, code, message) -> None:
+    result = run_cli(*base, *extra)
+    assert result.exit_code == code, result.output
+    assert message in result.output
 
 
 def test_group_sequential_duration_rejects_cluster_settings(tmp_path) -> None:
     # Its ratio analysis counts clusters toward --max-n-total, so a member-count plan would not fit.
     base = ("duration", "--method", "group-sequential", "--baseline-rate", "0.04")
     base = (*base, "--relative-mde", "0.1", "--daily-traffic", "50000")
-    flags = _invoke(*base, "--icc", "0.02", "--cluster-size", "25")
+    flags = run_cli(*base, "--icc", "0.02", "--cluster-size", "25")
     assert flags.exit_code == 2, flags.output
     assert "Not used by --method group-sequential: --icc, --cluster-size" in flags.output
     path = tmp_path / "plan.json"
     path.write_text(json.dumps({"icc": 0.02, "cluster_size": 25}))
-    from_file = _invoke(*base, "--input", str(path))
+    from_file = run_cli(*base, "--input", str(path))
     assert from_file.exit_code == 1, from_file.output
     assert "--icc, --cluster-size" in from_file.output

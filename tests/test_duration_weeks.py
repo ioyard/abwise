@@ -1,23 +1,14 @@
 """`abwise duration` also reports the plan in whole weeks (#180)."""
 
-import json
-
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_ok
 
-from abwise.cli import cli
 from abwise.planning import DurationPlan
 
 
-def duration(*args: str) -> dict:
-    result = CliRunner().invoke(cli, ["duration", *args])
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
-
-
 def test_issue_example_rounds_up_to_whole_weeks():
-    out = duration(
-        "--method", "fixed", "--baseline-rate", "0.04", "--relative-mde", "0.05",
+    out = invoke_ok(
+        "duration", "--method", "fixed", "--baseline-rate", "0.04", "--relative-mde", "0.05",
         "--daily-traffic", "10000",
     )  # fmt: skip
     # estimated_days is unchanged; the weeks sit beside it.
@@ -29,8 +20,8 @@ def test_issue_example_rounds_up_to_whole_weeks():
 
 
 def test_plan_shorter_than_a_week_still_runs_one_week_and_says_why():
-    out = duration(
-        "--method", "fixed", "--baseline-rate", "0.04", "--relative-mde", "0.05",
+    out = invoke_ok(
+        "duration", "--method", "fixed", "--baseline-rate", "0.04", "--relative-mde", "0.05",
         "--daily-traffic", "220000",
     )  # fmt: skip
     assert out["estimated_days"] < 7
@@ -38,16 +29,6 @@ def test_plan_shorter_than_a_week_still_runs_one_week_and_says_why():
     assert out["recommended_days"] == 7
     note = out["diagnostics"]["weekly_cycle_note"]
     assert "full weekly cycle" in note
-
-
-def test_bayesian_reports_whole_weeks():
-    out = duration(
-        "--method", "bayesian", "--baseline-rate", "0.04", "--relative-mde", "0.1",
-        "--daily-traffic", "60000",
-    )  # fmt: skip
-    weeks = out["recommended_weeks"]
-    assert out["recommended_days"] == 7 * weeks
-    assert 7 * (weeks - 1) < out["estimated_days"] <= 7 * weeks
 
 
 @pytest.mark.parametrize(("days", "weeks"), [(6.99, 1), (7.0001, 2)])

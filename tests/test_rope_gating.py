@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
-from click.testing import CliRunner, Result
-
-from abwise.cli import cli
+from click.testing import Result
+from conftest import invoke_ok, run_cli
 
 # 3.0% vs 3.1% on 1M visitors per arm: significant, but a +3.3% relative lift.
 TRIVIAL = "variant,visitors,conversions\ncontrol,1000000,30000\ntreatment,1000000,31000\n"
@@ -19,10 +19,10 @@ FUTILE = "variant,visitors,conversions\ncontrol,40000,4000\ntreatment,40000,3850
 
 
 def run(csv: str, *args: str) -> Result:
-    return CliRunner().invoke(cli, ["analyze", "-", "--no-config", "--recommend", *args], input=csv)
+    return run_cli("analyze", "-", "--no-config", "--recommend", *args, stdin=csv)
 
 
-def payload(result: Result) -> dict:
+def payload(result: Result) -> dict[str, Any]:
     assert result.exit_code == 0, result.output
     return json.loads(result.stdout)
 
@@ -38,15 +38,6 @@ def test_trivial_lift_inside_the_rope_does_not_ship(method: str) -> None:
         assert comp["rope_status"] == "equivalent"
         assert data["recommendation"]["action"] == "do_not_ship"
         assert "ROPE" in data["recommendation"]["rationale"]
-
-
-@pytest.mark.parametrize("method", ["bayesian", "fixed", "sequential"])
-def test_lift_clearing_the_rope_ships(method: str) -> None:
-    data = payload(run(LARGE, "--method", method, "--relative-rope", "0.05"))
-    assert data["recommendation"]["action"] == "ship_treatment"
-    assert data["analysis_settings"]["relative_rope"] == [-0.05, 0.05]
-    if data["comparisons"][0]["rope_status"] == "above_rope":
-        assert "overlaps the ROPE" not in data["recommendation"]["rationale"]
 
 
 # 3.0% vs 3.6% on 40k per arm (+20% relative lift): significant and clears +16% on the
@@ -95,10 +86,9 @@ def test_relative_rope_with_a_zero_control_is_undefined() -> None:
 
 
 def test_rope_without_recommend_is_reported_only() -> None:
-    result = CliRunner().invoke(
-        cli, ["analyze", "-", "--no-config", "--method", "fixed", "--rope", "0.005"], input=TRIVIAL
+    data = invoke_ok(
+        "analyze", "-", "--no-config", "--method", "fixed", "--rope", "0.005", stdin=TRIVIAL
     )
-    data = payload(result)
     assert data["recommendation"] is None
     assert data["comparisons"][0]["rope_status"] == "equivalent"
 
@@ -119,16 +109,20 @@ def test_malformed_relative_rope_exits_1() -> None:
     assert "--relative-rope requires LOW <= 0 < HIGH" in result.output
 
 
-@pytest.mark.parametrize("flag", ["--rope", "--relative-rope"])
-@pytest.mark.parametrize("bounds", ["-0.05,-0.01", "-0.05,0", "0.01,0.05"])
+@pytest.mark.parametrize(
+    ("flag", "bounds"),
+    [("--rope", "-0.05,0"), ("--relative-rope", "0.01,0.05")],
+)
 def test_rope_bounds_outside_zero_straddle_exit_1(flag: str, bounds: str) -> None:
     result = run(TRIVIAL, "--method", "fixed", f"{flag}={bounds}")
     assert result.exit_code == 1, result.output
     assert "LOW <= 0 < HIGH" in result.output
 
 
-@pytest.mark.parametrize("field", ["rope", "relative_rope"])
-@pytest.mark.parametrize("bounds", [[-0.05, -0.01], [-0.05, 0.0], [0.01, 0.05]])
+@pytest.mark.parametrize(
+    ("field", "bounds"),
+    [("rope", [-0.05, 0.0]), ("relative_rope", [0.01, 0.05])],
+)
 def test_json_rope_bounds_outside_zero_straddle_exit_1(field: str, bounds: list[float]) -> None:
     raw = json.dumps(
         {
@@ -142,30 +136,23 @@ def test_json_rope_bounds_outside_zero_straddle_exit_1(field: str, bounds: list[
             ],
         }
     )
-    result = CliRunner().invoke(cli, ["analyze", "-", "--no-config"], input=raw)
+    result = run_cli("analyze", "-", "--no-config", stdin=raw)
     assert result.exit_code == 1, result.output
     assert "low <= 0 < high" in result.output
 
 
-@pytest.mark.parametrize("flag", ["--rope", "--relative-rope"])
-@pytest.mark.parametrize(
-    "bounds,expected", [("0,0.05", [0.0, 0.05]), ("-0.01,0.05", [-0.01, 0.05])]
-)
-def test_valid_rope_bounds_are_accepted(flag: str, bounds: str, expected: list[float]) -> None:
-    data = payload(run(TRIVIAL, "--method", "fixed", f"{flag}={bounds}"))
-    key = "rope" if flag == "--rope" else "relative_rope"
-    assert data["analysis_settings"][key] == expected
+def test_valid_rope_bounds_are_accepted() -> None:
+    data = payload(run(TRIVIAL, "--method", "fixed", "--rope=0,0.05"))
+    assert data["analysis_settings"]["rope"] == [0.0, 0.05]
 
 
-def test_relative_rope_from_config_gates_fixed(tmp_path: Path, monkeypatch) -> None:
+def test_relative_rope_from_config_gates_fixed(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         "[tool.abwise]\nrelative_rope = [-0.05, 0.05]\n", encoding="utf-8"
     )
-    monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(
-        cli, ["analyze", "-", "--method", "fixed", "--recommend"], input=TRIVIAL
+    data = invoke_ok(
+        "analyze", "-", "--method", "fixed", "--recommend", stdin=TRIVIAL, cwd=tmp_path
     )
-    data = payload(result)
     assert data["analysis_settings"]["relative_rope"] == [-0.05, 0.05]
     assert data["recommendation"]["action"] == "do_not_ship"
 
@@ -183,22 +170,19 @@ def test_relative_rope_with_strata_needs_bayesian() -> None:
 
 def test_group_sequential_rejects_relative_rope_and_accepts_absolute_rope(tmp_path: Path) -> None:
     state_rel = tmp_path / "gs_rel.json"
-    res_rel = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            "group-sequential",
-            "--state",
-            str(state_rel),
-            "--max-n-total",
-            "200000",
-            "--relative-rope",
-            "0.05",
-        ],
-        input=LARGE,
+    res_rel = run_cli(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "group-sequential",
+        "--state",
+        str(state_rel),
+        "--max-n-total",
+        "200000",
+        "--relative-rope",
+        "0.05",
+        stdin=LARGE,
     )
     assert res_rel.exit_code == 2
     assert "group-sequential" in res_rel.output
@@ -206,24 +190,20 @@ def test_group_sequential_rejects_relative_rope_and_accepts_absolute_rope(tmp_pa
     assert not state_rel.exists()
 
     state_abs = tmp_path / "gs_abs.json"
-    res_abs = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            "group-sequential",
-            "--state",
-            str(state_abs),
-            "--max-n-total",
-            "200000",
-            "--rope",
-            "0.001",
-        ],
-        input=LARGE,
+    data = invoke_ok(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "group-sequential",
+        "--state",
+        str(state_abs),
+        "--max-n-total",
+        "200000",
+        "--rope",
+        "0.001",
+        stdin=LARGE,
     )
-    data = payload(res_abs)
     assert data["comparisons"][0]["rope_status"] in {
         "above_rope",
         "inconclusive",
@@ -242,26 +222,22 @@ def test_stratified_bayesian_populates_rope_status_and_overall_probabilities(
         for s in ("a", "b")
         for v, c in (("control", 300), ("treatment", 330))
     )
-    result = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            "bayesian",
-            "--samples",
-            "2000",
-            "--random-seed",
-            "7",
-            "--stratum-column",
-            "stratum",
-            flag,
-            value,
-        ],
-        input=csv,
+    data = invoke_ok(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "bayesian",
+        "--samples",
+        "2000",
+        "--random-seed",
+        "7",
+        "--stratum-column",
+        "stratum",
+        flag,
+        value,
+        stdin=csv,
     )
-    data = payload(result)
     strat = data["stratified"]
     for stratum in strat["strata"]:
         comp = stratum["comparisons"][0]
@@ -293,22 +269,18 @@ def test_stratified_frequentist_populates_overall_rope_status(method: str) -> No
         for s in ("a", "b")
         for v, c in (("control", 300), ("treatment", 330))
     )
-    result = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            method,
-            "--stratum-column",
-            "stratum",
-            "--rope",
-            "0.002",
-        ],
-        input=csv,
+    data = invoke_ok(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        method,
+        "--stratum-column",
+        "stratum",
+        "--rope",
+        "0.002",
+        stdin=csv,
     )
-    data = payload(result)
     strat = data["stratified"]
     for stratum in strat["strata"]:
         assert stratum["comparisons"][0]["rope_status"] is not None

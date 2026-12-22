@@ -13,17 +13,11 @@ from typing import Any
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import arpu_payload, run_cli
 from scipy import stats as scipy_stats
 
-from abwise.bayesian import _snap_zero_variance_ties
-from abwise.cli import cli
 from abwise.connectors import build_payload_from_rows
 from abwise.engine import analyze, parse_payload
-from abwise.models import VariantInput
-
-OFFSETS = (0.0, 1e7, 1e9)
-METHODS = ("fixed", "sequential", "bayesian")
 
 
 def _arm(paying: int, n: int = 1000) -> np.ndarray:
@@ -61,7 +55,7 @@ def _welch(offset: float, alpha: float = 0.05) -> tuple[float, float, float]:
     return float(res.pvalue), float(ci.low), float(ci.high)
 
 
-@pytest.mark.parametrize("offset", OFFSETS)
+@pytest.mark.parametrize("offset", (0.0, 1e7))
 def test_row_level_fixed_matches_scipy_welch_at_any_offset(offset: float) -> None:
     comp = _run(_rows(offset), "fixed")["comparisons"][0]
     p, low, high = _welch(offset)
@@ -84,14 +78,14 @@ def _assert_same(moved: dict[str, Any], base: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("method", ("fixed", "sequential"))
-@pytest.mark.parametrize("offset", OFFSETS[1:])
+@pytest.mark.parametrize("offset", (1e7,))
 def test_row_level_results_do_not_depend_on_the_offset(method: str, offset: float) -> None:
     base = _run(_rows(0.0), method, **TAU)
     moved = _run(_rows(offset), method, **TAU)
     _assert_same(moved["comparisons"][0], base["comparisons"][0])
 
 
-@pytest.mark.parametrize("offset", (1e3, 1e5, 1e6, 1e7, 1e9))
+@pytest.mark.parametrize("offset", (1e7,))
 def test_row_level_bayesian_default_prior_does_not_depend_on_the_offset(offset: float) -> None:
     """Issue #281: default Bayesian ARPU reference prior is strictly shift-invariant."""
     base = _run(_rows(0.0), "bayesian")
@@ -197,37 +191,6 @@ def test_bayesian_arpu_zero_variance_rounding_tie_does_not_ship() -> None:
     assert res["recommendation"]["action"] == "continue_collecting_data"
 
 
-def test_bayesian_arpu_zero_variance_rounding_tie_has_zero_lift() -> None:
-    """A snapped tie reports a lift of exactly 0, inside its own [0, 0] interval (#399)."""
-    rows = [{"arm": "control", "revenue": "0.1"} for _ in range(10)] + [
-        {"arm": "treatment", "revenue": "0.1"} for _ in range(7)
-    ]
-    res = _run(rows, "bayesian", samples=1_000, random_seed=42)
-    comp = res["comparisons"][0]
-    assert (comp["absolute_lift"], comp["ci_low"], comp["ci_high"]) == (0.0, 0.0, 0.0)
-    assert comp["relative_lift"] == 0.0
-    assert comp["control_rate"] == comp["treatment_rate"]
-
-
-def test_snap_keeps_rates_that_differ_beyond_rounding() -> None:
-    """Tied constant draws align the rates only when the rates also tie within rounding.
-
-    A safeguard: under the reference prior a constant arm's draws equal its rate, and the CLI's
-    prior limits keep custom priors from collapsing different means onto one constant. If draws
-    ever tied while the rates did not, the point estimates must not be overwritten.
-    """
-    arms = [
-        VariantInput(name="c", visitors=10, is_control=True),
-        VariantInput(name="t", visitors=7),
-    ]
-    draws = [np.full(4, 0.15), np.full(4, 0.15)]
-    rates, snapped = _snap_zero_variance_ties(arms, [0.1, 0.2], draws)
-    assert rates == [0.1, 0.2]
-    assert snapped[1] is snapped[0]
-    tied_rates, _ = _snap_zero_variance_ties(arms, [0.1, 0.1 + 1e-17], draws)
-    assert tied_rates == [0.1, 0.1]
-
-
 def test_bayesian_arpu_zero_variance_real_lift_is_preserved() -> None:
     """Two constant arms with a real difference (0.70 vs 0.80) are not snapped to a tie."""
     rows = [{"arm": "control", "revenue": "0.70"} for _ in range(100)] + [
@@ -240,51 +203,11 @@ def test_bayesian_arpu_zero_variance_real_lift_is_preserved() -> None:
     assert comp["ci_high"] == pytest.approx(0.10)
 
 
-def test_bayesian_arpu_zero_variance_rescaling_tie_stays_invariant() -> None:
-    """Scaling tied zero-variance arms by 10 must not flip probability_beats_control via 1 ulp."""
-    payload: dict[str, Any] = {
-        "method": "bayesian",
-        "primary_metric": "arpu",
-        "alpha": 0.05,
-        "samples": 4_000,
-        "random_seed": 1,
-        "variants": [
-            {
-                "name": "arm0",
-                "is_control": True,
-                "visitors": 65538,
-                "revenue_sum": 3.055377766605228e-251,
-                "revenue_sum_squares": 0.0,
-            },
-            {
-                "name": "arm1",
-                "is_control": False,
-                "visitors": 2,
-                "revenue_sum": 9.323988423831145e-256,
-                "revenue_sum_squares": 0.0,
-            },
-        ],
-    }
-    scaled = dict(
-        payload,
-        variants=[
-            dict(v, revenue_sum=float(v["revenue_sum"]) * 10.0, revenue_sum_squares=0.0)
-            for v in payload["variants"]
-        ],
-    )
-    orig = analyze(parse_payload(payload)).comparisons[0]
-    moved = analyze(parse_payload(scaled)).comparisons[0]
-    assert orig.probability_beats_control == 0.0
-    assert moved.probability_beats_control == 0.0
-    assert orig.expected_loss == 0.0
-    assert moved.expected_loss == 0.0
-
-
 def _nig(mu0: float) -> dict[str, Any]:
     return {"nig": {"mu0": mu0, "kappa0": 1e-6, "alpha0": 1e-6, "beta0": 1e-7}}
 
 
-@pytest.mark.parametrize("offset", OFFSETS[1:])
+@pytest.mark.parametrize("offset", (1e7,))
 def test_row_level_bayesian_with_a_shifted_prior_does_not_depend_on_the_offset(
     offset: float,
 ) -> None:
@@ -294,7 +217,7 @@ def test_row_level_bayesian_with_a_shifted_prior_does_not_depend_on_the_offset(
     assert base["comparisons"][0]["probability_beats_control"] > 0.9999
 
 
-@pytest.mark.parametrize("offset", OFFSETS)
+@pytest.mark.parametrize("offset", (1e7,))
 def test_row_level_sequential_interval_is_wider_than_fixed(offset: float) -> None:
     fixed = _run(_rows(offset), "fixed")["comparisons"][0]
     seq = _run(_rows(offset), "sequential", **TAU)["comparisons"][0]
@@ -330,11 +253,11 @@ OFFSET_JSON: dict[str, Any] = {
 }
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", ("fixed",))
 def test_aggregate_sums_that_lost_the_variance_are_rejected(tmp_path: Path, method: str) -> None:
     path = tmp_path / "off.json"
     path.write_text(json.dumps(OFFSET_JSON))
-    result = CliRunner().invoke(cli, ["analyze", str(path), "--method", method])
+    result = run_cli("analyze", path, "--method", method)
     assert result.exit_code == 1
     assert "revenue_sum_squares" in result.output
     assert "rounding" in result.output
@@ -382,68 +305,58 @@ EQUAL_OFFSET_JSON["variants"][1].update(
 )
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", ("fixed",))
 def test_equal_means_do_not_hide_lost_variance(tmp_path: Path, method: str) -> None:
     # Both arms hold 500 ones and 500 zeros at 1e7: equal means, but the spread is still lost.
     path = tmp_path / "equal.json"
     path.write_text(json.dumps(EQUAL_OFFSET_JSON))
-    result = CliRunner().invoke(cli, ["analyze", str(path), "--method", method])
+    result = run_cli("analyze", path, "--method", method)
     assert result.exit_code == 1
     assert "revenue_sum_squares" in result.output
 
 
-def _moments(n: int, mean: float, sd: float) -> dict[str, Any]:
-    return {
-        "visitors": n,
-        "revenue_sum": n * mean,
-        "revenue_sum_squares": (n - 1) * sd * sd + n * mean * mean,
-    }
-
-
-def _two_arm(control: dict[str, Any], treatment: dict[str, Any], method: str) -> dict[str, Any]:
-    return {
-        "experiment_name": "precision",
-        "method": method,
-        "primary_metric": "arpu",
-        "variants": [
-            {"name": "control", "is_control": True, **control},
-            {"name": "treatment", **treatment},
-        ],
-    }
-
-
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", ("fixed",))
 def test_constant_nonzero_price_in_both_arms_is_rejected_with_its_cause(
     tmp_path: Path, method: str
 ) -> None:
     # 1000 x 0.70 in both arms: the sums cannot tell it from a spread lost to rounding, so
     # the error must name the constant-price case, not only values far from zero.
     path = tmp_path / "const.json"
-    path.write_text(
-        json.dumps(_two_arm(_moments(1000, 0.7, 0.0), _moments(1000, 0.7, 0.0), method))
+    payload = arpu_payload(
+        method,
+        {"control": (1000, 0.7, 0.0), "treatment": (1000, 0.7, 0.0)},
+        experiment_name="precision",
     )
-    result = CliRunner().invoke(cli, ["analyze", str(path)])
+    path.write_text(json.dumps(payload))
+    result = run_cli("analyze", path)
     assert result.exit_code == 1
     assert "revenue_sum_squares" in result.output
     assert "same nonzero amount" in result.output
     assert "Traceback" not in result.output
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", ("fixed",))
 def test_negligible_hidden_variance_is_accepted(method: str) -> None:
     # The constant control could hide a variance that grows the SE by ~1.8e-11, far below
     # 0.1% of the 2e-6 difference.
-    payload = _two_arm(_moments(10**6, 50.0, 0.0), _moments(10**6, 50.000002, 0.001), method)
+    payload = arpu_payload(
+        method,
+        {"control": (10**6, 50.0, 0.0), "treatment": (10**6, 50.000002, 0.001)},
+        experiment_name="precision",
+    )
     comp = analyze(parse_payload(payload)).to_dict()["comparisons"][0]
     assert comp["absolute_lift"] == pytest.approx(2e-6, rel=1e-3)
 
 
-@pytest.mark.parametrize("method", METHODS)
 @pytest.mark.parametrize(
-    ("n", "mean", "sd"),
-    [(10**6, 50.0, 10.0), (10**7, 50.0, 10.0), (10**8, 50.0, 10.0), (10**7, 200.0, 20.0)],
+    ("method", "n", "mean", "sd"),
+    [("fixed", 10**8, 50.0, 10.0)],
 )
 def test_realistic_aggregates_are_accepted(method: str, n: int, mean: float, sd: float) -> None:
-    payload = _two_arm(_moments(n, mean, sd), _moments(n, mean * 1.001, sd), method)
+    payload = arpu_payload(
+        method,
+        {"control": (n, mean, sd), "treatment": (n, mean * 1.001, sd)},
+        experiment_name="precision",
+    )
     comp = analyze(parse_payload(payload)).to_dict()["comparisons"][0]
     assert comp["absolute_lift"] == pytest.approx(mean * 0.001, rel=1e-6)

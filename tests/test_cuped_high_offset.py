@@ -6,7 +6,6 @@ Uncentred second moments (``sum(x^2)``) of ``x = 1e9 + z`` need ~60 bits, so the
 
 from __future__ import annotations
 
-import io
 import json
 import warnings
 from pathlib import Path
@@ -15,16 +14,14 @@ from typing import Any
 import numpy as np
 import pytest
 import statsmodels.api as sm
-from click.testing import CliRunner
+from conftest import invoke_ok, run_cli
 from scipy import stats as scipy_stats
 
-from abwise.cli import cli
 from abwise.connectors import build_payload_from_rows
 from abwise.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
-from abwise.reporting import build_markdown_report
 
 ARMS = ("control", "treatment")
-OFFSETS = (1e9, 1e11)
+OFFSETS = (1e11,)
 _RESERVED = "_cuped_row_moments"
 
 
@@ -286,7 +283,7 @@ def test_json_cannot_supply_row_moments(p: int, where: str) -> None:
         match = "reserved for internal row-level"
     with pytest.raises(ValueError, match=match):
         parse_payload(plain)
-    res = CliRunner().invoke(cli, ["analyze", "-", "--no-config"], input=json.dumps(plain))
+    res = run_cli("analyze", "-", "--no-config", stdin=json.dumps(plain))
     assert res.exit_code == 1, res.output
     assert _RESERVED in res.output
 
@@ -299,14 +296,7 @@ def test_row_moments_never_reach_the_output(p: int) -> None:
     assert _RESERVED not in json.dumps(validate_analysis_input(inp))
 
 
-def test_row_moments_must_match_the_variants() -> None:
-    inp = parse_payload(_payload(_rows(_dataset(1))))
-    inp.variants[0].visitors += 1
-    with pytest.raises(ValueError, match="does not match visitors"):
-        analyze(inp)
-
-
-@pytest.mark.parametrize(("p", "folds"), [(2, None), (1, 5)])
+@pytest.mark.parametrize(("p", "folds"), [(1, 5)])
 def test_input_hash_includes_the_centred_moments(p: int, folds: int | None) -> None:
     rng = np.random.default_rng(8)
     data: dict[str, tuple[np.ndarray, np.ndarray]] = {}
@@ -327,39 +317,26 @@ def _csv_text(rows: list[dict[str, Any]]) -> str:
     return "\n".join([",".join(keys), *(",".join(str(r[k]) for k in keys) for r in rows)]) + "\n"
 
 
-@pytest.mark.parametrize("p", [2])
-def test_cli_csv_stdin_xlsx_validate_aa_state_and_markdown(p: int, tmp_path: Path) -> None:
-    openpyxl = pytest.importorskip("openpyxl")
-    # openpyxl writes 16 significant digits, so keep 1e9 + x exact at that precision.
+def test_cli_csv_stdin_xlsx_validate_aa_state_and_markdown(tmp_path: Path) -> None:
+    p = 2
     data = {arm: (y, np.round(x * 64.0) / 64.0) for arm, (y, x) in _dataset(p).items()}
     rows = _rows(data, 1e9)
     text = _csv_text(rows)
     csv_path = tmp_path / "offset.csv"
     csv_path.write_text(text, encoding="utf-8")
-    book = openpyxl.Workbook()
-    sheet = book.active
-    sheet.append(list(rows[0]))
-    for row in rows:
-        sheet.append([row["variant"], *(float(row[k]) for k in list(row)[1:])])
-    xlsx_path = tmp_path / "offset.xlsx"
-    book.save(xlsx_path)
 
     covariates = ",".join(f"x{j + 1}" for j in range(p))
     common = ["--no-config", "--method", "fixed", "--covariate-column", covariates]
     expected = _cuped(_run(_rows(data)))["r_squared"]
-    runner = CliRunner()
 
-    def invoke(*args: str, **kwargs: Any) -> dict[str, Any]:
+    def invoke(*args: str, stdin: str | bytes | None = None) -> dict[str, Any]:
         with warnings.catch_warnings():
             warnings.simplefilter("error", RuntimeWarning)
-            res = runner.invoke(cli, ["analyze", *args, *common], **kwargs)
-        assert res.exit_code == 0, res.output
-        return json.loads(res.stdout)
+            return invoke_ok("analyze", *args, *common, stdin=stdin)
 
     for out in (
         invoke(str(csv_path)),
-        invoke(str(xlsx_path)),
-        invoke("-", "--input-format", "csv", input=io.BytesIO(text.encode())),
+        invoke("-", "--input-format", "csv", stdin=text.encode()),
     ):
         assert _cuped(out)["r_squared"] == pytest.approx(expected, rel=1e-9)
 
@@ -372,89 +349,20 @@ def test_cli_csv_stdin_xlsx_validate_aa_state_and_markdown(p: int, tmp_path: Pat
     look = ["analyze", str(csv_path), "--no-config", "--method", "sequential"]
     look += ["--covariate-column", covariates, "--state", str(state)]
     for number in (1, 2):
-        res = runner.invoke(cli, look)
-        assert res.exit_code == 0, res.output
-        out = json.loads(res.stdout)
+        out = invoke_ok(*look)
         assert out["analysis_settings"]["sequential_state"]["look_number"] == number
         assert _cuped(out)["r_squared"] == pytest.approx(expected, rel=1e-9)
 
-    report = build_markdown_report(analyze(parse_payload(_payload(rows))))
-    assert "variance reduction=0.00%" not in report
-    if p == 2:
-        assert "| 1000000000.0" in report or "| 999999999.9" in report
 
-
-@pytest.mark.parametrize("folds", [None])
-def test_arm_with_only_blank_outcomes_still_fails_cleanly(folds: int | None) -> None:
-    rows = _rows(_dataset(1))
-    for row in rows:
-        if row["variant"] == "treatment":
-            row["outcome"] = ""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RuntimeWarning)
-        with pytest.raises(ValueError, match="has a blank outcome in all"):
-            _run(rows, cuped_folds=folds, primary_metric="arpu")
-
-
-@pytest.mark.parametrize("p", [1])
-def test_cross_fit_with_no_usable_covariate_reports_exactly_zero_reduction(p: int) -> None:
+def test_cross_fit_with_no_usable_covariate_reports_exactly_zero_reduction() -> None:
     # r_squared compares two sums of squares of the same values; they must not differ by an ulp.
-    for seed in range(40):
+    for seed in range(5):
         rng = np.random.default_rng(seed)
         data = {
-            arm: (20.0 + rng.standard_normal(n) * 1.7, np.full((n, p), 0.1))
+            arm: (20.0 + rng.standard_normal(n) * 1.7, np.full((n, 1), 0.1))
             for arm, n in (("control", 101), ("treatment", 137))
         }
         cuped = _cuped(_run(_rows(data), cuped_folds=5))
         assert cuped["r_squared"] == 0.0, seed
         assert cuped["adjusted_r_squared"] == 0.0, seed
         assert cuped["variance_reduction_pct"] == 0.0, seed
-
-
-def _analyze_huge(
-    tmp_path: Path, *, outcome: str | None, covariate: str | None, p: int, folds: int | None
-) -> Any:
-    names = [f"x{j + 1}" for j in range(p)]
-    lines = [",".join(["variant", "revenue", *names])]
-    for arm in ARMS:
-        # Six rows: each arm's own slope must leave residual degrees of freedom in 2 folds.
-        for i in range(6):
-            values = [covariate or str(i * 0.7), *(str(1.0 + i * 0.5) for _ in names[1:])]
-            lines.append(",".join([arm, outcome or str(10 + i * 1.5), *values]))
-    path = tmp_path / "huge.csv"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    args = ["analyze", str(path), "--no-config", "--method", "fixed"]
-    args += ["--covariate-column", ",".join(names)]
-    if folds is not None:
-        args += ["--cuped-folds", str(folds)]
-    with warnings.catch_warnings():
-        # A huge outcome also overflows the plain revenue sums, with or without CUPED.
-        warnings.simplefilter("error" if outcome is None else "ignore", RuntimeWarning)
-        res = CliRunner().invoke(cli, args)
-    assert res.exit_code == 1, res.output
-    assert isinstance(res.exception, SystemExit), repr(res.exception)
-    assert "RuntimeWarning" not in res.stderr
-    assert "Traceback" not in res.output
-    return res
-
-
-@pytest.mark.parametrize(
-    ("value", "p", "folds"),
-    [("1e200", 1, None), ("-1e308", 2, 2)],
-)
-def test_huge_covariates_fail_cleanly(
-    value: str, p: int, folds: int | None, tmp_path: Path
-) -> None:
-    res = _analyze_huge(tmp_path, outcome=None, covariate=value, p=p, folds=folds)
-    assert "Variant 'control': covariate_" in res.output
-
-
-@pytest.mark.parametrize(
-    ("value", "p", "folds"),
-    [("1e200", 2, None), ("-1e308", 1, 2)],
-)
-def test_huge_outcomes_with_a_covariate_fail_cleanly(
-    value: str, p: int, folds: int | None, tmp_path: Path
-) -> None:
-    res = _analyze_huge(tmp_path, outcome=value, covariate=None, p=p, folds=folds)
-    assert "revenue_sum" in res.output

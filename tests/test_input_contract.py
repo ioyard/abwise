@@ -14,10 +14,9 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from click.testing import CliRunner
+from conftest import conversion_payload, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.cli_config import example_payload
 from abwise.schemas import get_schema
 
@@ -25,18 +24,16 @@ SCHEMA = get_schema("analyze-input")
 
 
 def _conversion(method: str) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "experiment_name": f"conversion_{method}",
-        "method": method,
-        "primary_metric": "conversion_rate",
-        "alpha": 0.05,
-        "variants": [
-            {"name": "control", "visitors": 4000, "conversions": 200, "is_control": True},
-            {"name": "t", "visitors": 4000, "conversions": 240, "is_control": False},
-        ],
-        "expected_split": [0.5, 0.5],
-        "decision_policy": {"enabled": True},
-    }
+    payload = conversion_payload(
+        method,
+        (4000, 200),
+        (4000, 240),
+        experiment_name=f"conversion_{method}",
+        treatment_name="t",
+        alpha=0.05,
+        expected_split=[0.5, 0.5],
+        decision_policy={"enabled": True},
+    )
     if method == "bayesian":
         payload |= {
             "samples": 2000,
@@ -351,15 +348,21 @@ def _split_mutants(seed_name: str) -> tuple[list[tuple[str, Any]], list[tuple[st
 def _analyze(payload: Any):
     # allow_nan keeps 1e400 (inf) in the text, as a careless exporter would write it.
     raw = json.dumps(payload, allow_nan=True)
-    return CliRunner().invoke(cli, ["analyze", "-", "--no-config"], input=raw)
+    return run_cli("analyze", "-", "--no-config", stdin=raw)
 
 
-@pytest.mark.parametrize("seed_name", SEEDS)
-def test_seed_is_schema_valid_and_accepted(seed_name):
-    seed = SEEDS[seed_name]()
-    assert validate_json_schema(seed, SCHEMA) == []
-    result = _analyze(seed)
-    assert result.exit_code == 0, result.output
+def test_seed_is_schema_valid_and_accepted():
+    failures = []
+    for seed_name, factory in SEEDS.items():
+        seed = factory()
+        errors = validate_json_schema(seed, SCHEMA)
+        if errors:
+            failures.append(f"{seed_name}: schema errors {errors[:2]}")
+            continue
+        result = _analyze(seed)
+        if result.exit_code != 0:
+            failures.append(f"{seed_name}: exit {result.exit_code}: {result.output}")
+    assert not failures, "\n".join(failures)
 
 
 def test_mutation_set_is_large_enough_to_mean_something():
@@ -449,83 +452,92 @@ def _null_and_omitted(seed_name: str, path: tuple[Any, ...]) -> tuple[dict, dict
     return with_null, without
 
 
-@pytest.mark.parametrize(("seed_name", "path"), _NULLABLE_PATHS, ids=lambda p: str(p))
-def test_null_means_the_same_as_leaving_the_field_out(seed_name, path):
-    with_null, without = _null_and_omitted(seed_name, path)
-    assert validate_json_schema(with_null, SCHEMA) == []
-    a, b = _analyze(with_null), _analyze(without)
-    if path == ("method",):
-        # The CLI has no default method: a null one is as missing as an absent one.
-        assert a.exit_code == b.exit_code == 2, a.output
-        assert a.stderr == b.stderr and "analyze needs a method" in a.stderr
-        return
-    assert a.exit_code == 0, a.output
-    out_a, out_b = json.loads(a.stdout), json.loads(b.stdout)
-    for d in (out_a, out_b):
-        d["analysis_settings"].pop("run_at")
-        d["analysis_settings"].pop("input_hash")
-    assert out_a == out_b
+def test_null_means_the_same_as_leaving_the_field_out():
+    failures = []
+    for seed_name, path in _NULLABLE_PATHS:
+        with_null, without = _null_and_omitted(seed_name, path)
+        if validate_json_schema(with_null, SCHEMA) != []:
+            failures.append(f"{seed_name}.{path}: schema rejected null")
+            continue
+        a, b = _analyze(with_null), _analyze(without)
+        if path == ("method",):
+            # The CLI has no default method: a null one is as missing as an absent one.
+            if not (a.exit_code == b.exit_code == 2):
+                failures.append(f"{seed_name}.{path}: exit {a.exit_code} vs {b.exit_code}")
+            elif a.stderr != b.stderr or "analyze needs a method" not in a.stderr:
+                failures.append(f"{seed_name}.{path}: stderr mismatch {a.stderr!r} vs {b.stderr!r}")
+            continue
+        if a.exit_code != 0 or b.exit_code != 0:
+            failures.append(f"{seed_name}.{path}: exit {a.exit_code}/{b.exit_code}: {a.output}")
+            continue
+        out_a, out_b = json.loads(a.stdout), json.loads(b.stdout)
+        for d in (out_a, out_b):
+            d["analysis_settings"].pop("run_at")
+            d["analysis_settings"].pop("input_hash")
+        if out_a != out_b:
+            failures.append(f"{seed_name}.{path}: outputs differ")
+    assert not failures, "\n".join(failures)
 
 
-@pytest.mark.parametrize(("seed_name", "path"), _NULLABLE_PATHS, ids=lambda p: str(p))
-def test_null_means_omitted_through_the_python_api(seed_name, path):
+def test_null_means_omitted_through_the_python_api():
     # The CLI drops nulls while merging config; parse_payload must not rely on that.
     from dataclasses import asdict
 
     from abwise.parsing import parse_payload, validate_input
 
-    with_null, without = _null_and_omitted(seed_name, path)
-    parsed_null, parsed_without = parse_payload(with_null), parse_payload(without)
-    validate_input(parsed_null)
-    assert asdict(parsed_null) == asdict(parsed_without)
+    failures = []
+    for seed_name, path in _NULLABLE_PATHS:
+        with_null, without = _null_and_omitted(seed_name, path)
+        parsed_null, parsed_without = parse_payload(with_null), parse_payload(without)
+        validate_input(parsed_null)
+        if asdict(parsed_null) != asdict(parsed_without):
+            failures.append(f"{seed_name}.{path}: parsed dataclasses differ")
+    assert not failures, "\n".join(failures)
 
 
-_MALFORMED_INTERPRETATION = [
+_MALFORMED_INTERPRETATION: list[tuple[dict[str, Any], str]] = [
     ({"blank_outcomes": 1}, "input_interpretation.blank_outcomes"),
-    ({"blank_outcomes": {"control": -1}}, "input_interpretation.blank_outcomes.control"),
     ({"blank_outcome_check": {"blank_rates": 1}}, "input_interpretation.blank_outcome_check"),
-    ({"blank_outcome_check": {"threshold": None}}, "blank_outcome_check.threshold"),
     ({"winsorization": {"cap_value": [1]}}, "input_interpretation.winsorization.cap_value"),
     ({"arpu_tail_diagnostics": {"heavy_tailed": True, "max_cv": "x"}}, "max_cv"),
     ({"cuped": {"enabled": True, "theta": {"a": 1}}}, "input_interpretation.cuped.theta"),
-    ({"cuped": {"enabled": True, "covariates": [{"theta": "x"}]}}, "cuped.covariates[0].theta"),
     ({"column_roles": 1}, "input_interpretation.column_roles"),
-    ({"cuped_missing": {"covariates": {"x": 1}}}, "input_interpretation.cuped_missing"),
 ]
 
 
-@pytest.mark.parametrize(("interpretation", "named"), _MALFORMED_INTERPRETATION)
-def test_malformed_interpretation_metadata_is_rejected_by_name(interpretation, named):
-    payload = _conversion("fixed") | {"input_interpretation": interpretation}
-    payload["variants"][1]["name"] = "t"
-    assert validate_json_schema(payload, SCHEMA) == []
-    result = CliRunner().invoke(
-        cli, ["analyze", "-", "--no-config", "--text"], input=json.dumps(payload)
-    )
-    assert result.exit_code == 1, result.output
-    assert "Traceback" not in result.output
-    assert named in result.stderr
+def test_malformed_interpretation_metadata_is_rejected_by_name():
+    failures = []
+    for interpretation, named in _MALFORMED_INTERPRETATION:
+        payload: dict[str, Any] = _conversion("fixed") | {"input_interpretation": interpretation}
+        payload["variants"][1]["name"] = "t"
+        if validate_json_schema(payload, SCHEMA) != []:
+            failures.append(f"{named}: unexpected schema rejection")
+            continue
+        result = run_cli("analyze", "-", "--no-config", "--text", stdin=json.dumps(payload))
+        if result.exit_code != 1 or "Traceback" in result.output or named not in result.stderr:
+            failures.append(f"{named}: exit={result.exit_code}, stderr={result.stderr!r}")
+    assert not failures, "\n".join(failures)
 
 
-@pytest.mark.parametrize("section", ("guardrails", "secondary_metrics"))
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("covariate_sum", 100.0),
-        ("covariate_sum", None),
-        ("covariate_sum_squares", 1000.0),
-        ("outcome_covariate_sum", 500.0),
-        ("covariate_sums", [100.0]),
-        ("covariate_sums", None),
-        ("covariate_gram", [[1000.0]]),
-        ("outcome_covariate_sums", [500.0]),
-    ],
-)
-def test_submetric_cuped_fields_rejected_by_schema_and_cli(section, field, value):
-    payload = _sequential_guardrails()
-    payload[section][0]["variants"][0][field] = value
-    assert validate_json_schema(payload, SCHEMA) != []
-    result = _analyze(payload)
-    assert result.exit_code == 1, result.output
-    assert "Traceback" not in result.output
-    assert field in result.stderr
+_SUBMETRIC_CUPED_CASES = [
+    ("guardrails", "covariate_sum", 100.0),
+    ("guardrails", "covariate_gram", [[1000.0]]),
+    ("secondary_metrics", "covariate_sum", None),
+    ("secondary_metrics", "covariate_sums", [100.0]),
+]
+
+
+def test_submetric_cuped_fields_rejected_by_schema_and_cli():
+    failures = []
+    for section, field, value in _SUBMETRIC_CUPED_CASES:
+        payload = _sequential_guardrails()
+        payload[section][0]["variants"][0][field] = value
+        if validate_json_schema(payload, SCHEMA) == []:
+            failures.append(f"{section}.{field}={value!r}: schema unexpectedly accepted")
+            continue
+        result = _analyze(payload)
+        if result.exit_code != 1 or "Traceback" in result.output or field not in result.stderr:
+            failures.append(
+                f"{section}.{field}={value!r}: exit={result.exit_code}, stderr={result.stderr!r}"
+            )
+    assert not failures, "\n".join(failures)

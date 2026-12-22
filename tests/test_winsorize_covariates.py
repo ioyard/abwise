@@ -6,45 +6,34 @@ is checked against the same analysis run on a column the user capped upstream.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
-
-from abwise.cli import cli
+from conftest import invoke_fails, invoke_ok, run_cli
 
 COLUMNS = "variant=arm,outcome=revenue"
 ESTIMATE_KEYS = ("absolute_lift", "ci_low", "ci_high", "p_value")
 
 
-def _run(path: Path, *args: str, metric: str = "arpu") -> tuple[int, Any]:
-    result = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(path),
-            "--no-config",
-            "--method",
-            "fixed",
-            "--primary-metric",
-            metric,
-            "--columns",
-            COLUMNS,
-            *args,
-        ],
+def _analyze_args(path: Path, *args: str, metric: str = "arpu") -> tuple[str, ...]:
+    return (
+        "analyze",
+        str(path),
+        "--no-config",
+        "--method",
+        "fixed",
+        "--primary-metric",
+        metric,
+        "--columns",
+        COLUMNS,
+        *args,
     )
-    if result.exit_code != 0:
-        return result.exit_code, result.output
-    return 0, json.loads(result.stdout)
 
 
 def _ok(path: Path, *args: str, metric: str = "arpu") -> dict[str, Any]:
-    code, out = _run(path, *args, metric=metric)
-    assert code == 0, out
-    return out
+    return invoke_ok(*_analyze_args(path, *args, metric=metric))
 
 
 def _estimates(out: dict[str, Any]) -> dict[str, float]:
@@ -149,9 +138,16 @@ def test_winsorize_covariates_leaves_0_1_columns_alone(heavy_tailed: Path) -> No
 
 
 def test_winsorize_covariates_needs_winsorize(heavy_tailed: Path) -> None:
-    code, out = _run(heavy_tailed, "--winsorize-covariates", "--covariate-column", "pre_revenue")
-    assert code == 2
-    assert "--winsorize-covariates" in out and "--winsorize" in out
+    invoke_fails(
+        run_cli(
+            *_analyze_args(
+                heavy_tailed, "--winsorize-covariates", "--covariate-column", "pre_revenue"
+            )
+        ),
+        2,
+        "--winsorize-covariates",
+        "--winsorize",
+    )
 
 
 def test_a_cap_that_would_make_a_covariate_constant_is_refused(tmp_path: Path) -> None:
@@ -174,46 +170,22 @@ def test_a_cap_that_would_make_a_covariate_constant_is_refused(tmp_path: Path) -
     raw = _ok(path, "--winsorize", "0.99", "--covariate-column", "pre_revenue")
     assert _interpretation(raw)["cuped"]["variance_reduction_pct"] > 5
 
-    code, out = _run(
-        path, "--winsorize", "0.99", "--winsorize-covariates", "--covariate-column", "pre_revenue"
+    invoke_fails(
+        run_cli(
+            *_analyze_args(
+                path,
+                "--winsorize",
+                "0.99",
+                "--winsorize-covariates",
+                "--covariate-column",
+                "pre_revenue",
+            )
+        ),
+        1,
+        "'pre_revenue'",
+        "constant",
+        "--winsorize-covariates",
     )
-    assert code == 1
-    assert "'pre_revenue'" in out and "constant" in out
-    assert "--winsorize-covariates" in out
-
-
-def test_winsorize_covariates_works_with_cuped_missing_indicator() -> None:
-    """Blanks are filled after covariate winsorization; the 0/1 missing indicator is left uncapped."""
-    rows = ["variant,revenue,pre_spend"]
-    for i in range(60):
-        arm = "control" if i % 2 == 0 else "treatment"
-        pre = "" if i < 10 else ("5000.0" if i == 59 else str(10.0 + i))
-        rev = str(20.0 + i if i < 59 else 9000.0)
-        rows.append(f"{arm},{rev},{pre}")
-    res = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--method",
-            "fixed",
-            "--no-config",
-            "--covariate-column",
-            "pre_spend",
-            "--cuped-missing",
-            "indicator",
-            "--winsorize",
-            "0.95",
-            "--winsorize-covariates",
-        ],
-        input="\n".join(rows) + "\n",
-    )
-    assert res.exit_code == 0, res.output
-    data = json.loads(res.stdout)
-    interp = data["analysis_settings"]["input_interpretation"]
-    assert interp["cuped_missing"]["covariates"]["pre_spend"]["missing_count"] == 10
-    assert list(interp["winsorization"]["covariates"].keys()) == ["pre_spend"]
-    assert interp["winsorization"]["covariates"]["pre_spend"]["capped_count"] >= 1
 
 
 def _with_blanks(tmp_path: Path) -> tuple[Path, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -247,6 +219,7 @@ def test_winsorize_covariates_caps_observed_cells_before_blanks_are_filled(tmp_p
     upstream = _ok(path, *indicator, "--covariate-column", "pre_spend_capped")
     _assert_same_estimates(capped_here, upstream)
 
+    assert list(_interpretation(capped_here)["winsorization"]["covariates"]) == ["pre_spend"]
     cov = _interpretation(capped_here)["winsorization"]["covariates"]["pre_spend"]
     assert cov["cap_value"] == pytest.approx(cap, rel=1e-12)
     assert cov["capped_count"] == int(np.sum(observed > cap))

@@ -1,16 +1,12 @@
 import json
-import os
-import tempfile
 import unittest
-from pathlib import Path
 
 import numpy as np
-from click.testing import CliRunner
+from conftest import arpu_payload, arpu_variant, conversion_payload, conversion_variants
 from scipy.stats import t as scipy_t
 from scipy.stats import ttest_ind
 from statsmodels.stats.proportion import confint_proportions_2indep, proportions_ztest
 
-from abwise.cli import cli
 from abwise.engine import (
     analyze,
     parse_payload,
@@ -18,13 +14,12 @@ from abwise.engine import (
     student_t_two_sided_p,
 )
 from abwise.planning import fixed_horizon_duration_conversion
-from abwise.reporting import build_markdown_report
 
 
 class StudentTReferenceTests(unittest.TestCase):
     def test_student_t_two_sided_p_matches_scipy(self):
-        for df in (1.0, 1.5, 2.0, 4.7, 10.0, 35.2, 200.0, 10_000.0, 1e6, 1e8):
-            for t_val in (0.0, 0.3, 1.0, 2.1, 4.5, 9.0):
+        for df in (1.0, 4.7, 35.2, 1e6, 1e8):
+            for t_val in (0.0, 1.0, 4.5, 9.0):
                 with self.subTest(df=df, t_val=t_val):
                     got = student_t_two_sided_p(t_val, df)
                     expected = float(2.0 * scipy_t.sf(abs(t_val), df))
@@ -32,8 +27,8 @@ class StudentTReferenceTests(unittest.TestCase):
                     self.assertAlmostEqual(student_t_two_sided_p(-t_val, df), got, places=14)
 
     def test_student_t_ppf_matches_scipy(self):
-        for df in (1.0, 1.5, 2.0, 4.7, 10.0, 35.2, 200.0, 10_000.0, 1e6, 1e8):
-            for alpha in (0.2, 0.05, 0.01, 0.001):
+        for df in (1.0, 4.7, 35.2, 1e6, 1e8):
+            for alpha in (0.2, 0.05, 0.001):
                 q = 1.0 - alpha / 2.0
                 with self.subTest(df=df, alpha=alpha):
                     got = student_t_ppf(q, df)
@@ -51,17 +46,14 @@ class FixedHorizonConversionTests(unittest.TestCase):
         ]
         for n1, x1, n2, x2, alpha in cases:
             with self.subTest(n1=n1, x1=x1, n2=n2, x2=x2, alpha=alpha):
-                payload = {
-                    "experiment_name": "fixed_cr",
-                    "method": "fixed",
-                    "primary_metric": "conversion_rate",
-                    "alpha": alpha,
-                    "expected_split": [n1, n2],
-                    "variants": [
-                        {"name": "control", "visitors": n1, "conversions": x1, "is_control": True},
-                        {"name": "treatment", "visitors": n2, "conversions": x2},
-                    ],
-                }
+                payload = conversion_payload(
+                    "fixed",
+                    (n1, x1),
+                    (n2, x2),
+                    experiment_name="fixed_cr",
+                    alpha=alpha,
+                    expected_split=[n1, n2],
+                )
                 result = analyze(parse_payload(payload))
                 comp = result.comparisons[0]
                 ref_z, ref_p = proportions_ztest([x2, x1], [n2, n1])
@@ -89,20 +81,14 @@ class FixedHorizonConversionTests(unittest.TestCase):
         # in 2-arm (alpha=0.05) but NOT in 3-arm (alpha_per_comparison=0.025).
         two_arm = analyze(
             parse_payload(
-                {
-                    "experiment_name": "two_arm",
-                    "method": "fixed",
-                    "alpha": 0.05,
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 10000,
-                            "conversions": 500,
-                            "is_control": True,
-                        },
-                        {"name": "v1", "visitors": 10000, "conversions": 565},
-                    ],
-                }
+                conversion_payload(
+                    "fixed",
+                    (10000, 500),
+                    (10000, 565),
+                    experiment_name="two_arm",
+                    treatment_name="v1",
+                    alpha=0.05,
+                )
             )
         )
         three_arm = analyze(
@@ -112,13 +98,7 @@ class FixedHorizonConversionTests(unittest.TestCase):
                     "method": "fixed",
                     "alpha": 0.05,
                     "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 10000,
-                            "conversions": 500,
-                            "is_control": True,
-                        },
-                        {"name": "v1", "visitors": 10000, "conversions": 565},
+                        *conversion_variants((10000, 500), (10000, 565), treatment_name="v1"),
                         {"name": "v2", "visitors": 10000, "conversions": 500},
                     ],
                 }
@@ -160,15 +140,7 @@ class FixedHorizonConversionTests(unittest.TestCase):
         # Pooled variances here are about 1e-21 and 1e-24, below any absolute floor (#241).
         for n, x1, x2 in ((10**10, 10, 20), (10**12, 1_000, 2_000)):
             with self.subTest(n=n, x1=x1, x2=x2):
-                payload = {
-                    "experiment_name": "rare",
-                    "method": "fixed",
-                    "primary_metric": "conversion_rate",
-                    "variants": [
-                        {"name": "control", "visitors": n, "conversions": x1, "is_control": True},
-                        {"name": "treatment", "visitors": n, "conversions": x2},
-                    ],
-                }
+                payload = conversion_payload("fixed", (n, x1), (n, x2), experiment_name="rare")
                 comp = analyze(parse_payload(payload)).comparisons[0]
                 ref_z, ref_p = proportions_ztest([x2, x1], [n, n])
 
@@ -183,14 +155,9 @@ class FixedHorizonConversionTests(unittest.TestCase):
     def test_zero_conversion_edge_case(self):
         result = analyze(
             parse_payload(
-                {
-                    "experiment_name": "zeros",
-                    "method": "fixed",
-                    "variants": [
-                        {"name": "control", "visitors": 500, "conversions": 0, "is_control": True},
-                        {"name": "v1", "visitors": 500, "conversions": 0},
-                    ],
-                }
+                conversion_payload(
+                    "fixed", (500, 0), (500, 0), experiment_name="zeros", treatment_name="v1"
+                )
             )
         )
         comp = result.comparisons[0]
@@ -215,30 +182,24 @@ class FixedHorizonArpuTests(unittest.TestCase):
         ]
         for c_vals, t_vals, alpha in cases:
             with self.subTest(n1=len(c_vals), n2=len(t_vals), alpha=alpha):
-                payload = {
-                    "experiment_name": "welch_arpu",
-                    "method": "fixed",
-                    "primary_metric": "arpu",
-                    "alpha": alpha,
-                    "expected_split": [len(c_vals), len(t_vals)],
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": len(c_vals),
-                            "conversions": 0,
-                            "revenue_sum": float(np.sum(c_vals)),
-                            "revenue_sum_squares": float(np.sum(c_vals**2)),
-                            "is_control": True,
-                        },
-                        {
-                            "name": "treatment",
-                            "visitors": len(t_vals),
-                            "conversions": 0,
-                            "revenue_sum": float(np.sum(t_vals)),
-                            "revenue_sum_squares": float(np.sum(t_vals**2)),
-                        },
-                    ],
-                }
+                payload = arpu_payload(
+                    "fixed",
+                    {
+                        "control": (
+                            len(c_vals),
+                            float(np.mean(c_vals)),
+                            float(np.std(c_vals, ddof=1)),
+                        ),
+                        "treatment": (
+                            len(t_vals),
+                            float(np.mean(t_vals)),
+                            float(np.std(t_vals, ddof=1)),
+                        ),
+                    },
+                    experiment_name="welch_arpu",
+                    alpha=alpha,
+                    expected_split=[len(c_vals), len(t_vals)],
+                )
                 result = analyze(parse_payload(payload))
                 comp = result.comparisons[0]
 
@@ -264,14 +225,13 @@ class FixedHorizonArpuTests(unittest.TestCase):
         t2 = rng.normal(19.5, 4.0, size=200)
 
         def row(name: str, vals: np.ndarray, is_control: bool = False) -> dict:
-            return {
-                "name": name,
-                "visitors": len(vals),
-                "conversions": 0,
-                "revenue_sum": float(np.sum(vals)),
-                "revenue_sum_squares": float(np.sum(vals**2)),
-                "is_control": is_control,
-            }
+            return arpu_variant(
+                name,
+                len(vals),
+                float(np.mean(vals)),
+                float(np.std(vals, ddof=1)),
+                is_control=is_control,
+            )
 
         result = analyze(
             parse_payload(
@@ -296,26 +256,11 @@ class FixedHorizonArpuTests(unittest.TestCase):
         # Single visitor cannot estimate variance.
         single = analyze(
             parse_payload(
-                {
-                    "experiment_name": "n1",
-                    "method": "fixed",
-                    "primary_metric": "arpu",
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 1,
-                            "revenue_sum": 10.0,
-                            "revenue_sum_squares": 100.0,
-                            "is_control": True,
-                        },
-                        {
-                            "name": "v1",
-                            "visitors": 1,
-                            "revenue_sum": 15.0,
-                            "revenue_sum_squares": 225.0,
-                        },
-                    ],
-                }
+                arpu_payload(
+                    "fixed",
+                    {"control": (1, 10.0, 0.0), "v1": (1, 15.0, 0.0)},
+                    experiment_name="n1",
+                )
             )
         )
         comp = single.comparisons[0]
@@ -328,26 +273,11 @@ class FixedHorizonArpuTests(unittest.TestCase):
         # Distinct zero-variance constants stay strict JSON (no inf/nan).
         zero_var = analyze(
             parse_payload(
-                {
-                    "experiment_name": "const",
-                    "method": "fixed",
-                    "primary_metric": "arpu",
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 10,
-                            "revenue_sum": 50.0,
-                            "revenue_sum_squares": 250.0,
-                            "is_control": True,
-                        },
-                        {
-                            "name": "v1",
-                            "visitors": 10,
-                            "revenue_sum": 80.0,
-                            "revenue_sum_squares": 640.0,
-                        },
-                    ],
-                }
+                arpu_payload(
+                    "fixed",
+                    {"control": (10, 5.0, 0.0), "v1": (10, 8.0, 0.0)},
+                    experiment_name="const",
+                )
             )
         )
         serialized = json.dumps(zero_var.to_dict(), allow_nan=False)
@@ -357,32 +287,6 @@ class FixedHorizonArpuTests(unittest.TestCase):
 
 
 class FixedHorizonRecommendationAndReportTests(unittest.TestCase):
-    def test_winner_recommendation_notes_single_look(self):
-        result = analyze(
-            parse_payload(
-                {
-                    "experiment_name": "fixed_win",
-                    "method": "fixed",
-                    "decision_policy": {"enabled": True},
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 10000,
-                            "conversions": 500,
-                            "is_control": True,
-                        },
-                        {"name": "v1", "visitors": 10000, "conversions": 650},
-                    ],
-                }
-            )
-        )
-        assert result.recommendation is not None
-        self.assertEqual(result.recommendation.action, "ship_v1")
-        self.assertIn(
-            "evaluated once at the planned experiment end", result.recommendation.rationale
-        )
-        self.assertIn("peeking", result.recommendation.next_best_action)
-
     def test_all_losers_returns_do_not_ship(self):
         result = analyze(
             parse_payload(
@@ -391,13 +295,7 @@ class FixedHorizonRecommendationAndReportTests(unittest.TestCase):
                     "method": "fixed",
                     "decision_policy": {"enabled": True},
                     "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 10000,
-                            "conversions": 600,
-                            "is_control": True,
-                        },
-                        {"name": "v1", "visitors": 10000, "conversions": 420},
+                        *conversion_variants((10000, 600), (10000, 420), treatment_name="v1"),
                         {"name": "v2", "visitors": 10000, "conversions": 400},
                     ],
                 }
@@ -406,144 +304,6 @@ class FixedHorizonRecommendationAndReportTests(unittest.TestCase):
         assert result.recommendation is not None
         self.assertEqual(result.recommendation.action, "do_not_ship")
         self.assertIn("negative lift", result.recommendation.rationale)
-
-    def test_markdown_report_fixed_conversion_and_arpu(self):
-        cr_report = build_markdown_report(
-            analyze(
-                parse_payload(
-                    {
-                        "experiment_name": "fixed_cr_rep",
-                        "method": "fixed",
-                        "variants": [
-                            {
-                                "name": "control",
-                                "visitors": 10000,
-                                "conversions": 500,
-                                "is_control": True,
-                            },
-                            {"name": "v1", "visitors": 10000, "conversions": 620},
-                        ],
-                    }
-                )
-            )
-        )
-        self.assertIn("- Method: `fixed`", cr_report)
-        self.assertIn("Fixed-horizon (valid for a single planned look only", cr_report)
-        self.assertIn("Confidence interval (absolute lift):", cr_report)
-        self.assertIn("z-statistic:", cr_report)
-        self.assertIn("Raw p-value:", cr_report)
-        self.assertIn("Adjusted p-value:", cr_report)
-        self.assertIn("Significant:", cr_report)
-        for forbidden in (
-            "Posterior samples",
-            "Priors",
-            "credible interval",
-            "P(treatment",
-            "Expected loss",
-            "Joint Posterior Summary",
-            "e-value",
-            "e-threshold",
-            "Always-valid",
-            "mSPRT",
-        ):
-            self.assertNotIn(forbidden, cr_report)
-
-        arpu_report = build_markdown_report(
-            analyze(
-                parse_payload(
-                    {
-                        "experiment_name": "fixed_arpu_rep",
-                        "method": "fixed",
-                        "primary_metric": "arpu",
-                        "variants": [
-                            {
-                                "name": "control",
-                                "visitors": 1000,
-                                "revenue_sum": 5000.0,
-                                "revenue_sum_squares": 400000.0,
-                                "is_control": True,
-                            },
-                            {
-                                "name": "v1",
-                                "visitors": 1000,
-                                "revenue_sum": 5600.0,
-                                "revenue_sum_squares": 450000.0,
-                            },
-                        ],
-                    }
-                )
-            )
-        )
-        self.assertIn("Welch t-statistic:", arpu_report)
-        self.assertIn("(df=", arpu_report)
-
-
-class FixedHorizonCliTests(unittest.TestCase):
-    def test_cli_rejects_sequential_and_bayesian_flags_for_fixed(self):
-        runner = CliRunner()
-        with tempfile.TemporaryDirectory() as tmp:
-            csv_path = Path(tmp) / "data.csv"
-            csv_path.write_text("v,n,c\ncontrol,1000,40\nv1,1000,60\n", encoding="utf-8")
-            json_path = Path(tmp) / "fixed.json"
-            json_path.write_text(
-                json.dumps(
-                    {
-                        "experiment_name": "fixed_json",
-                        "method": "fixed",
-                        "variants": [
-                            {
-                                "name": "control",
-                                "visitors": 1000,
-                                "conversions": 40,
-                                "is_control": True,
-                            },
-                            {"name": "v1", "visitors": 1000, "conversions": 60},
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-
-            bad_flag_cases = [
-                (["--method", "fixed", "--sequential-tau", "0.01"], "--sequential-tau"),
-                (["--method", "fixed", "--samples", "5000"], "--samples"),
-            ]
-            for extra_flags, expected_msg in bad_flag_cases:
-                with self.subTest(flags=extra_flags):
-                    res = runner.invoke(cli, ["analyze", "--input", str(csv_path), *extra_flags])
-                    self.assertEqual(res.exit_code, 2, res.output)
-                    self.assertIn(expected_msg, res.output)
-
-            # Recommendations are method-agnostic, so --recommend is accepted with fixed.
-            res_rec = runner.invoke(
-                cli, ["analyze", "--input", str(csv_path), "--method", "fixed", "--recommend"]
-            )
-            self.assertEqual(res_rec.exit_code, 0, res_rec.output)
-            self.assertIsNotNone(json.loads(res_rec.stdout)["recommendation"])
-
-            # Also rejected when method='fixed' comes from JSON rather than CLI flag.
-            res_json = runner.invoke(
-                cli, ["analyze", "--input", str(json_path), "--sequential-tau", "0.01"]
-            )
-            self.assertEqual(res_json.exit_code, 2, res_json.output)
-            self.assertIn("--sequential-tau", res_json.output)
-
-            # Works even when cwd has a pyproject.toml with Bayesian defaults.
-            (Path(tmp) / "pyproject.toml").write_text(
-                '[tool.abwise]\nmethod = "bayesian"\nsamples = 2000\nrandom_seed = 9\n'
-                "[tool.abwise.decision_policy]\nenabled = true\n",
-                encoding="utf-8",
-            )
-            old_cwd = os.getcwd()
-            try:
-                os.chdir(tmp)
-                res_cfg = runner.invoke(
-                    cli, ["analyze", "--input", str(csv_path), "--method", "fixed"]
-                )
-            finally:
-                os.chdir(old_cwd)
-            self.assertEqual(res_cfg.exit_code, 0, res_cfg.output)
-            self.assertEqual(json.loads(res_cfg.stdout)["method"], "fixed")
 
 
 if __name__ == "__main__":

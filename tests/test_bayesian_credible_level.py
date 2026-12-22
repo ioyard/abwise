@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from conftest import EXAMPLES, conversion_variants, run_cli
 from scipy import integrate, optimize, stats
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.engine import analyze, parse_payload
 from abwise.reporting import build_markdown_report
 from abwise.schemas import get_schema
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def _conv_payload(alpha: float, *, ctrl=(20000, 1000), trt=(20000, 1100), **extra) -> dict:
@@ -26,10 +22,7 @@ def _conv_payload(alpha: float, *, ctrl=(20000, 1000), trt=(20000, 1100), **extr
         "alpha": alpha,
         "samples": 200_000,
         "random_seed": 11,
-        "variants": [
-            {"name": "control", "visitors": ctrl[0], "conversions": ctrl[1], "is_control": True},
-            {"name": "treatment", "visitors": trt[0], "conversions": trt[1], "is_control": False},
-        ],
+        "variants": conversion_variants(ctrl, trt),
         **extra,
     }
 
@@ -49,17 +42,14 @@ def _beta_difference_quantile(q: float, ctrl: tuple[int, int], trt: tuple[int, i
 def test_cli_interval_follows_alpha_on_the_issue_example():
     rows = {}
     for alpha in (0.01, 0.05, 0.2):
-        res = CliRunner().invoke(
-            cli,
-            [
-                "analyze",
-                "--method",
-                "bayesian",
-                str(ROOT / "examples" / "checkout_test.csv"),
-                "--no-config",
-                "--alpha",
-                str(alpha),
-            ],
+        res = run_cli(
+            "analyze",
+            "--method",
+            "bayesian",
+            EXAMPLES / "checkout_test.csv",
+            "--no-config",
+            "--alpha",
+            str(alpha),
         )
         assert res.exit_code == 0, res.output
         data = json.loads(res.stdout)

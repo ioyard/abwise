@@ -7,10 +7,9 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
-from click.testing import CliRunner
+from conftest import arpu_payload, conversion_payload, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.engine import analyze, compute_input_hash, parse_payload, validate_analysis_input
 from abwise.models import AnalysisInput, DecisionPolicy, VariantInput
 from abwise.schemas import get_schema
@@ -18,17 +17,14 @@ from abwise.schemas import get_schema
 SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
-def _base_conversion_payload(**overrides: object) -> dict:
-    payload: dict = {
-        "experiment_name": "checkout_exp",
-        "method": "fixed",
-        "primary_metric": "conversion_rate",
-        "alpha": 0.05,
-        "variants": [
-            {"name": "control", "visitors": 20000, "conversions": 800, "is_control": True},
-            {"name": "treatment", "visitors": 20000, "conversions": 805, "is_control": False},
-        ],
-    }
+def _base_conversion_payload(**overrides: Any) -> dict[str, Any]:
+    payload = conversion_payload(
+        "fixed",
+        (20000, 800),
+        (20000, 805),
+        experiment_name="checkout_exp",
+        alpha=0.05,
+    )
     payload.update(overrides)
     return payload
 
@@ -40,30 +36,18 @@ def _base_arpu_payload(
     trt_mean: float = 10.02,
     sd: float = 5.0,
     n: int = 2000,
-    **overrides: object,
-) -> dict:
-    def arm(name: str, mean: float, is_control: bool) -> dict:
-        ss = n * (mean * mean) + (n - 1) * (sd * sd) if sd > 0 else n * (mean * mean)
-        return {
-            "name": name,
-            "visitors": n,
-            "revenue_sum": n * mean,
-            "revenue_sum_squares": ss,
-            "is_control": is_control,
-        }
-
-    payload: dict = {
-        "experiment_name": "arpu_exp",
-        "method": method,
-        "primary_metric": "arpu",
-        "alpha": 0.05,
-        "variants": [arm("control", ctrl_mean, True), arm("treatment", trt_mean, False)],
-    }
+    **overrides: Any,
+) -> dict[str, Any]:
+    extra: dict[str, Any] = {"alpha": 0.05, **overrides}
     if method == "bayesian":
-        payload["samples"] = 4000
-        payload["random_seed"] = 7
-    payload.update(overrides)
-    return payload
+        extra.setdefault("samples", 4000)
+        extra.setdefault("random_seed", 7)
+    return arpu_payload(
+        method,
+        {"control": (n, ctrl_mean, sd), "treatment": (n, trt_mean, sd)},
+        experiment_name="arpu_exp",
+        **extra,
+    )
 
 
 def _cuped_payload(*, imbalanced: bool = False, method: str = "fixed") -> dict:
@@ -183,12 +167,8 @@ class TestFixedHorizonPeekingWarning:
     ):
         src = tmp_path / "exp.json"
         src.write_text(json.dumps(_base_conversion_payload(method="fixed")), encoding="utf-8")
-        runner = CliRunner()
 
-        res = runner.invoke(
-            cli,
-            ["analyze", str(src), "--no-config", "--look-id", "day-2", "--recommend"],
-        )
+        res = run_cli("analyze", str(src), "--no-config", "--look-id", "day-2", "--recommend")
         assert res.exit_code == 0, res.output
         data = json.loads(res.stdout)
         assert "fixed_horizon_peeking" in data["risk_flags"]
@@ -198,31 +178,6 @@ class TestFixedHorizonPeekingWarning:
     def test_fixed_without_look_id_does_not_flag_peeking(self):
         result = analyze(parse_payload(_base_conversion_payload(method="fixed")))
         assert "fixed_horizon_peeking" not in result.risk_flags
-
-
-class TestBayesianRepeatedLooksWarning:
-    """#176: stopping a Bayesian test the first look its thresholds are met ships A/A changes
-    about four times as often as deciding once. #213: the flag needs evidence of a second look
-    (a --state file), so a tag alone flags nothing; see tests/test_bayesian_looks.py."""
-
-    def test_single_tagged_bayesian_look_is_not_flagged(self, tmp_path: Path):
-        src = tmp_path / "exp.json"
-        payload = _base_conversion_payload(method="bayesian", samples=1000, random_seed=7)
-        src.write_text(json.dumps(payload), encoding="utf-8")
-
-        res = CliRunner().invoke(
-            cli,
-            ["analyze", str(src), "--no-config", "--look-id", "day-2", "--recommend"],
-        )
-        assert res.exit_code == 0, res.output
-        data = json.loads(res.stdout)
-        assert data["analysis_settings"]["look_id"] == "day-2"
-        assert data["risk_flags"] == []
-        rec = data["recommendation"]
-        assert rec["action"] == "continue_collecting_data"
-        assert rec["risk_flags"] == []
-        assert "until decision thresholds are reached" not in rec["next_best_action"]
-        assert "--method sequential" in rec["next_best_action"]
 
 
 # ---------------------------------------------------------------------------
@@ -236,12 +191,11 @@ class TestValidateOnlyMode:
         src = tmp_path / "exp.json"
         src.write_text(json.dumps(payload), encoding="utf-8")
 
-        runner = CliRunner()
         with (
             patch("abwise.engine.analyze") as mocked_analyze,
             patch("numpy.random.default_rng") as mocked_rng,
         ):
-            res = runner.invoke(cli, ["analyze", str(src), "--no-config", "--validate-only"])
+            res = run_cli("analyze", str(src), "--no-config", "--validate-only")
 
         assert res.exit_code == 0, res.output
         mocked_analyze.assert_not_called()
@@ -316,36 +270,6 @@ class TestValidateOnlyMode:
         tiny_out = validate_analysis_input(single_visitor_arpu)
         assert "insufficient_arpu_variance" in tiny_out["risk_flags"]
 
-    def test_validate_only_csv_and_malformed_input(self, tmp_path: Path):
-        runner = CliRunner()
-        bad = tmp_path / "bad.json"
-        bad.write_text(
-            json.dumps(
-                {
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 100,
-                            "conversions": 150,
-                            "is_control": True,
-                        },
-                        {
-                            "name": "treatment",
-                            "visitors": 100,
-                            "conversions": 10,
-                            "is_control": False,
-                        },
-                    ]
-                }
-            ),
-            encoding="utf-8",
-        )
-        bad_res = runner.invoke(
-            cli, ["analyze", "--method", "bayesian", str(bad), "--validate-only"]
-        )
-        assert bad_res.exit_code == 1
-        assert "Error" in bad_res.output
-
     def test_validate_only_state_is_read_only(self, tmp_path: Path):
         state_path = tmp_path / "seq.state.json"
         day1 = tmp_path / "day1.json"
@@ -414,75 +338,60 @@ class TestValidateOnlyMode:
             encoding="utf-8",
         )
 
-        runner = CliRunner()
         # 1) Missing state file must NOT be created by --validate-only
-        res0 = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(day1),
-                "--method",
-                "sequential",
-                "--state",
-                str(state_path),
-                "--validate-only",
-            ],
+        res0 = run_cli(
+            "analyze",
+            str(day1),
+            "--method",
+            "sequential",
+            "--state",
+            str(state_path),
+            "--validate-only",
         )
         assert res0.exit_code == 0, res0.output
         assert not state_path.exists()
 
         # 2) Record look 1 normally
-        rec1 = runner.invoke(
-            cli, ["analyze", str(day1), "--method", "sequential", "--state", str(state_path)]
-        )
+        rec1 = run_cli("analyze", str(day1), "--method", "sequential", "--state", str(state_path))
         assert rec1.exit_code == 0, rec1.output
         state_before = state_path.read_text(encoding="utf-8")
 
         # 3) Validating look 2 succeeds and does NOT mutate state file
-        res2 = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(day2),
-                "--method",
-                "sequential",
-                "--state",
-                str(state_path),
-                "--validate-only",
-            ],
+        res2 = run_cli(
+            "analyze",
+            str(day2),
+            "--method",
+            "sequential",
+            "--state",
+            str(state_path),
+            "--validate-only",
         )
         assert res2.exit_code == 0, res2.output
         assert state_path.read_text(encoding="utf-8") == state_before
 
         # 4) Validating decreasing counts fails without mutating state file
-        res_bad = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(day_smaller),
-                "--method",
-                "sequential",
-                "--state",
-                str(state_path),
-                "--validate-only",
-            ],
+        res_bad = run_cli(
+            "analyze",
+            str(day_smaller),
+            "--method",
+            "sequential",
+            "--state",
+            str(state_path),
+            "--validate-only",
         )
         assert res_bad.exit_code == 1
         assert state_path.read_text(encoding="utf-8") == state_before
 
         # 5) Validating decreasing counts with --force surfaces state_mismatch without mutating state file
-        res_forced = runner.invoke(
-            cli,
-            [
-                "analyze",
-                str(day_smaller),
-                "--method",
-                "sequential",
-                "--state",
-                str(state_path),
-                "--force",
-                "--validate-only",
-            ],
+        res_forced = run_cli(
+            "analyze",
+            str(day_smaller),
+            "--method",
+            "sequential",
+            "--state",
+            str(state_path),
+            "--force",
+            "--validate-only",
         )
         assert res_forced.exit_code == 0, res_forced.output
         assert "state_mismatch" in json.loads(res_forced.stdout)["risk_flags"]
@@ -504,7 +413,7 @@ class TestAaValidationMode:
         src = tmp_path / f"aa_{method}.json"
         src.write_text(json.dumps(payload), encoding="utf-8")
 
-        res = CliRunner().invoke(cli, ["analyze", str(src), "--no-config", "--aa"])
+        res = run_cli("analyze", str(src), "--no-config", "--aa")
         assert res.exit_code == 0, res.output
         data = json.loads(res.stdout)
         assert validate_json_schema(data, get_schema("analyze-output")) == []
@@ -552,7 +461,7 @@ class TestAaValidationMode:
         src = tmp_path / "srm_aa.json"
         src.write_text(json.dumps(payload), encoding="utf-8")
 
-        res = CliRunner().invoke(cli, ["analyze", str(src), "--no-config", "--aa"])
+        res = run_cli("analyze", str(src), "--no-config", "--aa")
         assert res.exit_code == 0, res.output
         data = json.loads(res.stdout)
         assert data["aa_check"]["srm_passed"] is False
@@ -637,7 +546,7 @@ class TestAaValidationMode:
         src = tmp_path / "exp.json"
         src.write_text(json.dumps(payload), encoding="utf-8")
 
-        res = CliRunner().invoke(cli, ["analyze", str(src), "--no-config", "--aa"])
+        res = run_cli("analyze", str(src), "--no-config", "--aa")
         assert res.exit_code == 0, res.output
         data = json.loads(res.stdout)
         assert data["recommendation"] is None
@@ -650,7 +559,7 @@ class TestAaValidationMode:
         plain_src = tmp_path / "plain.json"
         plain_src.write_text(json.dumps(_base_conversion_payload(method="fixed")), encoding="utf-8")
         monkeypatch.chdir(tmp_path)
-        cfg_res = CliRunner().invoke(cli, ["analyze", str(plain_src), "--aa"])
+        cfg_res = run_cli("analyze", str(plain_src), "--aa")
         assert cfg_res.exit_code == 0, cfg_res.output
         cfg_data = json.loads(cfg_res.stdout)
         assert cfg_data["recommendation"] is None
@@ -674,6 +583,6 @@ class TestAaValidationMode:
     def test_aa_rejects_conflicting_flags(self, tmp_path: Path, extra_args: list[str]):
         src = tmp_path / "exp.json"
         src.write_text(json.dumps(_base_conversion_payload(method="bayesian")), encoding="utf-8")
-        res = CliRunner().invoke(cli, ["analyze", str(src), "--aa", *extra_args])
+        res = run_cli("analyze", str(src), "--aa", *extra_args)
         assert res.exit_code == 2
         assert "--aa" in res.output

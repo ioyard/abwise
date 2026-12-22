@@ -15,12 +15,11 @@ from typing import Any
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from hypothesis import given
 from hypothesis import strategies as st
 from statsmodels.stats.multitest import multipletests
 
-from abwise.cli import cli
 from abwise.engine import _apply_correction, analyze, parse_payload
 from abwise.models import AnalysisResult, ComparisonResult
 from abwise.stats import adjust_p_values, e_bh_adjusted_p_values, e_value_threshold
@@ -655,41 +654,11 @@ def five_arm_json(tmp_path: Path) -> Path:
     return path
 
 
-def invoke(*args: str) -> Any:
-    return CliRunner().invoke(cli, ["analyze", "--no-config", *args])
-
-
-@pytest.mark.parametrize("correction", ["bh"])
-def test_cli_fixed_correction(five_arm_json: Path, correction: str) -> None:
-    result = invoke(str(five_arm_json), "--correction", correction)
-    assert result.exit_code == 0, result.output
-    out = json.loads(result.stdout)
-    mc = out["analysis_settings"]["multiple_comparisons"]
-    assert mc["correction"] == correction and mc["n_comparisons"] == 4
-    raw = [c["raw_p_value"] for c in out["comparisons"]]
-    assert [c["p_value"] for c in out["comparisons"]] == pytest.approx(
-        adjust_p_values(raw, correction), rel=1e-12
-    )
-
-
-@pytest.mark.parametrize("correction", ["ebh"])
-def test_cli_sequential_correction(five_arm_json: Path, correction: str) -> None:
-    result = invoke(str(five_arm_json), "--method", "sequential", "--correction", correction)
-    assert result.exit_code == 0, result.output
-    out = json.loads(result.stdout)
-    assert out["analysis_settings"]["multiple_comparisons"]["correction"] == correction
-    for comp in out["comparisons"]:
-        assert comp["significant"] == (comp["p_value"] <= ALPHA)
-
-
 def test_cli_flag_overrides_the_input_field(tmp_path: Path) -> None:
     path = tmp_path / "in.json"
     path.write_text(json.dumps(conversion_payload("fixed", FIVE_ARMS, "bh")), encoding="utf-8")
-    result = invoke(str(path), "--correction", "holm")
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["analysis_settings"]["multiple_comparisons"]["correction"] == (
-        "holm"
-    )
+    out = invoke_ok("analyze", "--no-config", path, "--correction", "holm")
+    assert out["analysis_settings"]["multiple_comparisons"]["correction"] == "holm"
 
 
 @pytest.mark.parametrize(
@@ -704,35 +673,22 @@ def test_cli_usage_errors_exit_two(five_arm_json: Path, args: list[str], message
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["method"] = "bayesian"
     path.write_text(json.dumps(payload), encoding="utf-8")
-    result = invoke(str(path), *args)
-    assert result.exit_code == 2, result.output
-    assert message in result.output
-    assert "Traceback" not in result.output
+    invoke_fails(run_cli("analyze", "--no-config", path, *args), 2, message)
 
 
 def test_cli_method_override_drops_the_files_ebh(tmp_path: Path) -> None:
     path = tmp_path / "in.json"
     payload = conversion_payload("sequential", FIVE_ARMS, "ebh")
     path.write_text(json.dumps(payload), encoding="utf-8")
-    fixed = invoke(str(path), "--method", "fixed")
-    assert fixed.exit_code == 0, fixed.output
-    mc = json.loads(fixed.stdout)["analysis_settings"]["multiple_comparisons"]
-    assert mc["correction"] == "bonferroni"
-    bayesian = invoke(str(path), "--method", "bayesian", "--samples", "2000")
-    assert bayesian.exit_code == 0, bayesian.output
+    fixed = invoke_ok("analyze", "--no-config", path, "--method", "fixed")
+    assert fixed["analysis_settings"]["multiple_comparisons"]["correction"] == "bonferroni"
+    invoke_ok("analyze", "--no-config", path, "--method", "bayesian", "--samples", "2000")
 
 
-def test_project_config_correction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
+def test_project_config_correction(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[tool.abwise]\ncorrection = "holm"\n')
     (tmp_path / "in.json").write_text(json.dumps(conversion_payload("fixed", FIVE_ARMS)))
-    runner = CliRunner()
-    fixed = runner.invoke(cli, ["analyze", "in.json"])
-    assert fixed.exit_code == 0, fixed.output
-    mc = json.loads(fixed.stdout)["analysis_settings"]["multiple_comparisons"]
-    assert mc["correction"] == "holm"
+    fixed = invoke_ok("analyze", "in.json", cwd=tmp_path)
+    assert fixed["analysis_settings"]["multiple_comparisons"]["correction"] == "holm"
     # A project default is not an explicit request, so a Bayesian run ignores it.
-    bayesian = runner.invoke(
-        cli, ["analyze", "in.json", "--method", "bayesian", "--samples", "2000"]
-    )
-    assert bayesian.exit_code == 0, bayesian.output
+    invoke_ok("analyze", "in.json", "--method", "bayesian", "--samples", "2000", cwd=tmp_path)

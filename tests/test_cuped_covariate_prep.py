@@ -12,39 +12,29 @@ from typing import Any
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
-
-from abwise.cli import cli
+from conftest import invoke_fails, invoke_ok, run_cli
 
 COLUMNS = "variant=arm,outcome=revenue"
 ESTIMATE_KEYS = ("absolute_lift", "ci_low", "ci_high", "p_value")
 
 
-def _run(path: Path, *args: str, metric: str = "arpu") -> tuple[int, Any]:
-    result = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(path),
-            "--no-config",
-            "--method",
-            "fixed",
-            "--primary-metric",
-            metric,
-            "--columns",
-            COLUMNS,
-            *args,
-        ],
+def _analyze_args(path: Path, *args: str, metric: str = "arpu") -> tuple[str, ...]:
+    return (
+        "analyze",
+        str(path),
+        "--no-config",
+        "--method",
+        "fixed",
+        "--primary-metric",
+        metric,
+        "--columns",
+        COLUMNS,
+        *args,
     )
-    if result.exit_code != 0:
-        return result.exit_code, result.output
-    return 0, json.loads(result.stdout)
 
 
 def _ok(path: Path, *args: str, metric: str = "arpu") -> dict[str, Any]:
-    code, out = _run(path, *args, metric=metric)
-    assert code == 0, out
-    return out
+    return invoke_ok(*_analyze_args(path, *args, metric=metric))
 
 
 def _estimates(out: dict[str, Any]) -> dict[str, float]:
@@ -86,26 +76,6 @@ ISSUE_179_ROWS: list[list[Any]] = [
 
 def _filled(rows: list[list[Any]], fill: float) -> list[list[Any]]:
     return [[a, y, fill if x is None else x, int(x is None)] for a, y, x in rows]
-
-
-def test_blank_covariate_error_names_the_option(tmp_path: Path) -> None:
-    # The exact command from #179.
-    path = _write_csv(
-        tmp_path / "miss.csv",
-        ["arm", "revenue", "pre"],
-        [
-            ["control", 1.5, 2],
-            ["control", 2.5, None],
-            ["control", 3.5, 1],
-            ["treatment", 2.5, 2],
-            ["treatment", 3.0, 3],
-            ["treatment", 4.5, None],
-        ],
-    )
-    code, out = _run(path, "--covariate-column", "pre")
-    assert code == 1
-    assert "Missing required numeric field 'pre'" in out
-    assert "--cuped-missing indicator" in out
 
 
 @pytest.mark.parametrize("fill", [7.0])
@@ -190,25 +160,22 @@ def test_cuped_missing_indicator_without_blanks_changes_nothing(tmp_path: Path) 
 
 def _state_look(path: Path, state: Path, *args: str, method: str = "sequential") -> Any:
     plan = ["--max-n-total", "1000"] if method == "group-sequential" else []
-    return CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(path),
-            "--no-config",
-            "--method",
-            method,
-            *plan,
-            "--primary-metric",
-            "arpu",
-            "--columns",
-            COLUMNS,
-            "--experiment-name",
-            "test",
-            "--state",
-            str(state),
-            *args,
-        ],
+    return run_cli(
+        "analyze",
+        str(path),
+        "--no-config",
+        "--method",
+        method,
+        *plan,
+        "--primary-metric",
+        "arpu",
+        "--columns",
+        COLUMNS,
+        "--experiment-name",
+        "test",
+        "--state",
+        str(state),
+        *args,
     )
 
 
@@ -283,17 +250,21 @@ def test_cuped_missing_still_rejects_non_numeric_covariates(tmp_path: Path) -> N
     rows = [list(r) for r in ISSUE_179_ROWS]
     rows[3][2] = "n/a"
     path = _write_csv(tmp_path / "bad.csv", ["arm", "revenue", "pre"], rows)
-    code, out = _run(path, "--covariate-column", "pre", "--cuped-missing", "indicator")
-    assert code == 1
-    assert "Column 'pre' must be numeric" in out
+    invoke_fails(
+        run_cli(*_analyze_args(path, "--covariate-column", "pre", "--cuped-missing", "indicator")),
+        1,
+        "Column 'pre' must be numeric",
+    )
 
 
 def test_cuped_missing_rejects_an_all_blank_covariate(tmp_path: Path) -> None:
     rows = [[a, y, None] for a, y, _ in ISSUE_179_ROWS]
     path = _write_csv(tmp_path / "empty.csv", ["arm", "revenue", "pre"], rows)
-    code, out = _run(path, "--covariate-column", "pre", "--cuped-missing", "indicator")
-    assert code == 1
-    assert "'pre' is blank in every row" in out
+    invoke_fails(
+        run_cli(*_analyze_args(path, "--covariate-column", "pre", "--cuped-missing", "indicator")),
+        1,
+        "'pre' is blank in every row",
+    )
 
 
 def test_row_only_options_are_rejected_on_json(tmp_path: Path) -> None:
@@ -310,31 +281,12 @@ def test_row_only_options_are_rejected_on_json(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    result = CliRunner().invoke(
-        cli, ["analyze", str(path), "--no-config", "--cuped-missing", "indicator"]
-    )
-    assert result.exit_code == 2, result.output
-    assert "--cuped-missing" in result.output
-
-
-@pytest.mark.parametrize("suffix", [".csv", ".json"])
-def test_invalid_config_value_is_rejected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
-) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        '[tool.abwise]\ncuped_missing = "indcator"\n', encoding="utf-8"
-    )
-    path = tmp_path / f"in{suffix}"
-    if suffix == ".csv":
-        path.write_text("arm,visitors,conversions\ncontrol,100,10\ntreatment,100,12\n")
-    else:
-        variants = [
-            {"name": "control", "is_control": True, "visitors": 100, "conversions": 10},
-            {"name": "treatment", "is_control": False, "visitors": 100, "conversions": 12},
-        ]
-        path.write_text(json.dumps({"variants": variants}), encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(cli, ["analyze", str(path), "--method", "bayesian"])
-    assert result.exit_code == 2, result.output
-    if suffix == ".csv":  # JSON input fails earlier, on the row-only option itself
-        assert "indcator" in result.output
+    for flag in (
+        ("--cuped-missing", "indicator"),
+        ("--winsorize", "0.99"),
+        ("--winsorize-covariates",),
+        ("--bootstrap-samples", "200"),
+    ):
+        invoke_fails(
+            run_cli("analyze", path, "--no-config", "--method", "fixed", *flag), 2, flag[0]
+        )

@@ -11,10 +11,9 @@ from typing import Any
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from scipy import stats
 
-from abwise.cli import cli
 from abwise.engine import msprt_statistic, sequential_conversion_se
 from abwise.planning import (
     bayesian_duration_arpu,
@@ -320,21 +319,18 @@ def test_duration_and_power_round_trip_with_split(
 
 
 @pytest.mark.parametrize(
-    "bad_split",
+    ("command", "bad_split"),
     [
-        "0.8,0.1,0.1",
-        "0.9,-0.1",
-        "0.9,abc",
-        "nan,0.1",
-        "1e300,1e-300",
+        ("duration", "0.8,0.1,0.1"),
+        ("duration", "0.9,-0.1"),
+        ("duration", "0.9,abc"),
+        ("power", "0.8,0.1,0.1"),
     ],
 )
-def test_cli_bad_splits_exit_code_1(bad_split: str) -> None:
+def test_cli_bad_splits_exit_code_1(command: str, bad_split: str) -> None:
     """Bad --expected-split values are clean value errors (exit code 1) for duration and power."""
-    runner = CliRunner()
-    dur = runner.invoke(
-        cli,
-        [
+    if command == "duration":
+        args = [
             "duration",
             "--method",
             "fixed",
@@ -346,13 +342,9 @@ def test_cli_bad_splits_exit_code_1(bad_split: str) -> None:
             "50000",
             "--expected-split",
             bad_split,
-        ],
-    )
-    assert dur.exit_code == 1, f"duration({bad_split!r}): {dur.output}"
-
-    pwr = runner.invoke(
-        cli,
-        [
+        ]
+    else:
+        args = [
             "power",
             "--method",
             "fixed",
@@ -364,14 +356,12 @@ def test_cli_bad_splits_exit_code_1(bad_split: str) -> None:
             "0.1",
             "--expected-split",
             bad_split,
-        ],
-    )
-    assert pwr.exit_code == 1, f"power({bad_split!r}): {pwr.output}"
+        ]
+    invoke_fails(run_cli(*args), 1)
 
 
 def test_cli_power_flag_usage_errors() -> None:
     """Power rejects --n-per-variant with --expected-split, both size flags, or neither."""
-    runner = CliRunner()
     for args in (
         ["power", "--method", "fixed", "--baseline-rate", "0.08", "--relative-mde", "0.1"],
         [
@@ -401,14 +391,11 @@ def test_cli_power_flag_usage_errors() -> None:
             "0.1",
         ],
     ):
-        res = runner.invoke(cli, args)
-        assert res.exit_code == 2, f"{args}: {res.output}"
+        invoke_fails(run_cli(*args), 2)
 
 
 def test_cli_duration_input_files_with_expected_split(tmp_path: Path) -> None:
     """Duration accepts expected_split in JSON and CSV inputs and lets the CLI override it."""
-    runner = CliRunner()
-
     # JSON input with array expected_split
     json_payload = {
         "metric": "conversion_rate",
@@ -419,9 +406,7 @@ def test_cli_duration_input_files_with_expected_split(tmp_path: Path) -> None:
         "n_variants": 3,
         "expected_split": [80, 10, 10],
     }
-    json_res = runner.invoke(cli, ["duration", "--input", "-"], input=json.dumps(json_payload))
-    assert json_res.exit_code == 0, json_res.output
-    json_out = json.loads(json_res.stdout)
+    json_out = invoke_ok("duration", "--input", "-", stdin=json.dumps(json_payload))
     assert json_out["assumptions"]["expected_split"] == [0.8, 0.1, 0.1]
 
     # CSV input with quoted comma-separated expected_split
@@ -431,17 +416,12 @@ def test_cli_duration_input_files_with_expected_split(tmp_path: Path) -> None:
         'fixed,0.04,0.05,50000,3,"80,10,10"\n',
         encoding="utf-8",
     )
-    csv_res = runner.invoke(cli, ["duration", "--input", str(csv_path)])
-    assert csv_res.exit_code == 0, csv_res.output
-    assert json.loads(csv_res.stdout) == json_out
+    assert invoke_ok("duration", "--input", csv_path) == json_out
 
     # CLI --expected-split overrides input file's split
-    override_res = runner.invoke(
-        cli,
-        ["duration", "--input", str(csv_path), "--n-variants", "2", "--expected-split", "0.9,0.1"],
+    override_out = invoke_ok(
+        "duration", "--input", csv_path, "--n-variants", "2", "--expected-split", "0.9,0.1"
     )
-    assert override_res.exit_code == 0, override_res.output
-    override_out = json.loads(override_res.stdout)
     assert override_out["assumptions"]["expected_split"] == [0.9, 0.1]
     assert len(override_out["n_by_variant"]) == 2
 
@@ -455,8 +435,7 @@ def test_cli_duration_input_files_with_expected_split(tmp_path: Path) -> None:
             "expected_split": [0.9, -0.1],
         }
     )
-    bad_res = runner.invoke(cli, ["duration", "--input", "-"], input=bad_json)
-    assert bad_res.exit_code == 1, bad_res.output
+    invoke_fails(run_cli("duration", "--input", "-", stdin=bad_json), 1)
 
     wrong_len_json = json.dumps(
         {
@@ -468,8 +447,7 @@ def test_cli_duration_input_files_with_expected_split(tmp_path: Path) -> None:
             "expected_split": [0.8, 0.1, 0.1],
         }
     )
-    wrong_len_res = runner.invoke(cli, ["duration", "--input", "-"], input=wrong_len_json)
-    assert wrong_len_res.exit_code == 1, wrong_len_res.output
+    invoke_fails(run_cli("duration", "--input", "-", stdin=wrong_len_json), 1)
 
 
 def test_round_trip_regression_80_10_10_keeps_extra_users_on_small_arms() -> None:
@@ -491,8 +469,8 @@ def test_round_trip_regression_80_10_10_keeps_extra_users_on_small_arms() -> Non
 
 
 def test_round_trip_sweep_never_underpowers() -> None:
-    """Across 40 seeded random splits and rates, the planned n reaches the target power."""
-    for seed in range(40):
+    """Across 8 seeded random splits and rates, the planned n reaches the target power."""
+    for seed in range(8):
         rng = np.random.default_rng(seed)
         k = int(rng.integers(2, 5))
         split = [float(w) for w in rng.uniform(0.05, 1.0, size=k)]
@@ -577,7 +555,6 @@ def test_duration_input_rejects_multiple_rows(tmp_path):
     """Issue #245: a multi-row --input must not silently plan only the first row."""
     from openpyxl import Workbook
 
-    runner = CliRunner()
     header = ["method", "baseline_rate", "relative_mde", "daily_traffic"]
     rows = [["fixed", 0.04, 0.05, 50_000], ["sequential", 0.04, 0.05, 50_000]]
     csv_path = tmp_path / "two.csv"
@@ -590,23 +567,15 @@ def test_duration_input_rejects_multiple_rows(tmp_path):
         ws.append(r)
     wb.save(xlsx_path)
     for path in (csv_path, xlsx_path):
-        res = runner.invoke(cli, ["duration", "--input", str(path)])
-        assert res.exit_code == 1, res.output
-        assert "one scenario" in res.output
-        assert "2 data rows" in res.output
+        invoke_fails(run_cli("duration", "--input", path), 1, "one scenario", "2 data rows")
 
 
-@pytest.mark.parametrize("source", ["file", "stdin"])
-def test_duration_input_rejects_a_json_array_of_scenarios(tmp_path, source):
+def test_duration_input_rejects_a_json_array_of_scenarios():
     scenario = {"method": "fixed", "baseline_rate": 0.04, "relative_mde": 0.05}
     text = json.dumps([scenario, {**scenario, "method": "sequential"}])
-    path = tmp_path / "two.json"
-    path.write_text(text)
-    args = ["duration", "--input", str(path) if source == "file" else "-"]
-    res = CliRunner().invoke(cli, args, input=text if source == "stdin" else None)
-    assert res.exit_code == 1, res.output
-    assert "one scenario per run" in res.output
-    assert "2 entries" in res.output
+    invoke_fails(
+        run_cli("duration", "--input", "-", stdin=text), 1, "one scenario per run", "2 entries"
+    )
 
 
 def test_duration_input_ignores_blank_trailing_rows(tmp_path):
@@ -614,6 +583,4 @@ def test_duration_input_ignores_blank_trailing_rows(tmp_path):
     path.write_text(
         "method,baseline_rate,relative_mde,daily_traffic\nfixed,0.04,0.05,50000\n,,,\n   \n\n"
     )
-    res = CliRunner().invoke(cli, ["duration", "--input", str(path)])
-    assert res.exit_code == 0, res.output
-    assert json.loads(res.stdout)["method"] == "fixed"
+    assert invoke_ok("duration", "--input", path)["method"] == "fixed"

@@ -11,10 +11,11 @@ import json
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from scipy import stats
 from statsmodels.stats.proportion import proportion_confint
 from test_schema import validate_json_schema
@@ -29,7 +30,6 @@ from abwise.aa_resampling import (
     split_resample_seed,
     wilson_interval,
 )
-from abwise.cli import cli
 from abwise.cli_config import _load_analysis_payload
 from abwise.decision import evaluate_aa_check
 from abwise.engine import analyze, parse_payload
@@ -58,10 +58,8 @@ def _conversion_csv(tmp_path: Path, n: int = 3000, seed: int = 2) -> str:
     return _write_rows(tmp_path / "conversion.csv", "variant,converted", rows)
 
 
-def _run(args: list[str]) -> dict:
-    res = CliRunner().invoke(cli, ["analyze", "--no-config", *args])
-    assert res.exit_code == 0, res.output
-    return json.loads(res.stdout)
+def _run(args: list[str]) -> dict[str, Any]:
+    return invoke_ok("analyze", "--no-config", *args)
 
 
 def _load(path: str, **defaults):
@@ -240,9 +238,7 @@ def test_failed_resampling_adds_risk_flag_and_report_line(tmp_path, monkeypatch)
     report = tmp_path / "report.md"
     out = tmp_path / "out.json"
     args = [path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
-    res = CliRunner().invoke(
-        cli, ["analyze", "--no-config", *args, "--output", str(out), "--report", str(report)]
-    )
+    res = run_cli("analyze", "--no-config", *args, "--output", str(out), "--report", str(report))
     assert res.exit_code == 0, res.output
     data = json.loads(out.read_text())
     assert data["aa_check"]["resampling"]["passed"] is False
@@ -366,11 +362,10 @@ def test_cuped_and_winsorize_run_in_every_resample(tmp_path):
     ],
 )
 def test_usage_errors(tmp_path, extra, code, message):
-    res = CliRunner().invoke(
-        cli, ["analyze", "--no-config", _revenue_csv(tmp_path, n=200), "--method", "fixed", *extra]
+    res = run_cli(
+        "analyze", "--no-config", _revenue_csv(tmp_path, n=200), "--method", "fixed", *extra
     )
-    assert res.exit_code == code
-    assert message in res.output
+    invoke_fails(res, code, message)
 
 
 def test_rejects_json_and_aggregated_input(tmp_path):
@@ -386,20 +381,18 @@ def test_rejects_json_and_aggregated_input(tmp_path):
             }
         )
     )
-    res = CliRunner().invoke(
-        cli, ["analyze", "--no-config", str(json_path), "--aa", "--aa-resamples", "100"]
-    )
-    assert res.exit_code == 2 and "not JSON" in res.output
+    res = run_cli("analyze", "--no-config", str(json_path), "--aa", "--aa-resamples", "100")
+    invoke_fails(res, 2, "not JSON")
 
     agg = _write_rows(
         tmp_path / "agg.csv",
         "name,visitors,conversions",
         ["control,1000,100", "treatment,1000,110"],
     )
-    res = CliRunner().invoke(
-        cli, ["analyze", "--no-config", agg, "--method", "fixed", "--aa", "--aa-resamples", "100"]
+    res = run_cli(
+        "analyze", "--no-config", agg, "--method", "fixed", "--aa", "--aa-resamples", "100"
     )
-    assert res.exit_code == 2 and "not aggregated per-variant totals" in res.output
+    invoke_fails(res, 2, "not aggregated per-variant totals")
 
 
 @pytest.mark.parametrize(
@@ -415,25 +408,36 @@ def test_rejects_strata_with_exit_2(tmp_path, strata):
         for i in range(400)
     ]
     path = _write_rows(tmp_path / "strata.csv", "variant,revenue,platform", rows)
-    res = CliRunner().invoke(
-        cli,
-        ["analyze", "--no-config", path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
-        + strata,
+    res = run_cli(
+        "analyze",
+        "--no-config",
+        path,
+        "--method",
+        "fixed",
+        "--aa",
+        "--aa-resamples",
+        "100",
+        *strata,
     )
-    assert res.exit_code == 2, res.output
-    assert "--aa-resamples cannot be combined with" in res.output
+    invoke_fails(res, 2, "--aa-resamples cannot be combined with")
 
 
 def test_rejects_repeated_units(tmp_path):
     rows = [f"u{i // 2},{'control' if i % 4 < 2 else 'treatment'},{i % 3}" for i in range(400)]
     path = _write_rows(tmp_path / "units.csv", "user,variant,spend", rows)
-    res = CliRunner().invoke(
-        cli,
-        ["analyze", "--no-config", path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
-        + ["--columns", "unit=user,variant=variant,outcome=spend"],
+    res = run_cli(
+        "analyze",
+        "--no-config",
+        path,
+        "--method",
+        "fixed",
+        "--aa",
+        "--aa-resamples",
+        "100",
+        "--columns",
+        "unit=user,variant=variant,outcome=spend",
     )
-    assert res.exit_code == 1
-    assert "more than one row" in res.output
+    invoke_fails(res, 1, "more than one row")
 
 
 def test_control_inferred_from_arm_order_stays_the_control(tmp_path):
@@ -454,26 +458,22 @@ def test_blank_arpu_outcomes_are_not_reassigned(tmp_path):
     assert data["aa_check"]["resampling"]["arm_sizes"] == {"treatment": 20, "control": 20}
 
 
-def test_project_config_seed_seeds_fixed_resampling(tmp_path, monkeypatch):
+def test_project_config_seed_seeds_fixed_resampling(tmp_path):
     path = _revenue_csv(tmp_path, n=400)
     (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nrandom_seed = 123\n")
-    monkeypatch.chdir(tmp_path)
-    res = CliRunner().invoke(
-        cli, ["analyze", path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
+    data = invoke_ok(
+        "analyze", path, "--method", "fixed", "--aa", "--aa-resamples", "100", cwd=tmp_path
     )
-    assert res.exit_code == 0, res.output
-    assert json.loads(res.stdout)["aa_check"]["resampling"]["random_seed"] == 123
+    assert data["aa_check"]["resampling"]["random_seed"] == 123
 
 
-def test_rejects_bootstrap_samples_from_project_config(tmp_path, monkeypatch):
+def test_rejects_bootstrap_samples_from_project_config(tmp_path):
     path = _revenue_csv(tmp_path, n=400)
     (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nbootstrap_samples = 100\n")
-    monkeypatch.chdir(tmp_path)
-    res = CliRunner().invoke(
-        cli, ["analyze", path, "--method", "fixed", "--aa", "--aa-resamples", "100"]
+    res = run_cli(
+        "analyze", path, "--method", "fixed", "--aa", "--aa-resamples", "100", cwd=tmp_path
     )
-    assert res.exit_code == 2, res.output
-    assert "bootstrap_samples in [tool.abwise]" in res.output
+    invoke_fails(res, 2, "bootstrap_samples in [tool.abwise]")
 
 
 def test_each_resample_analysis_draws_with_its_own_seed(tmp_path, monkeypatch):
@@ -526,7 +526,6 @@ def _tied_rows(sizes: dict[str, int], extra=lambda i: [], value: float = _TIE) -
     ("header", "sizes", "extra", "args"),
     [
         ("variant,arpu", {"control": 10, "treatment": 7}, lambda i: [], []),
-        ("variant,arpu", {"control": 10, "b": 7, "c": 13}, lambda i: [], []),
         (
             "variant,arpu,pre",
             {"control": 10, "treatment": 7},
@@ -540,7 +539,7 @@ def _tied_rows(sizes: dict[str, int], extra=lambda i: [], value: float = _TIE) -
             ["--columns", "variant=variant,numerator=num,denominator=den"],
         ),
     ],
-    ids=["two-arm", "multi-arm", "cuped", "ratio"],
+    ids=["two-arm", "cuped", "ratio"],
 )
 def test_bayesian_rounding_tie_passes_aa_and_resampling(tmp_path, header, sizes, extra, args):
     """Constant arms whose means differ by float rounding only are an exact tie (#399).

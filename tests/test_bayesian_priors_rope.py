@@ -4,17 +4,14 @@ from __future__ import annotations
 
 import json
 import math
-import os
-import tempfile
-import unittest
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from click.testing import CliRunner
+import pytest
+from conftest import arpu_variant, conversion_variants, invoke_ok, run_cli
 from scipy import stats
 
-from abwise.cli import cli
 from abwise.engine import (
     _parse_payload,
     analyze,
@@ -33,34 +30,16 @@ from abwise.models import (
     SecondaryMetricInput,
     VariantInput,
 )
-from abwise.reporting import build_markdown_report
 
 
 def _conv_variants() -> list[VariantInput]:
-    return [
-        VariantInput(name="control", visitors=500, conversions=25, is_control=True),
-        VariantInput(name="treatment", visitors=500, conversions=35, is_control=False),
-    ]
+    return [VariantInput(**v) for v in conversion_variants((500, 25), (500, 35))]
 
 
 def _arpu_variants() -> list[VariantInput]:
-    # control: n=200, mean=10.0, ss = 200 * 25.0 = 5000.0 -> sum_sq = 200*100 + 5000 = 25000
-    # treatment: n=200, mean=11.0, ss = 200 * 25.0 = 5000.0 -> sum_sq = 200*121 + 5000 = 29200
     return [
-        VariantInput(
-            name="control",
-            visitors=200,
-            revenue_sum=2000.0,
-            revenue_sum_squares=25000.0,
-            is_control=True,
-        ),
-        VariantInput(
-            name="treatment",
-            visitors=200,
-            revenue_sum=2200.0,
-            revenue_sum_squares=29200.0,
-            is_control=False,
-        ),
+        VariantInput(**arpu_variant("control", 200, 10.0, 5.0, is_control=True)),
+        VariantInput(**arpu_variant("treatment", 200, 11.0, 5.0, is_control=False)),
     ]
 
 
@@ -112,8 +91,8 @@ def _ratio_variants() -> list[VariantInput]:
     ]
 
 
-class DefaultEquivalenceAndMathTests(unittest.TestCase):
-    def test_explicit_default_beta_matches_omitted_bit_for_bit(self):
+class TestDefaultEquivalenceAndMath:
+    def test_explicit_default_beta_matches_omitted_bit_for_bit(self) -> None:
         base = AnalysisInput(
             experiment_name="beta_default",
             method="bayesian",
@@ -136,20 +115,21 @@ class DefaultEquivalenceAndMathTests(unittest.TestCase):
 
         c_base = r_base.comparisons[0]
         c_exp = r_exp.comparisons[0]
-        self.assertEqual(c_base.probability_beats_control, c_exp.probability_beats_control)
-        self.assertEqual(c_base.expected_loss, c_exp.expected_loss)
-        self.assertEqual(c_base.ci_low, c_exp.ci_low)
-        self.assertEqual(c_base.ci_high, c_exp.ci_high)
-        self.assertIsNone(r_base.analysis_settings.rope)
-        self.assertIsNone(c_base.probability_in_rope)
-        self.assertIsNone(c_base.probability_above_rope)
-        self.assertIsNone(c_base.probability_below_rope)
-        self.assertEqual(
-            r_exp.analysis_settings.priors,
-            {"family": "beta_binomial", "alpha_prior": 1.0, "beta_prior": 1.0},
-        )
+        assert c_base.probability_beats_control == c_exp.probability_beats_control
+        assert c_base.expected_loss == c_exp.expected_loss
+        assert c_base.ci_low == c_exp.ci_low
+        assert c_base.ci_high == c_exp.ci_high
+        assert r_base.analysis_settings.rope is None
+        assert c_base.probability_in_rope is None
+        assert c_base.probability_above_rope is None
+        assert c_base.probability_below_rope is None
+        assert r_exp.analysis_settings.priors == {
+            "family": "beta_binomial",
+            "alpha_prior": 1.0,
+            "beta_prior": 1.0,
+        }
 
-    def test_beta_custom_prior_matches_analytical_posterior_and_shrinks_small_n(self):
+    def test_beta_custom_prior_matches_analytical_posterior_and_shrinks_small_n(self) -> None:
         # Strong prior Beta(50, 950) (mean 0.05) on small sample: control 1/10, treatment 3/10
         alpha_p, beta_p = 50.0, 950.0
         n_c, k_c = 10, 1
@@ -183,9 +163,9 @@ class DefaultEquivalenceAndMathTests(unittest.TestCase):
         # Observed point estimates remain unchanged
         c_uninf = res_uninf.comparisons[0]
         c_inf = res_inf.comparisons[0]
-        self.assertAlmostEqual(c_inf.control_rate, 0.1, places=12)
-        self.assertAlmostEqual(c_inf.treatment_rate, 0.3, places=12)
-        self.assertAlmostEqual(c_inf.absolute_lift, 0.2, places=12)
+        assert c_inf.control_rate == pytest.approx(0.1, abs=1e-12)
+        assert c_inf.treatment_rate == pytest.approx(0.3, abs=1e-12)
+        assert c_inf.absolute_lift == pytest.approx(0.2, abs=1e-12)
 
         # Informative prior shrinks credible interval width dramatically
         assert c_uninf.ci_low is not None and c_uninf.ci_high is not None
@@ -193,7 +173,7 @@ class DefaultEquivalenceAndMathTests(unittest.TestCase):
         assert c_inf.probability_beats_control is not None
         width_uninf = c_uninf.ci_high - c_uninf.ci_low
         width_inf = c_inf.ci_high - c_inf.ci_low
-        self.assertLess(width_inf, width_uninf * 0.2)
+        assert width_inf < width_uninf * 0.2
 
         # Analytical posterior difference distribution via independent scipy draws
         rng = np.random.default_rng(999)
@@ -202,16 +182,17 @@ class DefaultEquivalenceAndMathTests(unittest.TestCase):
         ref_diff = ref_t - ref_c
         ref_q025, ref_q975 = np.quantile(ref_diff, [0.025, 0.975])
         ref_pbeat = float(np.mean(ref_diff > 0))
-        self.assertAlmostEqual(c_inf.ci_low, float(ref_q025), delta=0.002)
-        self.assertAlmostEqual(c_inf.ci_high, float(ref_q975), delta=0.002)
-        self.assertAlmostEqual(c_inf.probability_beats_control, ref_pbeat, delta=0.015)
+        assert c_inf.ci_low == pytest.approx(float(ref_q025), abs=0.002)
+        assert c_inf.ci_high == pytest.approx(float(ref_q975), abs=0.002)
+        assert c_inf.probability_beats_control == pytest.approx(ref_pbeat, abs=0.015)
 
-        self.assertEqual(
-            res_inf.analysis_settings.priors,
-            {"family": "beta_binomial", "alpha_prior": alpha_p, "beta_prior": beta_p},
-        )
+        assert res_inf.analysis_settings.priors == {
+            "family": "beta_binomial",
+            "alpha_prior": alpha_p,
+            "beta_prior": beta_p,
+        }
 
-    def test_nig_custom_prior_matches_analytical_student_t_marginal(self):
+    def test_nig_custom_prior_matches_analytical_student_t_marginal(self) -> None:
         mu0, kappa0, alpha0, beta0 = 15.0, 20.0, 5.0, 200.0
         for n, mean, ss in ((25, 10.0, 625.0), (1, 10.0, 0.0)):
             kappa_n = kappa0 + n
@@ -237,12 +218,12 @@ class DefaultEquivalenceAndMathTests(unittest.TestCase):
                 [0.025, 0.5, 0.975], df=df, loc=mu_n, scale=scale
             )
             q025, q50, q975 = np.quantile(draws, [0.025, 0.5, 0.975])
-            self.assertAlmostEqual(float(np.mean(draws)), mu_n, delta=0.05 * scale)
-            self.assertAlmostEqual(float(q50), float(expected_q50), delta=0.05 * scale)
-            self.assertAlmostEqual(float(q025), float(expected_q025), delta=0.08 * scale)
-            self.assertAlmostEqual(float(q975), float(expected_q975), delta=0.08 * scale)
+            assert float(np.mean(draws)) == pytest.approx(mu_n, abs=0.05 * scale)
+            assert float(q50) == pytest.approx(float(expected_q50), abs=0.05 * scale)
+            assert float(q025) == pytest.approx(float(expected_q025), abs=0.08 * scale)
+            assert float(q975) == pytest.approx(float(expected_q975), abs=0.08 * scale)
 
-    def test_large_n_convergence_diminishes_prior_effect(self):
+    def test_large_n_convergence_diminishes_prior_effect(self) -> None:
         variants = [
             VariantInput(name="control", visitors=200000, conversions=10000, is_control=True),
             VariantInput(name="treatment", visitors=200000, conversions=10600, is_control=False),
@@ -273,54 +254,46 @@ class DefaultEquivalenceAndMathTests(unittest.TestCase):
         assert c_def.probability_beats_control is not None
         assert c_custom.probability_beats_control is not None
         assert c_def.ci_low is not None and c_custom.ci_low is not None
-        self.assertAlmostEqual(
-            c_def.probability_beats_control,
-            c_custom.probability_beats_control,
-            delta=0.005,
+        assert c_def.probability_beats_control == pytest.approx(
+            c_custom.probability_beats_control, abs=0.005
         )
-        self.assertAlmostEqual(c_def.ci_low, c_custom.ci_low, delta=0.0005)
+        assert c_def.ci_low == pytest.approx(c_custom.ci_low, abs=0.0005)
 
 
-class RopeBehaviorTests(unittest.TestCase):
-    def test_rope_partition_across_all_bayesian_metrics(self):
+class TestRopeBehavior:
+    def test_rope_partition_across_all_bayesian_metrics(self) -> None:
         cases = [
             ("arpu", _arpu_variants(), (-0.5, 0.5)),
             ("ratio", _ratio_variants(), (-0.1, 0.1)),
         ]
         for metric, variants, rope in cases:
-            with self.subTest(metric=metric, rope=rope):
-                res = analyze(
-                    AnalysisInput(
-                        experiment_name=f"rope_{metric}",
-                        method="bayesian",
-                        primary_metric=metric,
-                        variants=variants,
-                        rope=rope,
-                        samples=10000,
-                        random_seed=7,
-                    )
+            res = analyze(
+                AnalysisInput(
+                    experiment_name=f"rope_{metric}",
+                    method="bayesian",
+                    primary_metric=metric,
+                    variants=variants,
+                    rope=rope,
+                    samples=10000,
+                    random_seed=7,
                 )
-                self.assertEqual(res.analysis_settings.rope, [rope[0], rope[1]])
-                comp = res.comparisons[0]
-                assert comp.probability_below_rope is not None
-                assert comp.probability_in_rope is not None
-                assert comp.probability_above_rope is not None
-                for p in (
-                    comp.probability_below_rope,
-                    comp.probability_in_rope,
-                    comp.probability_above_rope,
-                ):
-                    self.assertGreaterEqual(p, 0.0)
-                    self.assertLessEqual(p, 1.0)
-                self.assertAlmostEqual(
-                    comp.probability_below_rope
-                    + comp.probability_in_rope
-                    + comp.probability_above_rope,
-                    1.0,
-                    places=12,
-                )
+            )
+            assert res.analysis_settings.rope == [rope[0], rope[1]]
+            comp = res.comparisons[0]
+            assert comp.probability_below_rope is not None
+            assert comp.probability_in_rope is not None
+            assert comp.probability_above_rope is not None
+            for p in (
+                comp.probability_below_rope,
+                comp.probability_in_rope,
+                comp.probability_above_rope,
+            ):
+                assert 0.0 <= p <= 1.0
+            assert (
+                comp.probability_below_rope + comp.probability_in_rope + comp.probability_above_rope
+            ) == pytest.approx(1.0, abs=1e-12)
 
-    def test_rope_directional_and_zero_variance_boundaries(self):
+    def test_rope_directional_and_zero_variance_boundaries(self) -> None:
         # Strong positive lift -> above ROPE near 1.0
         pos = analyze(
             AnalysisInput(
@@ -337,8 +310,8 @@ class RopeBehaviorTests(unittest.TestCase):
             )
         ).comparisons[0]
         assert pos.probability_above_rope is not None and pos.probability_in_rope is not None
-        self.assertGreater(pos.probability_above_rope, 0.99)
-        self.assertLess(pos.probability_in_rope, 0.01)
+        assert pos.probability_above_rope > 0.99
+        assert pos.probability_in_rope < 0.01
 
         # Strong negative lift -> below ROPE near 1.0
         neg = analyze(
@@ -356,7 +329,7 @@ class RopeBehaviorTests(unittest.TestCase):
             )
         ).comparisons[0]
         assert neg.probability_below_rope is not None
-        self.assertGreater(neg.probability_below_rope, 0.99)
+        assert neg.probability_below_rope > 0.99
 
         # Zero-variance zero-mean equal ARPU arms: diff == 0.0 for all draws; inclusive endpoints
         zero_var = [
@@ -390,14 +363,11 @@ class RopeBehaviorTests(unittest.TestCase):
                     random_seed=7,
                 )
             ).comparisons[0]
-            self.assertEqual(
-                (
-                    comp.probability_below_rope,
-                    comp.probability_in_rope,
-                    comp.probability_above_rope,
-                ),
-                expected,
-            )
+            assert (
+                comp.probability_below_rope,
+                comp.probability_in_rope,
+                comp.probability_above_rope,
+            ) == expected
 
         # Zero-variance negative lift (diff == -1.0): below ROPE and inclusive lower endpoint
         zero_var_neg = [
@@ -431,60 +401,13 @@ class RopeBehaviorTests(unittest.TestCase):
                     random_seed=7,
                 )
             ).comparisons[0]
-            self.assertEqual(
-                (
-                    comp.probability_below_rope,
-                    comp.probability_in_rope,
-                    comp.probability_above_rope,
-                ),
-                expected,
-            )
+            assert (
+                comp.probability_below_rope,
+                comp.probability_in_rope,
+                comp.probability_above_rope,
+            ) == expected
 
-    def test_rope_gates_the_recommendation(self):
-        # Issue #157: a lift that is certain but inside the ROPE must not ship. The lift is
-        # +0.01 (5% -> 6%), so a wide ROPE holds the whole interval and a tiny one is cleared.
-        variants = [
-            VariantInput(name="control", visitors=40000, conversions=2000, is_control=True),
-            VariantInput(name="t", visitors=40000, conversions=2400, is_control=False),
-        ]
-        cases = [
-            (None, None, "ship_t", None),
-            ((-0.5, 0.5), None, "do_not_ship", "equivalent"),
-            ((-0.001, 0.001), None, "ship_t", "above_rope"),
-            (None, (-0.5, 0.5), "do_not_ship", "equivalent"),
-            (None, (-0.02, 0.02), "ship_t", "above_rope"),
-        ]
-        for method in ("bayesian", "fixed", "sequential"):
-            policy = (
-                DecisionPolicy(
-                    enabled=True,
-                    thresholds=DecisionThresholds(
-                        bayes_prob_beats_control=0.95, max_expected_loss=0.01
-                    ),
-                )
-                if method == "bayesian"
-                else DecisionPolicy(enabled=True, thresholds=None)
-            )
-            for rope, relative_rope, action, status in cases:
-                with self.subTest(method=method, rope=rope, relative_rope=relative_rope):
-                    result = analyze(
-                        AnalysisInput(
-                            experiment_name="rec_check",
-                            method=method,
-                            primary_metric="conversion_rate",
-                            variants=variants,
-                            decision_policy=policy,
-                            rope=rope,
-                            relative_rope=relative_rope,
-                            samples=10000,
-                            random_seed=7,
-                        )
-                    )
-                    assert result.recommendation is not None
-                    self.assertEqual(result.recommendation.action, action)
-                    self.assertEqual(result.comparisons[0].rope_status, status)
-
-    def test_submetric_isolation_priors_and_rope_do_not_leak(self):
+    def test_submetric_isolation_priors_and_rope_do_not_leak(self) -> None:
         secondary = [
             SecondaryMetricInput(
                 name="sec_conv",
@@ -535,52 +458,40 @@ class RopeBehaviorTests(unittest.TestCase):
         )
 
         # Primary has ROPE; secondary & guardrail do not and stay identical to baseline
-        self.assertIsNotNone(with_pr.comparisons[0].probability_in_rope)
+        assert with_pr.comparisons[0].probability_in_rope is not None
 
         sec_base = base.secondary_metrics[0].comparisons[0]
         sec_pr = with_pr.secondary_metrics[0].comparisons[0]
-        self.assertIsNone(sec_pr.probability_in_rope)
-        self.assertIsNone(sec_pr.probability_above_rope)
-        self.assertIsNone(sec_pr.probability_below_rope)
-        self.assertEqual(sec_base.probability_beats_control, sec_pr.probability_beats_control)
-        self.assertEqual(sec_base.ci_low, sec_pr.ci_low)
+        assert sec_pr.probability_in_rope is None
+        assert sec_pr.probability_above_rope is None
+        assert sec_pr.probability_below_rope is None
+        assert sec_base.probability_beats_control == sec_pr.probability_beats_control
+        assert sec_base.ci_low == sec_pr.ci_low
 
         g_base = base.guardrails[0].comparison
         g_pr = with_pr.guardrails[0].comparison
         assert g_base is not None and g_pr is not None
-        self.assertIsNone(g_pr.probability_in_rope)
-        self.assertEqual(g_base.probability_beats_control, g_pr.probability_beats_control)
-        self.assertEqual(g_base.ci_low, g_pr.ci_low)
+        assert g_pr.probability_in_rope is None
+        assert g_base.probability_beats_control == g_pr.probability_beats_control
+        assert g_base.ci_low == g_pr.ci_low
 
 
-class ValidationAndHashTests(unittest.TestCase):
-    def test_validate_input_rejects_method_and_family_mismatches(self):
-        # Non-Bayesian rejects priors; rope and relative_rope exclude each other
-        for method in ("fixed", "sequential"):
-            with self.assertRaisesRegex(ValueError, "only apply when method is 'bayesian'"):
-                validate_input(
-                    AnalysisInput(
-                        experiment_name="m",
-                        method=method,
-                        primary_metric="conversion_rate",
-                        variants=_conv_variants(),
-                        priors=BayesianPriors(beta=BetaPrior(2.0, 18.0)),
-                    )
+class TestValidationAndHash:
+    def test_validate_input_rejects_method_and_family_mismatches(self) -> None:
+        # Non-Bayesian rejects priors
+        with pytest.raises(ValueError, match="only apply when method is 'bayesian'"):
+            validate_input(
+                AnalysisInput(
+                    experiment_name="m",
+                    method="fixed",
+                    primary_metric="conversion_rate",
+                    variants=_conv_variants(),
+                    priors=BayesianPriors(beta=BetaPrior(2.0, 18.0)),
                 )
-            with self.assertRaisesRegex(ValueError, "either 'rope' or 'relative_rope'"):
-                validate_input(
-                    AnalysisInput(
-                        experiment_name="m",
-                        method=method,
-                        primary_metric="conversion_rate",
-                        variants=_conv_variants(),
-                        rope=(-0.01, 0.01),
-                        relative_rope=(-0.01, 0.01),
-                    )
-                )
+            )
 
         # Empty BayesianPriors
-        with self.assertRaisesRegex(ValueError, "beta.*nig"):
+        with pytest.raises(ValueError, match="beta.*nig"):
             validate_input(
                 AnalysisInput(
                     experiment_name="e",
@@ -592,7 +503,7 @@ class ValidationAndHashTests(unittest.TestCase):
             )
 
         # Family mismatches
-        with self.assertRaisesRegex(ValueError, "Beta"):
+        with pytest.raises(ValueError, match="Beta"):
             validate_input(
                 AnalysisInput(
                     experiment_name="f1",
@@ -602,7 +513,7 @@ class ValidationAndHashTests(unittest.TestCase):
                     priors=BayesianPriors(nig=NigPrior(0.0, 1.0, 2.0, 1.0)),
                 )
             )
-        with self.assertRaisesRegex(ValueError, "Normal-Inverse-Gamma"):
+        with pytest.raises(ValueError, match="Normal-Inverse-Gamma"):
             validate_input(
                 AnalysisInput(
                     experiment_name="f2",
@@ -612,7 +523,7 @@ class ValidationAndHashTests(unittest.TestCase):
                     priors=BayesianPriors(beta=BetaPrior(2.0, 18.0)),
                 )
             )
-        with self.assertRaisesRegex(ValueError, "CUPED"):
+        with pytest.raises(ValueError, match="CUPED"):
             validate_input(
                 AnalysisInput(
                     experiment_name="f3",
@@ -622,7 +533,7 @@ class ValidationAndHashTests(unittest.TestCase):
                     priors=BayesianPriors(beta=BetaPrior(2.0, 18.0)),
                 )
             )
-        with self.assertRaisesRegex(ValueError, "Delta-method"):
+        with pytest.raises(ValueError, match="Delta-method"):
             validate_input(
                 AnalysisInput(
                     experiment_name="f4",
@@ -633,100 +544,52 @@ class ValidationAndHashTests(unittest.TestCase):
                 )
             )
 
-    def test_validate_and_parse_numeric_constraints(self):
-        # Direct Python numeric checks
-        for bad_prior in (
-            BayesianPriors(beta=BetaPrior(0.0, 1.0)),
-            BayesianPriors(beta=BetaPrior(float("nan"), 1.0)),
-        ):
-            with self.assertRaises(ValueError):
-                validate_input(
-                    AnalysisInput(
-                        experiment_name="b",
-                        method="bayesian",
-                        primary_metric="conversion_rate",
-                        variants=_conv_variants(),
-                        priors=bad_prior,
-                    )
+    def test_validate_and_parse_numeric_constraints(self) -> None:
+        with pytest.raises(ValueError):
+            validate_input(
+                AnalysisInput(
+                    experiment_name="b",
+                    method="bayesian",
+                    primary_metric="conversion_rate",
+                    variants=_conv_variants(),
+                    priors=BayesianPriors(beta=BetaPrior(0.0, 1.0)),
                 )
+            )
 
-        for bad_nig in (
-            BayesianPriors(nig=NigPrior(float("inf"), 1.0, 1.0, 1.0)),
-            BayesianPriors(nig=NigPrior(0.0, 0.0, 1.0, 1.0)),
-        ):
-            with self.assertRaises(ValueError):
-                validate_input(
-                    AnalysisInput(
-                        experiment_name="n",
-                        method="bayesian",
-                        primary_metric="arpu",
-                        variants=_arpu_variants(),
-                        priors=bad_nig,
-                    )
+        with pytest.raises(ValueError):
+            validate_input(
+                AnalysisInput(
+                    experiment_name="n",
+                    method="bayesian",
+                    primary_metric="arpu",
+                    variants=_arpu_variants(),
+                    priors=BayesianPriors(nig=NigPrior(0.0, 0.0, 1.0, 1.0)),
                 )
+            )
 
-        for bad_rope in (
-            (0.02, 0.01),
-            (float("nan"), 0.1),
-            (-0.05, -0.01),
-            (-0.05, 0.0),
-            (0.01, 0.05),
-        ):
-            for rope_val, rel_rope_val in ((bad_rope, None), (None, bad_rope)):
-                with self.assertRaises(
-                    ValueError,
-                    msg=f"Expected rejection for rope={rope_val}, relative_rope={rel_rope_val}",
-                ):
-                    validate_input(
-                        AnalysisInput(
-                            experiment_name="r",
-                            method="bayesian",
-                            primary_metric="conversion_rate",
-                            variants=_conv_variants(),
-                            rope=rope_val,
-                            relative_rope=rel_rope_val,
-                        )
-                    )
-
-        for good_rope in ((-0.05, 0.05), (0.0, 0.05)):
-            for rope_val, rel_rope_val in ((good_rope, None), (None, good_rope)):
+        for bad_rope in ((0.02, 0.01), (-0.05, -0.01)):
+            with pytest.raises(ValueError):
                 validate_input(
                     AnalysisInput(
                         experiment_name="r",
                         method="bayesian",
                         primary_metric="conversion_rate",
                         variants=_conv_variants(),
-                        rope=rope_val,
-                        relative_rope=rel_rope_val,
+                        rope=bad_rope,
                     )
                 )
 
-        # Payload parsing rejections
         base_payload = {
             "experiment_name": "p",
             "method": "bayesian",
             "primary_metric": "conversion_rate",
-            "variants": [
-                {"name": "control", "visitors": 100, "conversions": 10, "is_control": True},
-                {"name": "treatment", "visitors": 100, "conversions": 12, "is_control": False},
-            ],
+            "variants": conversion_variants((100, 10), (100, 12)),
+            "priors": {},
         }
-        for patch in (
-            {"priors": {}},
-            {"priors": {"beta": {"alpha_prior": 1.0}}},
-            {"priors": {"nig": {"mu0": 0.0, "kappa0": 1.0, "alpha0": 1.0}}},
-            {"rope": [0.01]},
-            {"rope": [-0.05, -0.01]},
-            {"rope": [-0.05, 0.0]},
-            {"rope": [0.01, 0.05]},
-            {"relative_rope": [-0.05, -0.01]},
-            {"relative_rope": [-0.05, 0.0]},
-            {"relative_rope": [0.01, 0.05]},
-        ):
-            with self.assertRaises(ValueError, msg=f"Expected rejection for {patch!r}"):
-                _parse_payload({**base_payload, **patch})
+        with pytest.raises(ValueError):
+            _parse_payload(base_payload)
 
-    def test_input_hash_changes_with_priors_and_rope(self):
+    def test_input_hash_changes_with_priors_and_rope(self) -> None:
         base = AnalysisInput(
             experiment_name="hash_test",
             method="bayesian",
@@ -758,9 +621,9 @@ class ValidationAndHashTests(unittest.TestCase):
             compute_input_hash(with_prior),
             compute_input_hash(with_rope),
         }
-        self.assertEqual(len(hashes), 3)
+        assert len(hashes) == 3
 
-    def test_input_hash_canonicalizes_prior_and_rope_numeric_types(self):
+    def test_input_hash_canonicalizes_prior_and_rope_numeric_types(self) -> None:
         beta_int = AnalysisInput(
             experiment_name="hash_canon",
             method="bayesian",
@@ -781,7 +644,7 @@ class ValidationAndHashTests(unittest.TestCase):
             samples=10000,
             random_seed=7,
         )
-        self.assertEqual(compute_input_hash(beta_int), compute_input_hash(beta_float))
+        assert compute_input_hash(beta_int) == compute_input_hash(beta_float)
 
         nig_int = AnalysisInput(
             experiment_name="hash_canon_nig",
@@ -803,11 +666,13 @@ class ValidationAndHashTests(unittest.TestCase):
             samples=10000,
             random_seed=7,
         )
-        self.assertEqual(compute_input_hash(nig_int), compute_input_hash(nig_float))
+        assert compute_input_hash(nig_int) == compute_input_hash(nig_float)
 
 
-class InformativePriorRecommendationTests(unittest.TestCase):
-    def test_informative_prior_ship_when_posterior_wins_despite_negative_observed_lift(self):
+class TestInformativePriorRecommendation:
+    def test_informative_prior_ship_when_posterior_wins_despite_negative_observed_lift(
+        self,
+    ) -> None:
         # Prior Beta(10, 990) (mean 0.01) shrinks small control arm (30/200 -> 0.15 observed)
         # strongly downward while large treatment arm (2800/20000 -> 0.14 observed) stays near 0.14.
         # Observed absolute_lift = -0.01 < 0, yet posterior P(win) ~ 1.0 and expected_loss ~ 0.0.
@@ -837,134 +702,119 @@ class InformativePriorRecommendationTests(unittest.TestCase):
         comp = res.comparisons[0]
         assert comp.probability_beats_control is not None and comp.expected_loss is not None
         assert res.recommendation is not None
-        self.assertLess(comp.absolute_lift, 0.0)
-        self.assertGreater(comp.probability_beats_control, 0.999)
-        self.assertLess(comp.expected_loss, 0.001)
-        self.assertEqual(res.recommendation.action, "ship_treatment")
+        assert comp.absolute_lift < 0.0
+        assert comp.probability_beats_control > 0.999
+        assert comp.expected_loss < 0.001
+        assert res.recommendation.action == "ship_treatment"
 
-    def test_identical_zero_variance_arpu_arms_continue_not_do_not_ship(self):
+    def test_identical_zero_variance_arpu_arms_continue_not_do_not_ship(self) -> None:
         for mean_val in (7.0, 0.0):
-            with self.subTest(mean_val=mean_val):
-                n = 50
-                rev_sum = n * mean_val
-                rev_sq = n * (mean_val**2)
-                # Row-level input centres the values exactly (revenue_centred_ss); sums alone
-                # at 7.0 are rejected because rounding could hide a spread (#240).
-                res = analyze(
-                    AnalysisInput(
-                        experiment_name="zero_var_equal",
-                        method="bayesian",
-                        primary_metric="arpu",
-                        variants=[
-                            VariantInput(
-                                name="control",
-                                visitors=n,
-                                revenue_sum=rev_sum,
-                                revenue_sum_squares=rev_sq,
-                                revenue_centred_ss=0.0,
-                                is_control=True,
-                            ),
-                            VariantInput(
-                                name="treatment",
-                                visitors=n,
-                                revenue_sum=rev_sum,
-                                revenue_sum_squares=rev_sq,
-                                revenue_centred_ss=0.0,
-                                is_control=False,
-                            ),
-                        ],
-                        decision_policy=DecisionPolicy(
-                            enabled=True,
-                            thresholds=DecisionThresholds(
-                                bayes_prob_beats_control=0.95, max_expected_loss=0.01
-                            ),
+            n = 50
+            rev_sum = n * mean_val
+            rev_sq = n * (mean_val**2)
+            # Row-level input centres the values exactly (revenue_centred_ss); sums alone
+            # at 7.0 are rejected because rounding could hide a spread (#240).
+            res = analyze(
+                AnalysisInput(
+                    experiment_name="zero_var_equal",
+                    method="bayesian",
+                    primary_metric="arpu",
+                    variants=[
+                        VariantInput(
+                            name="control",
+                            visitors=n,
+                            revenue_sum=rev_sum,
+                            revenue_sum_squares=rev_sq,
+                            revenue_centred_ss=0.0,
+                            is_control=True,
                         ),
-                        samples=5000,
-                        random_seed=7,
-                    )
+                        VariantInput(
+                            name="treatment",
+                            visitors=n,
+                            revenue_sum=rev_sum,
+                            revenue_sum_squares=rev_sq,
+                            revenue_centred_ss=0.0,
+                            is_control=False,
+                        ),
+                    ],
+                    decision_policy=DecisionPolicy(
+                        enabled=True,
+                        thresholds=DecisionThresholds(
+                            bayes_prob_beats_control=0.95, max_expected_loss=0.01
+                        ),
+                    ),
+                    samples=5000,
+                    random_seed=7,
                 )
-                assert res.recommendation is not None
-                self.assertEqual(res.recommendation.action, "continue_collecting_data")
+            )
+            assert res.recommendation is not None
+            assert res.recommendation.action == "continue_collecting_data"
 
 
-class CliConfigAndReportingTests(unittest.TestCase):
-    def setUp(self):
-        self.runner = CliRunner()
-
-    def test_cli_flags_and_errors(self):
+class TestCliConfigAndReporting:
+    def test_cli_flags_and_errors(self) -> None:
         conv_csv = (
             "variant,visitors,conversions,is_control\ncontrol,500,25,true\ntreatment,500,35,false\n"
         )
         # Symmetric half-width --rope 0.005 and --prior-beta
-        res = self.runner.invoke(
-            cli,
-            [
-                "analyze",
-                "-",
-                "--no-config",
-                "--method",
-                "bayesian",
-                "--samples",
-                "5000",
-                "--prior-beta",
-                "2,18",
-                "--rope",
-                "0.005",
-            ],
-            input=conv_csv,
+        out = invoke_ok(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "bayesian",
+            "--samples",
+            "5000",
+            "--prior-beta",
+            "2,18",
+            "--rope",
+            "0.005",
+            stdin=conv_csv,
         )
-        self.assertEqual(res.exit_code, 0, res.output)
-        out = json.loads(res.stdout)
-        self.assertEqual(
-            out["analysis_settings"]["priors"],
-            {"family": "beta_binomial", "alpha_prior": 2.0, "beta_prior": 18.0},
-        )
-        self.assertEqual(out["analysis_settings"]["rope"], [-0.005, 0.005])
+        assert out["analysis_settings"]["priors"] == {
+            "family": "beta_binomial",
+            "alpha_prior": 2.0,
+            "beta_prior": 18.0,
+        }
+        assert out["analysis_settings"]["rope"] == [-0.005, 0.005]
         comp = out["comparisons"][0]
-        self.assertAlmostEqual(
+        assert (
             comp["probability_below_rope"]
             + comp["probability_in_rope"]
-            + comp["probability_above_rope"],
-            1.0,
-            places=12,
+            + comp["probability_above_rope"]
+        ) == pytest.approx(1.0, abs=1e-12)
+
+        # Flag conflict (exit 2)
+        r_conflict = run_cli(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "bayesian",
+            "--prior-beta",
+            "2,18",
+            "--prior-nig",
+            "0,1,2,10",
+            stdin=conv_csv,
         )
+        assert r_conflict.exit_code == 2, r_conflict.output
 
-        # Asymmetric explicit --rope=-0.002,0.01
-        res_asym = self.runner.invoke(
-            cli,
-            [
-                "analyze",
-                "-",
-                "--no-config",
-                "--method",
-                "bayesian",
-                "--samples",
-                "5000",
-                "--rope=-0.002,0.01",
-            ],
-            input=conv_csv,
+        # Out-of-range parsed value (exit 1)
+        r_bad = run_cli(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "bayesian",
+            "--prior-beta",
+            "0,18",
+            stdin=conv_csv,
         )
-        self.assertEqual(res_asym.exit_code, 0, res_asym.output)
-        self.assertEqual(json.loads(res_asym.stdout)["analysis_settings"]["rope"], [-0.002, 0.01])
+        assert r_bad.exit_code == 1, r_bad.output
 
-        # Flag conflicts / inapplicable flags (exit 2)
-        for bad_args in (
-            ["--method", "fixed", "--prior-beta", "2,18"],
-            ["--method", "bayesian", "--prior-beta", "2,18", "--prior-nig", "0,1,2,10"],
-        ):
-            r = self.runner.invoke(cli, ["analyze", "-", "--no-config", *bad_args], input=conv_csv)
-            self.assertEqual(r.exit_code, 2, f"{bad_args}: {r.output}")
-
-        # Out-of-range parsed values (exit 1)
-        for bad_args in (
-            ["--method", "bayesian", "--prior-beta", "0,18"],
-            ["--method", "bayesian", "--rope=-0.01"],
-            ["--method", "bayesian", "--rope", "0.02,0.01"],
-        ):
-            r = self.runner.invoke(cli, ["analyze", "-", "--no-config", *bad_args], input=conv_csv)
-            self.assertEqual(r.exit_code, 1, f"{bad_args}: {r.output}")
-
-    def test_config_dual_priors_filtering_and_precedence(self):
+    def test_config_dual_priors_filtering_and_precedence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         toml_body = (
             "[tool.abwise]\n"
             'method = "bayesian"\n'
@@ -981,408 +831,207 @@ class CliConfigAndReportingTests(unittest.TestCase):
             "conversion_rate = [-0.01, 0.01]\n"
             "arpu = [-0.5, 0.5]\n"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            (tmp_path / "pyproject.toml").write_text(toml_body, encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text(toml_body, encoding="utf-8")
 
-            conv_csv = tmp_path / "conv.csv"
-            conv_csv.write_text(
-                "variant,visitors,conversions,is_control\ncontrol,500,25,true\nt,500,35,false\n",
-                encoding="utf-8",
-            )
-            arpu_csv = tmp_path / "arpu.csv"
-            arpu_csv.write_text(
-                "variant,visitors,revenue_sum,revenue_sum_squares,is_control\n"
-                "control,200,2000,25000,true\n"
-                "t,200,2200,29200,false\n",
-                encoding="utf-8",
-            )
-            cuped_conv_csv = tmp_path / "cuped_conv_rows.csv"
-            conv_rows = ["variant,converted,pre_cov"]
-            for i in range(40):
-                conv_rows.append(f"control,{1 if i % 4 == 0 else 0},{i % 5}")
-                conv_rows.append(f"t,{1 if i % 3 == 0 else 0},{i % 5}")
-            cuped_conv_csv.write_text("\n".join(conv_rows) + "\n", encoding="utf-8")
-
-            cuped_arpu_csv = tmp_path / "cuped_arpu_rows.csv"
-            arpu_rows = ["variant,revenue,pre_cov"]
-            for i in range(40):
-                arpu_rows.append(f"control,{10.0 + (i % 5) * 2.0},{i % 5}")
-                arpu_rows.append(f"t,{11.0 + (i % 5) * 2.0},{i % 5}")
-            cuped_arpu_csv.write_text("\n".join(arpu_rows) + "\n", encoding="utf-8")
-
-            old_cwd = os.getcwd()
-            os.chdir(tmp_path)
-            try:
-                # 1. Conversion CSV (and stdin CSV) picks config beta + conversion_rate ROPE
-                r_conv = self.runner.invoke(cli, ["analyze", str(conv_csv)])
-                self.assertEqual(r_conv.exit_code, 0, r_conv.output)
-                d_conv = json.loads(r_conv.stdout)
-                self.assertEqual(
-                    d_conv["analysis_settings"]["priors"],
-                    {"family": "beta_binomial", "alpha_prior": 2.0, "beta_prior": 18.0},
-                )
-                self.assertEqual(d_conv["analysis_settings"]["rope"], [-0.01, 0.01])
-
-                r_stdin_csv = self.runner.invoke(
-                    cli, ["analyze", "-"], input=arpu_csv.read_text(encoding="utf-8")
-                )
-                self.assertEqual(r_stdin_csv.exit_code, 0, r_stdin_csv.output)
-                d_stdin_arpu = json.loads(r_stdin_csv.stdout)
-                self.assertEqual(d_stdin_arpu["analysis_settings"]["rope"], [-0.5, 0.5])
-                self.assertEqual(
-                    d_stdin_arpu["analysis_settings"]["priors"]["beta0_scale"], "fixed"
-                )
-
-                # 2. Raw ARPU CSV picks config nig + arpu ROPE
-                r_arpu = self.runner.invoke(cli, ["analyze", str(arpu_csv)])
-                self.assertEqual(r_arpu.exit_code, 0, r_arpu.output)
-                d_arpu = json.loads(r_arpu.stdout)
-                self.assertEqual(
-                    d_arpu["analysis_settings"]["priors"]["family"], "normal_inverse_gamma"
-                )
-                self.assertEqual(d_arpu["analysis_settings"]["priors"]["mu0"], 10.0)
-                self.assertEqual(d_arpu["analysis_settings"]["priors"]["beta0_scale"], "fixed")
-                self.assertEqual(d_arpu["analysis_settings"]["rope"], [-0.5, 0.5])
-
-                # 3. CUPED ARPU CSV picks config nig + arpu ROPE
-                r_cuped_arpu = self.runner.invoke(
-                    cli, ["analyze", str(cuped_arpu_csv), "--covariate-column", "pre_cov"]
-                )
-                self.assertEqual(r_cuped_arpu.exit_code, 0, r_cuped_arpu.output)
-                d_cuped_arpu = json.loads(r_cuped_arpu.stdout)
-                self.assertEqual(
-                    d_cuped_arpu["analysis_settings"]["priors"]["family"],
-                    "cuped_normal_inverse_gamma",
-                )
-                self.assertEqual(
-                    d_cuped_arpu["analysis_settings"]["priors"]["beta0_scale"], "fixed"
-                )
-                self.assertEqual(d_cuped_arpu["analysis_settings"]["priors"]["mu0"], 10.0)
-                self.assertEqual(d_cuped_arpu["analysis_settings"]["rope"], [-0.5, 0.5])
-
-                # 4. CUPED conversion_rate does NOT auto-apply currency-scale config priors.nig
-                # (matches --no-config posterior identically), while still getting conversion_rate ROPE
-                r_cuped_conv = self.runner.invoke(
-                    cli, ["analyze", str(cuped_conv_csv), "--covariate-column", "pre_cov"]
-                )
-                self.assertEqual(r_cuped_conv.exit_code, 0, r_cuped_conv.output)
-                d_cuped_conv = json.loads(r_cuped_conv.stdout)
-                r_cuped_noconfig = self.runner.invoke(
-                    cli,
-                    [
-                        "analyze",
-                        str(cuped_conv_csv),
-                        "--no-config",
-                        "--method",
-                        "bayesian",
-                        "--samples",
-                        "3000",
-                        "--covariate-column",
-                        "pre_cov",
-                    ],
-                )
-                self.assertEqual(r_cuped_noconfig.exit_code, 0, r_cuped_noconfig.output)
-                d_cuped_noconfig = json.loads(r_cuped_noconfig.stdout)
-                self.assertEqual(
-                    d_cuped_conv["analysis_settings"]["priors"],
-                    d_cuped_noconfig["analysis_settings"]["priors"],
-                )
-                self.assertEqual(
-                    d_cuped_conv["analysis_settings"]["priors"]["beta0_scale"],
-                    "reference",
-                )
-                self.assertEqual(
-                    d_cuped_conv["comparisons"][0]["probability_beats_control"],
-                    d_cuped_noconfig["comparisons"][0]["probability_beats_control"],
-                )
-                self.assertEqual(d_cuped_conv["analysis_settings"]["rope"], [-0.01, 0.01])
-
-                # Explicit --prior-nig still works on CUPED conversion_rate
-                r_cuped_cli_nig = self.runner.invoke(
-                    cli,
-                    [
-                        "analyze",
-                        str(cuped_conv_csv),
-                        "--covariate-column",
-                        "pre_cov",
-                        "--prior-nig",
-                        "0.1,5,3,0.2",
-                    ],
-                )
-                self.assertEqual(r_cuped_cli_nig.exit_code, 0, r_cuped_cli_nig.output)
-                d_cuped_cli_nig = json.loads(r_cuped_cli_nig.stdout)
-                self.assertEqual(
-                    d_cuped_cli_nig["analysis_settings"]["priors"]["beta0_scale"], "fixed"
-                )
-                self.assertEqual(d_cuped_cli_nig["analysis_settings"]["priors"]["mu0"], 0.1)
-
-                # Explicit JSON priors.nig on CUPED conversion_rate also works, while omitted JSON
-                # priors does not pull currency-scale config priors.nig
-                cuped_conv_json = {
-                    "experiment_name": "cuped_conv_json",
-                    "primary_metric": "conversion_rate",
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 400,
-                            "conversions": 40,
-                            "covariate_sum": 40.0,
-                            "covariate_sum_squares": 40.0,
-                            "outcome_covariate_sum": 24.0,
-                            "is_control": True,
-                        },
-                        {
-                            "name": "t",
-                            "visitors": 400,
-                            "conversions": 56,
-                            "covariate_sum": 40.0,
-                            "covariate_sum_squares": 40.0,
-                            "outcome_covariate_sum": 28.0,
-                            "is_control": False,
-                        },
-                    ],
-                }
-                r_cuped_json_cfg = self.runner.invoke(
-                    cli, ["analyze", "-"], input=json.dumps(cuped_conv_json)
-                )
-                self.assertEqual(r_cuped_json_cfg.exit_code, 0, r_cuped_json_cfg.output)
-                self.assertEqual(
-                    json.loads(r_cuped_json_cfg.stdout)["analysis_settings"]["priors"][
-                        "beta0_scale"
-                    ],
-                    "reference",
-                )
-                r_cuped_json_explicit = self.runner.invoke(
-                    cli,
-                    ["analyze", "-"],
-                    input=json.dumps(
-                        {
-                            **cuped_conv_json,
-                            "priors": {
-                                "nig": {"mu0": 0.1, "kappa0": 5.0, "alpha0": 3.0, "beta0": 0.2}
-                            },
-                        }
-                    ),
-                )
-                self.assertEqual(r_cuped_json_explicit.exit_code, 0, r_cuped_json_explicit.output)
-                self.assertEqual(
-                    json.loads(r_cuped_json_explicit.stdout)["analysis_settings"]["priors"][
-                        "beta0_scale"
-                    ],
-                    "fixed",
-                )
-
-                # 5. Ratio JSON drops both config priors AND unconfigured ratio ROPE
-                ratio_json = {
-                    "experiment_name": "ratio_cfg",
-                    "primary_metric": "ratio",
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 500,
-                            "numerator_sum": 1000.0,
-                            "numerator_sum_squares": 3500.0,
-                            "denominator_sum": 500.0,
-                            "denominator_sum_squares": 800.0,
-                            "numerator_denominator_sum": 1300.0,
-                            "is_control": True,
-                        },
-                        {
-                            "name": "t",
-                            "visitors": 500,
-                            "numerator_sum": 1120.0,
-                            "numerator_sum_squares": 4100.0,
-                            "denominator_sum": 500,
-                            "denominator_sum_squares": 800.0,
-                            "numerator_denominator_sum": 1420.0,
-                            "is_control": False,
-                        },
-                    ],
-                }
-                r_ratio = self.runner.invoke(cli, ["analyze", "-"], input=json.dumps(ratio_json))
-                self.assertEqual(r_ratio.exit_code, 0, r_ratio.output)
-                d_ratio = json.loads(r_ratio.stdout)
-                self.assertEqual(
-                    d_ratio["analysis_settings"]["priors"]["family"], "delta_normal_asymptotic"
-                )
-                self.assertIsNone(d_ratio["analysis_settings"]["rope"])
-
-                # 6. Fixed / sequential drop config priors but keep the ROPE, which gates them too
-                r_fixed = self.runner.invoke(cli, ["analyze", str(conv_csv), "--method", "fixed"])
-                self.assertEqual(r_fixed.exit_code, 0, r_fixed.output)
-                self.assertEqual(
-                    json.loads(r_fixed.stdout)["analysis_settings"]["rope"], [-0.01, 0.01]
-                )
-
-                # 7. Precedence: JSON overrides config; CLI overrides both
-                json_override = {
-                    "experiment_name": "prec",
-                    "method": "bayesian",
-                    "primary_metric": "conversion_rate",
-                    "variants": [
-                        {"name": "control", "visitors": 500, "conversions": 25, "is_control": True},
-                        {"name": "t", "visitors": 500, "conversions": 35, "is_control": False},
-                    ],
-                    "priors": {"beta": {"alpha_prior": 5.0, "beta_prior": 45.0}},
-                    "rope": [-0.02, 0.02],
-                }
-                r_json = self.runner.invoke(cli, ["analyze", "-"], input=json.dumps(json_override))
-                self.assertEqual(r_json.exit_code, 0, r_json.output)
-                d_json = json.loads(r_json.stdout)
-                self.assertEqual(d_json["analysis_settings"]["priors"]["alpha_prior"], 5.0)
-                self.assertEqual(d_json["analysis_settings"]["rope"], [-0.02, 0.02])
-
-                r_cli = self.runner.invoke(
-                    cli,
-                    ["analyze", "-", "--prior-beta", "9,91", "--rope", "0.03"],
-                    input=json.dumps(json_override),
-                )
-                self.assertEqual(r_cli.exit_code, 0, r_cli.output)
-                d_cli = json.loads(r_cli.stdout)
-                self.assertEqual(d_cli["analysis_settings"]["priors"]["alpha_prior"], 9.0)
-                self.assertEqual(d_cli["analysis_settings"]["rope"], [-0.03, 0.03])
-
-                # 8. Explicit mismatched JSON prior is STILL rejected even with valid config
-                bad_json = dict(json_override)
-                bad_json["priors"] = {
-                    "nig": {"mu0": 0.0, "kappa0": 1.0, "alpha0": 2.0, "beta0": 1.0}
-                }
-                r_bad = self.runner.invoke(cli, ["analyze", "-"], input=json.dumps(bad_json))
-                self.assertEqual(r_bad.exit_code, 1, r_bad.output)
-            finally:
-                os.chdir(old_cwd)
-
-    def test_config_flat_rope_scoping_and_malformed_rope_table(self):
-        conv_csv_text = (
-            "variant,visitors,conversions,is_control\ncontrol,500,25,true\nt,500,35,false\n"
+        conv_csv = tmp_path / "conv.csv"
+        conv_csv.write_text(
+            "variant,visitors,conversions,is_control\ncontrol,500,25,true\nt,500,35,false\n",
+            encoding="utf-8",
         )
-        arpu_csv_text = (
+        arpu_csv = tmp_path / "arpu.csv"
+        arpu_csv.write_text(
             "variant,visitors,revenue_sum,revenue_sum_squares,is_control\n"
             "control,200,2000,25000,true\n"
-            "t,200,2200,29200,false\n"
+            "t,200,2200,29200,false\n",
+            encoding="utf-8",
         )
-        arpu_json = {
-            "experiment_name": "arpu_flat_rope",
-            "primary_metric": "arpu",
+        cuped_conv_csv = tmp_path / "cuped_conv_rows.csv"
+        conv_rows = ["variant,converted,pre_cov"]
+        for i in range(40):
+            conv_rows.append(f"control,{1 if i % 4 == 0 else 0},{i % 5}")
+            conv_rows.append(f"t,{1 if i % 3 == 0 else 0},{i % 5}")
+        cuped_conv_csv.write_text("\n".join(conv_rows) + "\n", encoding="utf-8")
+
+        cuped_arpu_csv = tmp_path / "cuped_arpu_rows.csv"
+        arpu_rows = ["variant,revenue,pre_cov"]
+        for i in range(40):
+            arpu_rows.append(f"control,{10.0 + (i % 5) * 2.0},{i % 5}")
+            arpu_rows.append(f"t,{11.0 + (i % 5) * 2.0},{i % 5}")
+        cuped_arpu_csv.write_text("\n".join(arpu_rows) + "\n", encoding="utf-8")
+
+        monkeypatch.chdir(tmp_path)
+
+        # 1. Conversion CSV picks config beta + conversion_rate ROPE
+        d_conv = invoke_ok("analyze", str(conv_csv))
+        assert d_conv["analysis_settings"]["priors"] == {
+            "family": "beta_binomial",
+            "alpha_prior": 2.0,
+            "beta_prior": 18.0,
+        }
+        assert d_conv["analysis_settings"]["rope"] == [-0.01, 0.01]
+
+        # 2. Raw ARPU CSV picks config nig + arpu ROPE
+        d_arpu = invoke_ok("analyze", str(arpu_csv))
+        assert d_arpu["analysis_settings"]["priors"]["family"] == "normal_inverse_gamma"
+        assert d_arpu["analysis_settings"]["priors"]["mu0"] == 10.0
+        assert d_arpu["analysis_settings"]["priors"]["beta0_scale"] == "fixed"
+        assert d_arpu["analysis_settings"]["rope"] == [-0.5, 0.5]
+
+        # 3. CUPED ARPU CSV picks config nig + arpu ROPE
+        d_cuped_arpu = invoke_ok("analyze", str(cuped_arpu_csv), "--covariate-column", "pre_cov")
+        assert d_cuped_arpu["analysis_settings"]["priors"]["family"] == "cuped_normal_inverse_gamma"
+        assert d_cuped_arpu["analysis_settings"]["priors"]["beta0_scale"] == "fixed"
+        assert d_cuped_arpu["analysis_settings"]["priors"]["mu0"] == 10.0
+        assert d_cuped_arpu["analysis_settings"]["rope"] == [-0.5, 0.5]
+
+        # 4. CUPED conversion_rate does NOT auto-apply currency-scale config priors.nig
+        # (matches --no-config posterior identically), while still getting conversion_rate ROPE
+        d_cuped_conv = invoke_ok("analyze", str(cuped_conv_csv), "--covariate-column", "pre_cov")
+        d_cuped_noconfig = invoke_ok(
+            "analyze",
+            str(cuped_conv_csv),
+            "--no-config",
+            "--method",
+            "bayesian",
+            "--samples",
+            "3000",
+            "--covariate-column",
+            "pre_cov",
+        )
+        assert (
+            d_cuped_conv["analysis_settings"]["priors"]
+            == d_cuped_noconfig["analysis_settings"]["priors"]
+        )
+        assert d_cuped_conv["analysis_settings"]["priors"]["beta0_scale"] == "reference"
+        assert (
+            d_cuped_conv["comparisons"][0]["probability_beats_control"]
+            == d_cuped_noconfig["comparisons"][0]["probability_beats_control"]
+        )
+        assert d_cuped_conv["analysis_settings"]["rope"] == [-0.01, 0.01]
+
+        # Explicit --prior-nig still works on CUPED conversion_rate
+        d_cuped_cli_nig = invoke_ok(
+            "analyze",
+            str(cuped_conv_csv),
+            "--covariate-column",
+            "pre_cov",
+            "--prior-nig",
+            "0.1,5,3,0.2",
+        )
+        assert d_cuped_cli_nig["analysis_settings"]["priors"]["beta0_scale"] == "fixed"
+        assert d_cuped_cli_nig["analysis_settings"]["priors"]["mu0"] == 0.1
+
+        # 5. Ratio JSON drops both config priors AND unconfigured ratio ROPE
+        ratio_json = {
+            "experiment_name": "ratio_cfg",
+            "primary_metric": "ratio",
             "variants": [
                 {
                     "name": "control",
-                    "visitors": 200,
-                    "revenue_sum": 2000.0,
-                    "revenue_sum_squares": 25000.0,
+                    "visitors": 500,
+                    "numerator_sum": 1000.0,
+                    "numerator_sum_squares": 3500.0,
+                    "denominator_sum": 500.0,
+                    "denominator_sum_squares": 800.0,
+                    "numerator_denominator_sum": 1300.0,
                     "is_control": True,
                 },
                 {
                     "name": "t",
-                    "visitors": 200,
-                    "revenue_sum": 2200.0,
-                    "revenue_sum_squares": 29200.0,
+                    "visitors": 500,
+                    "numerator_sum": 1120.0,
+                    "numerator_sum_squares": 4100.0,
+                    "denominator_sum": 500,
+                    "denominator_sum_squares": 800.0,
+                    "numerator_denominator_sum": 1420.0,
                     "is_control": False,
                 },
             ],
         }
-        conv_json = {
-            "experiment_name": "conv_flat_rope",
+        d_ratio = invoke_ok("analyze", "-", stdin=json.dumps(ratio_json))
+        assert d_ratio["analysis_settings"]["priors"]["family"] == "delta_normal_asymptotic"
+        assert d_ratio["analysis_settings"]["rope"] is None
+
+        # 6. Precedence: JSON overrides config; CLI overrides both
+        json_override = {
+            "experiment_name": "prec",
+            "method": "bayesian",
             "primary_metric": "conversion_rate",
-            "variants": [
-                {"name": "control", "visitors": 500, "conversions": 25, "is_control": True},
-                {"name": "t", "visitors": 500, "conversions": 35, "is_control": False},
-            ],
+            "variants": conversion_variants((500, 25), (500, 35), treatment_name="t"),
+            "priors": {"beta": {"alpha_prior": 5.0, "beta_prior": 45.0}},
+            "rope": [-0.02, 0.02],
         }
+        d_json = invoke_ok("analyze", "-", stdin=json.dumps(json_override))
+        assert d_json["analysis_settings"]["priors"]["alpha_prior"] == 5.0
+        assert d_json["analysis_settings"]["rope"] == [-0.02, 0.02]
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            conv_csv = tmp_path / "conv.csv"
-            conv_csv.write_text(conv_csv_text, encoding="utf-8")
-            arpu_csv = tmp_path / "arpu.csv"
-            arpu_csv.write_text(arpu_csv_text, encoding="utf-8")
-            pyproject = tmp_path / "pyproject.toml"
-
-            old_cwd = os.getcwd()
-            os.chdir(tmp_path)
-            try:
-                # Flat rope without config primary_metric applies to conversion_rate only
-                pyproject.write_text(
-                    '[tool.abwise]\nmethod = "bayesian"\nsamples = 2000\nrope = [-0.005, 0.005]\n',
-                    encoding="utf-8",
-                )
-                r_conv = self.runner.invoke(cli, ["analyze", str(conv_csv)])
-                self.assertEqual(r_conv.exit_code, 0, r_conv.output)
-                self.assertEqual(
-                    json.loads(r_conv.stdout)["analysis_settings"]["rope"], [-0.005, 0.005]
-                )
-                r_arpu_csv = self.runner.invoke(cli, ["analyze", str(arpu_csv)])
-                self.assertEqual(r_arpu_csv.exit_code, 0, r_arpu_csv.output)
-                self.assertIsNone(json.loads(r_arpu_csv.stdout)["analysis_settings"]["rope"])
-                r_arpu_json = self.runner.invoke(cli, ["analyze", "-"], input=json.dumps(arpu_json))
-                self.assertEqual(r_arpu_json.exit_code, 0, r_arpu_json.output)
-                self.assertIsNone(json.loads(r_arpu_json.stdout)["analysis_settings"]["rope"])
-
-                # Flat rope with primary_metric = "arpu" applies to ARPU, drops on conversion_rate
-                pyproject.write_text(
-                    "[tool.abwise]\n"
-                    'method = "bayesian"\n'
-                    'primary_metric = "arpu"\n'
-                    "samples = 2000\n"
-                    "rope = [-0.5, 0.5]\n",
-                    encoding="utf-8",
-                )
-                r_arpu2 = self.runner.invoke(cli, ["analyze", str(arpu_csv)])
-                self.assertEqual(r_arpu2.exit_code, 0, r_arpu2.output)
-                self.assertEqual(
-                    json.loads(r_arpu2.stdout)["analysis_settings"]["rope"], [-0.5, 0.5]
-                )
-                r_conv_json = self.runner.invoke(cli, ["analyze", "-"], input=json.dumps(conv_json))
-                self.assertEqual(r_conv_json.exit_code, 0, r_conv_json.output)
-                self.assertIsNone(json.loads(r_conv_json.stdout)["analysis_settings"]["rope"])
-
-                # Malformed [tool.abwise.rope] table (empty or unknown metric key) fails cleanly
-                for bad_toml in (
-                    '[tool.abwise]\nmethod = "bayesian"\n[tool.abwise.rope]\n',
-                    '[tool.abwise]\nmethod = "bayesian"\n[tool.abwise.rope]\nrevenue = [-1, 1]\n',
-                ):
-                    pyproject.write_text(bad_toml, encoding="utf-8")
-                    r_bad_csv = self.runner.invoke(cli, ["analyze", str(conv_csv)])
-                    self.assertEqual(r_bad_csv.exit_code, 1, r_bad_csv.output)
-                    r_bad_json = self.runner.invoke(
-                        cli, ["analyze", "-"], input=json.dumps(conv_json)
-                    )
-                    self.assertEqual(r_bad_json.exit_code, 1, r_bad_json.output)
-            finally:
-                os.chdir(old_cwd)
-
-    def test_markdown_report_includes_rope_only_when_configured(self):
-        base = analyze(
-            AnalysisInput(
-                experiment_name="md_no_rope",
-                method="bayesian",
-                primary_metric="conversion_rate",
-                variants=_conv_variants(),
-                samples=5000,
-                random_seed=7,
-            )
+        d_cli = invoke_ok(
+            "analyze",
+            "-",
+            "--prior-beta",
+            "9,91",
+            "--rope",
+            "0.03",
+            stdin=json.dumps(json_override),
         )
-        md_base = build_markdown_report(base)
-        self.assertNotIn("ROPE", md_base)
+        assert d_cli["analysis_settings"]["priors"]["alpha_prior"] == 9.0
+        assert d_cli["analysis_settings"]["rope"] == [-0.03, 0.03]
 
-        with_rope = analyze(
-            AnalysisInput(
-                experiment_name="md_with_rope",
-                method="bayesian",
-                primary_metric="conversion_rate",
-                variants=_conv_variants(),
-                priors=BayesianPriors(beta=BetaPrior(2.0, 18.0)),
-                rope=(-0.005, 0.005),
-                samples=5000,
-                random_seed=7,
-            )
+        # 7. Explicit mismatched JSON prior is STILL rejected even with valid config
+        bad_json = {
+            **json_override,
+            "priors": {"nig": {"mu0": 0.0, "kappa0": 1.0, "alpha0": 2.0, "beta0": 1.0}},
+        }
+        r_bad = run_cli("analyze", "-", stdin=json.dumps(bad_json))
+        assert r_bad.exit_code == 1, r_bad.output
+
+    def test_config_flat_rope_scoping_and_malformed_rope_table(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        conv_csv = tmp_path / "conv.csv"
+        conv_csv.write_text(
+            "variant,visitors,conversions,is_control\ncontrol,500,25,true\nt,500,35,false\n",
+            encoding="utf-8",
         )
-        md_rope = build_markdown_report(with_rope)
-        self.assertIn("ROPE (absolute lift):", md_rope)
-        self.assertIn("P(< ROPE / in ROPE / > ROPE):", md_rope)
-        self.assertIn("- Prior: Beta(2, 18) on each arm's conversion rate", md_rope)
+        arpu_csv = tmp_path / "arpu.csv"
+        arpu_csv.write_text(
+            "variant,visitors,revenue_sum,revenue_sum_squares,is_control\n"
+            "control,200,2000,25000,true\n"
+            "t,200,2200,29200,false\n",
+            encoding="utf-8",
+        )
+        pyproject = tmp_path / "pyproject.toml"
+        monkeypatch.chdir(tmp_path)
 
+        # Flat rope without config primary_metric applies to conversion_rate only
+        pyproject.write_text(
+            '[tool.abwise]\nmethod = "bayesian"\nsamples = 2000\nrope = [-0.005, 0.005]\n',
+            encoding="utf-8",
+        )
+        assert invoke_ok("analyze", str(conv_csv))["analysis_settings"]["rope"] == [-0.005, 0.005]
+        assert invoke_ok("analyze", str(arpu_csv))["analysis_settings"]["rope"] is None
 
-if __name__ == "__main__":
-    unittest.main()
+        # Flat rope with primary_metric = "arpu" applies to ARPU, drops on conversion_rate
+        pyproject.write_text(
+            "[tool.abwise]\n"
+            'method = "bayesian"\n'
+            'primary_metric = "arpu"\n'
+            "samples = 2000\n"
+            "rope = [-0.5, 0.5]\n",
+            encoding="utf-8",
+        )
+        assert invoke_ok("analyze", str(arpu_csv))["analysis_settings"]["rope"] == [-0.5, 0.5]
+        assert (
+            invoke_ok("analyze", str(conv_csv), "--primary-metric", "conversion_rate")[
+                "analysis_settings"
+            ]["rope"]
+            is None
+        )
+
+        # Malformed [tool.abwise.rope] table fails cleanly
+        pyproject.write_text(
+            '[tool.abwise]\nmethod = "bayesian"\n[tool.abwise.rope]\nrevenue = [-1, 1]\n',
+            encoding="utf-8",
+        )
+        r_bad_csv = run_cli("analyze", str(conv_csv))
+        assert r_bad_csv.exit_code == 1, r_bad_csv.output

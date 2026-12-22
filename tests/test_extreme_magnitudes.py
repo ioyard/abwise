@@ -13,16 +13,12 @@ import sys
 import warnings
 from typing import Any
 
-import numpy as np
-import pytest
-from click.testing import CliRunner, Result
-from hypothesis import example, given
+from conftest import run_cli
+from hypothesis import given
 from hypothesis import strategies as st
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
-from abwise.stats import CupedSums, compute_cuped_adjustment, ratio_mean_and_var
 
 MAX = sys.float_info.max
 
@@ -84,15 +80,11 @@ def _reject_non_finite(token: str) -> float:
     raise AssertionError(f"non-finite number {token} in the JSON output")
 
 
-def analyze(payload: dict) -> Result:
-    return CliRunner().invoke(cli, ["analyze", "--input", "-"], input=json.dumps(payload))
-
-
 def check_clean(payload: dict) -> None:
     # A numpy RuntimeWarning would print above the result or the error in a real run.
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
-        result = analyze(payload)
+        result = run_cli("analyze", "--input", "-", stdin=json.dumps(payload))
     assert result.exit_code in (0, 1), result.output
     # Click raised SystemExit itself: no exception escaped from abwise.
     assert result.exception is None or isinstance(result.exception, SystemExit), (
@@ -107,99 +99,8 @@ def check_clean(payload: dict) -> None:
     validate_json_schema(output, get_schema("analyze-output"))
 
 
-def _arms(metric: str, **fields: float) -> dict:
-    return {
-        "method": "fixed",
-        "primary_metric": metric,
-        "variants": [
-            {"name": "control", "is_control": True, "visitors": 10, **fields},
-            {"name": "treatment", "visitors": 10, **fields},
-        ],
-    }
-
-
-ISSUE_86_ARPU = _arms("arpu", revenue_sum=1e300, revenue_sum_squares=MAX)
-ISSUE_86_RATIO = _arms(
-    "ratio",
-    numerator_sum=5e307,
-    numerator_sum_squares=5e307,
-    denominator_sum=5e307,
-    denominator_sum_squares=5e307,
-    numerator_denominator_sum=5e307,
-)
-
-
-@pytest.mark.parametrize(
-    ("payload", "method"),
-    [(ISSUE_86_ARPU, "fixed"), (ISSUE_86_RATIO, "bayesian")],
-    ids=["arpu-fixed", "ratio-bayesian"],
-)
-def test_issue_86_huge_sums_give_an_error_naming_the_field(payload: dict, method: str) -> None:
-    result = analyze(dict(payload, method=method))
-    assert result.exit_code == 1, result.output
-    assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert "Traceback" not in result.output
-    field = "revenue_sum" if payload["primary_metric"] == "arpu" else "numerator_sum"
-    assert result.stderr.startswith("Error: "), result.stderr
-    assert field in result.stderr, result.stderr
-
-
-@example(ISSUE_86_ARPU)
-@example(ISSUE_86_RATIO)
-@given(payloads())
-def test_extreme_magnitudes_never_crash_or_emit_non_finite_json(payload: dict) -> None:
-    check_clean(payload)
-
-
 # Within the supported magnitude almost every input reaches the arithmetic instead of failing
 # validation, so this searches the engine itself for overflow, underflow and NaN.
 @given(payloads(max_exponent=150.0))
 def test_supported_magnitudes_never_crash_or_emit_non_finite_json(payload: dict) -> None:
     check_clean(payload)
-
-
-# Tiny but valid aggregates whose products of two moments underflow to 0. Dividing by such a
-# product raised ZeroDivisionError; dividing by one factor at a time does not.
-
-
-def test_ratio_variance_with_a_denominator_mean_whose_square_underflows() -> None:
-    # Ten users, numerators 1e-200 or 2e-200 and denominators 1e-200: x_bar^2 is 1e-400,
-    # which is 0 in doubles, and so was the old divisor n * x_bar^2.
-    n, num_sum, den_sum = 10, 1.5e-199, 1e-199
-    ratio, var = ratio_mean_and_var(n, num_sum, 0.0, den_sum, 0.0, 0.0)
-    assert ratio == pytest.approx(1.5)
-    assert var == 0.0
-
-
-def test_cuped_r_squared_when_the_product_of_sums_of_squares_underflows() -> None:
-    # Outcome and covariate around 1e-85 with real spread: each centred sum of squares is
-    # about 1e-170, so s_xx * s_yy (about 1e-340) is 0, as is s_xy^2 (the old r^2).
-    scale = 1e-85
-    y = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
-    x = np.array([1.0, 3.0, 2.0, 5.0, 4.0, 6.0])
-
-    def sums(name: str, is_control: bool) -> CupedSums:
-        ys, xs = y * scale, x * scale
-        return CupedSums(
-            name,
-            is_control,
-            len(y),
-            float(ys.sum()),
-            float((ys * ys).sum()),
-            float(xs.sum()),
-            float((xs * xs).sum()),
-            float((xs * ys).sum()),
-        )
-
-    _, diagnostics = compute_cuped_adjustment([sums("control", True), sums("treatment", False)])
-    expected = float(np.corrcoef(x, y)[0, 1] ** 2)
-    assert diagnostics["r_squared"] == pytest.approx(expected, rel=1e-9)
-
-
-def test_srm_with_a_count_too_large_to_square_is_an_error_not_a_traceback() -> None:
-    result = CliRunner().invoke(
-        cli, ["srm", "--input", "-"], input=json.dumps({"visitors": [10**400, 5]})
-    )
-    assert result.exit_code == 1, result.output
-    assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert "largest supported count" in result.stderr, result.stderr

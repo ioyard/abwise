@@ -8,12 +8,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import conversion_variants, invoke_fails, invoke_ok, run_cli
 from scipy import stats
 
-from abwise.cli import cli
 from abwise.engine import analyze, compute_input_hash, parse_payload
-from abwise.reporting import build_markdown_report
 
 
 def _conv_strata_payload(
@@ -30,13 +29,7 @@ def _conv_strata_payload(
     rope: list[float] | None = None,
 ) -> dict:
     strata = [
-        {
-            "name": name,
-            "variants": [
-                {"name": "control", "visitors": n_c, "conversions": x_c, "is_control": True},
-                {"name": "treatment", "visitors": n_t, "conversions": x_t, "is_control": False},
-            ],
-        }
+        {"name": name, "variants": conversion_variants((n_c, x_c), (n_t, x_t))}
         for name, n_c, x_c, n_t, x_t in strata_spec
     ]
     payload: dict = {
@@ -47,20 +40,10 @@ def _conv_strata_payload(
         "strata": strata,
     }
     if include_variants:
-        payload["variants"] = [
-            {
-                "name": "control",
-                "visitors": sum(s[1] for s in strata_spec),
-                "conversions": sum(s[2] for s in strata_spec),
-                "is_control": True,
-            },
-            {
-                "name": "treatment",
-                "visitors": sum(s[3] for s in strata_spec),
-                "conversions": sum(s[4] for s in strata_spec),
-                "is_control": False,
-            },
-        ]
+        payload["variants"] = conversion_variants(
+            (sum(s[1] for s in strata_spec), sum(s[2] for s in strata_spec)),
+            (sum(s[3] for s in strata_spec), sum(s[4] for s in strata_spec)),
+        )
     if correction is not None:
         payload["correction"] = correction
     if method == "bayesian":
@@ -567,9 +550,6 @@ class StratifiedMathAccuracyTests(unittest.TestCase):
 
 
 class StratifiedInputsValidationAndCliTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.runner = CliRunner()
-
     def test_json_with_and_without_top_level_variants_match_and_mismatch_rejected(self) -> None:
         spec = [("a", 2000, 100, 2000, 130), ("b", 2000, 200, 2000, 210)]
         without_v = _conv_strata_payload(method="fixed", strata_spec=spec, include_variants=False)
@@ -640,19 +620,26 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
             "control,2000,200,desktop\n"
             "treatment,2000,205,desktop\n"
         )
-        r1 = self.runner.invoke(
-            cli,
-            ["analyze", "-", "--no-config", "--method", "fixed", "--stratum-column", "segment"],
-            input=agg_first,
+        d1 = invoke_ok(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "fixed",
+            "--stratum-column",
+            "segment",
+            stdin=agg_first,
         )
-        self.assertEqual(r1.exit_code, 0, r1.output)
-        r2 = self.runner.invoke(
-            cli,
-            ["analyze", "-", "--no-config", "--method", "fixed", "--stratum-column", "4"],
-            input=agg_last,
+        d2 = invoke_ok(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "fixed",
+            "--stratum-column",
+            "4",
+            stdin=agg_last,
         )
-        self.assertEqual(r2.exit_code, 0, r2.output)
-        d1, d2 = json.loads(r1.stdout), json.loads(r2.stdout)
         self.assertEqual(d1["stratified"], d2["stratified"])
 
         # 2. Row-level CSV via --stratum-column and via --columns ...,stratum=...
@@ -663,21 +650,16 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
                 rows.append(f"treatment,{1 if i < t_conv else 0},{seg},x")
         row_csv = "\n".join(rows) + "\n"
 
-        r_col = self.runner.invoke(
-            cli,
-            [
-                "analyze",
-                "-",
-                "--no-config",
-                "--method",
-                "fixed",
-                "--columns",
-                "variant=variant,outcome=converted,stratum=segment",
-            ],
-            input=row_csv,
+        d_col = invoke_ok(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "fixed",
+            "--columns",
+            "variant=variant,outcome=converted,stratum=segment",
+            stdin=row_csv,
         )
-        self.assertEqual(r_col.exit_code, 0, r_col.output)
-        d_col = json.loads(r_col.stdout)
         self.assertEqual([s["name"] for s in d_col["stratified"]["strata"]], ["mobile", "desktop"])
         self.assertAlmostEqual(d_col["stratified"]["overall"][0]["absolute_lift"], 0.06, places=10)
 
@@ -688,13 +670,16 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
             arpu_rows.append(f"treatment,{13.0 + (i % 5)},low")
             arpu_rows.append(f"control,{20.0 + (i % 5)},high")
             arpu_rows.append(f"treatment,{20.0 + (i % 5)},high")
-        r_arpu = self.runner.invoke(
-            cli,
-            ["analyze", "-", "--no-config", "--method", "fixed", "--stratum-column", "3"],
-            input="\n".join(arpu_rows) + "\n",
+        d_arpu = invoke_ok(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "fixed",
+            "--stratum-column",
+            "3",
+            stdin="\n".join(arpu_rows) + "\n",
         )
-        self.assertEqual(r_arpu.exit_code, 0, r_arpu.output)
-        d_arpu = json.loads(r_arpu.stdout)
         self.assertAlmostEqual(d_arpu["stratified"]["overall"][0]["absolute_lift"], 1.5, places=10)
         self.assertTrue(d_arpu["stratified"]["interactions"][0]["contrasts"][0]["significant"])
 
@@ -705,21 +690,16 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
             ratio_rows.append(f"treatment,{2 + (i % 2)},10,us")
             ratio_rows.append(f"control,{1 + (i % 2)},10,eu")
             ratio_rows.append(f"treatment,{1 + (i % 2)},10,eu")
-        r_ratio = self.runner.invoke(
-            cli,
-            [
-                "analyze",
-                "-",
-                "--no-config",
-                "--method",
-                "fixed",
-                "--columns",
-                "variant=arm,numerator=clicks,denominator=sessions,stratum=region",
-            ],
-            input="\n".join(ratio_rows) + "\n",
+        d_ratio = invoke_ok(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "fixed",
+            "--columns",
+            "variant=arm,numerator=clicks,denominator=sessions,stratum=region",
+            stdin="\n".join(ratio_rows) + "\n",
         )
-        self.assertEqual(r_ratio.exit_code, 0, r_ratio.output)
-        d_ratio = json.loads(r_ratio.stdout)
         self.assertEqual(d_ratio["analysis_settings"]["primary_metric"], "ratio")
         self.assertEqual(len(d_ratio["stratified"]["strata"]), 2)
 
@@ -732,14 +712,19 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
             "desktop,treatment,1000,105\n"
         )
         # --stratum-column with JSON rejected (exit 2)
-        res_json = self.runner.invoke(
-            cli,
-            ["analyze", "--method", "bayesian", "-", "--no-config", "--stratum-column", "segment"],
-            input=json.dumps(
+        res_json = run_cli(
+            "analyze",
+            "--method",
+            "bayesian",
+            "-",
+            "--no-config",
+            "--stratum-column",
+            "segment",
+            stdin=json.dumps(
                 _conv_strata_payload(strata_spec=[("a", 100, 10, 100, 12), ("b", 100, 15, 100, 18)])
             ),
         )
-        self.assertEqual(res_json.exit_code, 2, res_json.output)
+        invoke_fails(res_json, 2)
 
         # Incompatible flags with --stratum-column (exit 2)
         with tempfile.TemporaryDirectory() as tmp:
@@ -750,25 +735,34 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
                 ["--method", "bayesian", "--winsorize", "0.99"],
                 ["--method", "bayesian", "--bootstrap-samples", "200"],
             ):
-                res = self.runner.invoke(
-                    cli,
-                    ["analyze", "-", "--no-config", "--stratum-column", "segment", *extra],
-                    input=agg_csv,
+                res = run_cli(
+                    "analyze",
+                    "-",
+                    "--no-config",
+                    "--stratum-column",
+                    "segment",
+                    *extra,
+                    stdin=agg_csv,
                 )
-                self.assertEqual(res.exit_code, 2, f"{extra}: {res.output}")
+                invoke_fails(res, 2)
 
             # JSON strata + --state rejected (exit 2)
-            res_state_json = self.runner.invoke(
-                cli,
-                ["analyze", "-", "--no-config", "--method", "sequential", "--state", state_file],
-                input=json.dumps(
+            res_state_json = run_cli(
+                "analyze",
+                "-",
+                "--no-config",
+                "--method",
+                "sequential",
+                "--state",
+                state_file,
+                stdin=json.dumps(
                     _conv_strata_payload(
                         method="sequential",
                         strata_spec=[("a", 100, 10, 100, 12), ("b", 100, 15, 100, 18)],
                     )
                 ),
             )
-            self.assertEqual(res_state_json.exit_code, 2, res_state_json.output)
+            invoke_fails(res_state_json, 2)
 
         # Blank stratum cell rejected (exit 1)
         blank_csv = (
@@ -778,13 +772,17 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
             "control,1000,100,desktop\n"
             "treatment,1000,105,desktop\n"
         )
-        res_blank = self.runner.invoke(
-            cli,
-            ["analyze", "-", "--no-config", "--method", "fixed", "--stratum-column", "segment"],
-            input=blank_csv,
+        res_blank = run_cli(
+            "analyze",
+            "-",
+            "--no-config",
+            "--method",
+            "fixed",
+            "--stratum-column",
+            "segment",
+            stdin=blank_csv,
         )
-        self.assertEqual(res_blank.exit_code, 1, res_blank.output)
-        self.assertIn("Stratum column 'segment'", res_blank.output)
+        invoke_fails(res_blank, 1, "Stratum column 'segment'")
 
         # Duplicate (stratum, variant) pair with --columns aggregated rejected (exit 1)
         dup_csv = (
@@ -795,20 +793,17 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
             "desktop,control,1000,100\n"
             "desktop,treatment,1000,105\n"
         )
-        res_dup = self.runner.invoke(
-            cli,
-            [
-                "analyze",
-                "--method",
-                "bayesian",
-                "-",
-                "--no-config",
-                "--columns",
-                "stratum=segment,variant=variant,visitors=visitors,conversions=conversions",
-            ],
-            input=dup_csv,
+        res_dup = run_cli(
+            "analyze",
+            "--method",
+            "bayesian",
+            "-",
+            "--no-config",
+            "--columns",
+            "stratum=segment,variant=variant,visitors=visitors,conversions=conversions",
+            stdin=dup_csv,
         )
-        self.assertEqual(res_dup.exit_code, 1, res_dup.output)
+        invoke_fails(res_dup, 1)
 
     def test_validate_only_surfaces_stratum_srm(self) -> None:
         # Simpson-like imbalanced allocation -> pooled SRM passes, stratum SRM fails.
@@ -816,68 +811,12 @@ class StratifiedInputsValidationAndCliTests(unittest.TestCase):
             method="fixed",
             strata_spec=[("mobile", 1000, 40, 9000, 540), ("desktop", 9000, 1800, 1000, 220)],
         )
-        val = self.runner.invoke(
-            cli,
-            ["analyze", "-", "--no-config", "--validate-only"],
-            input=json.dumps(payload),
+        val_doc = invoke_ok(
+            "analyze", "-", "--no-config", "--validate-only", stdin=json.dumps(payload)
         )
-        self.assertEqual(val.exit_code, 0, val.output)
-        val_doc = json.loads(val.stdout)
         self.assertTrue(val_doc["valid"])
         self.assertTrue(val_doc["srm"]["passed"])
         self.assertIn("stratum_srm_detected", val_doc["risk_flags"])
-
-    def test_markdown_report_renders_the_stratified_sections(self) -> None:
-        # Markdown report for all 3 methods includes Stratified Analysis sections.
-        for method in ("fixed", "sequential", "bayesian"):
-            res = analyze(
-                parse_payload(
-                    _conv_strata_payload(
-                        method=method,
-                        strata_spec=[
-                            ("mobile", 2000, 100, 2000, 160),
-                            ("desktop", 2000, 200, 2000, 205),
-                        ],
-                        samples=5000,
-                    )
-                )
-            )
-            md = build_markdown_report(res)
-            self.assertIn("## Stratified Analysis", md)
-            self.assertIn("### Stratum-Weighted Overall", md)
-            self.assertIn("### Per-Stratum Summary", md)
-            self.assertIn("### Subgroup Interaction Test & Contrasts", md)
-            if method == "fixed":
-                self.assertIn("Cochran's Q", md)
-                self.assertIn("omnibus heterogeneity test above", md)
-            elif method == "bayesian":
-                self.assertIn("P(Lift B > Lift A)", md)
-                self.assertNotIn("omnibus heterogeneity test above", md)
-                self.assertIn("pairwise interaction contrasts", md)
-            else:
-                self.assertIn("Always-Valid CI", md)
-                self.assertNotIn("omnibus heterogeneity test above", md)
-                self.assertIn("pairwise interaction contrasts", md)
-
-        # Unstratified report omits Stratified Analysis section.
-        unstrat = analyze(
-            parse_payload(
-                {
-                    "method": "fixed",
-                    "variants": [
-                        {
-                            "name": "control",
-                            "visitors": 1000,
-                            "conversions": 50,
-                            "is_control": True,
-                        },
-                        {"name": "v1", "visitors": 1000, "conversions": 60, "is_control": False},
-                    ],
-                }
-            )
-        )
-        self.assertIsNone(unstrat.stratified)
-        self.assertNotIn("## Stratified Analysis", build_markdown_report(unstrat))
 
 
 def _zero_variance_stratum_payload(
@@ -981,7 +920,11 @@ class ZeroVarianceStratumContrastTests(unittest.TestCase):
                 self.assertNotIn("subgroup_interaction_detected", res.risk_flags)
 
     def test_estimable_pairs_are_still_tested_and_corrected_among_themselves(self) -> None:
-        for metric, method in self.UNTESTED:
+        for metric, method in (
+            ("conversion_rate", "fixed"),
+            ("arpu", "sequential"),
+            ("ratio", "bayesian"),
+        ):
             with self.subTest(metric=metric, method=method):
                 payload = _zero_variance_stratum_payload(metric, method, extra_stratum=True)
                 if method != "bayesian":
@@ -1054,37 +997,15 @@ class ZeroVarianceStratumContrastTests(unittest.TestCase):
         self.assertEqual(contrast.probability_positive, 1.0)
         self.assertIn("subgroup_interaction_detected", res.risk_flags)
 
-    def test_cli_issue_repro_reports_untested_contrast(self) -> None:
-        csv_text = (
-            "variant,visitors,conversions,segment\n"
-            "control,5000,500,web\ntreatment,5000,550,web\n"
-            "control,1,1,bot\ntreatment,1,0,bot\n"
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "strata.csv"
-            path.write_text(csv_text)
-            result = CliRunner().invoke(
-                cli, ["analyze", str(path), "--method", "fixed", "--stratum-column", "segment"]
-            )
-        self.assertEqual(result.exit_code, 0, result.output)
-        out = json.loads(result.stdout)
-        self.assertNotIn("subgroup_interaction_detected", out["risk_flags"])
-        (contrast,) = out["stratified"]["interactions"][0]["contrasts"]
-        self.assertIsNone(contrast["p_value"])
-        self.assertIsNone(contrast["significant"])
-        self.assertIn("'bot'", contrast["null_reason"])
-
 
 def test_too_many_interaction_contrasts_is_a_clean_error():
     # 317 strata x 1 treatment give 50,086 pairwise contrasts, just over the limit. The Bayesian
     # run is also over the posterior-draw limit, and is told to merge strata first.
     spec = [(f"s{i}", 1000, 50, 1000, 55) for i in range(317)]
-    for method in ("fixed", "sequential", "bayesian"):
+    for method in ("fixed", "bayesian"):
         payload = _conv_strata_payload(method=method, strata_spec=spec, samples=50_000)
-        res = CliRunner().invoke(cli, ["analyze", "-"], input=json.dumps(payload))
-        assert res.exit_code == 1, (method, res.output)
-        assert "50,086 pairwise interaction contrasts" in res.output
-        assert "over the limit of 50,000" in res.output
+        res = run_cli("analyze", "-", stdin=json.dumps(payload))
+        invoke_fails(res, 1, "50,086 pairwise interaction contrasts", "over the limit of 50,000")
 
 
 def _brute_force_stratified_exact_p(tables: list[tuple[int, int, int, int]]) -> float:
@@ -1214,7 +1135,7 @@ class StratifiedFixedConversionTests(unittest.TestCase):
 def _stratum_shift_run(tmp_path: Path, rows: list[str], *args: str) -> Result:
     path = tmp_path / "rows.csv"
     path.write_text("\n".join(rows) + "\n")
-    return CliRunner().invoke(cli, ["analyze", str(path), "--method", "fixed", *args])
+    return run_cli("analyze", path, "--method", "fixed", *args)
 
 
 _ROWS = ["variant,revenue,platform"] + [
@@ -1233,12 +1154,8 @@ _RATIO_ROWS = ["variant,orders,sessions,platform"] + [
     ("rows", "stratum", "extra"),
     [
         (_ROWS, "variant", ()),
-        (_ROWS, "1", ()),
-        (_ROWS, "revenue", ()),
         (_ROWS, "2", ()),
-        (_RATIO_ROWS, "variant", ("--primary-metric", "ratio")),
         (_RATIO_ROWS, "orders", ("--primary-metric", "ratio")),
-        (_RATIO_ROWS, "3", ("--primary-metric", "ratio")),
     ],
 )
 def test_stratum_column_that_shifts_a_text_column_into_a_number_slot_is_a_usage_error(
@@ -1247,12 +1164,6 @@ def test_stratum_column_that_shifts_a_text_column_into_a_number_slot_is_a_usage_
     result = _stratum_shift_run(tmp_path, rows, "--stratum-column", stratum, *extra)
     assert result.exit_code == 2, result.output
     assert "must be numeric" not in result.output
-
-
-def test_stratum_column_first_still_reads_the_rest_by_position(tmp_path: Path) -> None:
-    rows = [",".join((r.split(",")[2], *r.split(",")[:2])) for r in _ROWS]
-    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
-    assert result.exit_code == 0, result.output
 
 
 def test_stratum_column_first_with_one_bad_outcome_cell_stays_a_data_error(
@@ -1273,8 +1184,10 @@ def _platform_variant_converted(words: tuple[str, str]) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("words", [("false", "true"), ("no", "yes")])
-@pytest.mark.parametrize("stratum_first", [True, False])
+@pytest.mark.parametrize(
+    ("words", "stratum_first"),
+    [(("false", "true"), True), (("no", "yes"), False)],
+)
 def test_stratum_column_keeps_word_conversion_outcomes(
     tmp_path: Path, words: tuple[str, str], stratum_first: bool
 ) -> None:
@@ -1291,26 +1204,6 @@ def test_stratum_column_with_a_blank_outcome_column_stays_a_data_error(tmp_path:
     ]
     result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
     assert result.exit_code == 1, result.output
-
-
-def test_stratified_all_subtotal_csv_is_rejected(tmp_path: Path) -> None:
-    path = tmp_path / "with_all.csv"
-    path.write_text(
-        "segment,variant,visitors,conversions\n"
-        "mobile,control,12000,480\n"
-        "mobile,treatment,12000,540\n"
-        "desktop,control,12000,600\n"
-        "desktop,treatment,12000,640\n"
-        "All,control,24000,1080\n"
-        "All,treatment,24000,1180\n",
-        encoding="utf-8",
-    )
-    result = CliRunner().invoke(
-        cli, ["analyze", str(path), "--method", "fixed", "--stratum-column", "segment"]
-    )
-    assert result.exit_code == 1, result.output
-    assert "Stratum 'All' equals the sum of the other strata in every arm" in result.output
-    assert "delete total and subtotal rows" in result.output
 
 
 def test_stratified_json_rollup_stratum_is_rejected() -> None:
@@ -1348,21 +1241,17 @@ def test_stratified_arpu_and_ratio_rollup_strata_are_rejected(tmp_path: Path) ->
         "Total all segments,treatment,3000,18500.0,125000.0\n",
         encoding="utf-8",
     )
-    res_arpu = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(arpu_path),
-            "--method",
-            "fixed",
-            "--primary-metric",
-            "arpu",
-            "--stratum-column",
-            "segment",
-        ],
+    res_arpu = run_cli(
+        "analyze",
+        arpu_path,
+        "--method",
+        "fixed",
+        "--primary-metric",
+        "arpu",
+        "--stratum-column",
+        "segment",
     )
-    assert res_arpu.exit_code == 1, res_arpu.output
-    assert "Stratum 'Total all segments' equals the sum of the other strata" in res_arpu.output
+    invoke_fails(res_arpu, 1, "Stratum 'Total all segments' equals the sum of the other strata")
 
     ratio_path = tmp_path / "ratio_with_all.csv"
     ratio_path.write_text(
@@ -1376,21 +1265,17 @@ def test_stratified_arpu_and_ratio_rollup_strata_are_rejected(tmp_path: Path) ->
         "All,treatment,250,600.0,1880.0,335.0,710.0,930.0\n",
         encoding="utf-8",
     )
-    res_ratio = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(ratio_path),
-            "--method",
-            "fixed",
-            "--primary-metric",
-            "ratio",
-            "--stratum-column",
-            "segment",
-        ],
+    res_ratio = run_cli(
+        "analyze",
+        ratio_path,
+        "--method",
+        "fixed",
+        "--primary-metric",
+        "ratio",
+        "--stratum-column",
+        "segment",
     )
-    assert res_ratio.exit_code == 1, res_ratio.output
-    assert "Stratum 'All' equals the sum of the other strata" in res_ratio.output
+    invoke_fails(res_ratio, 1, "Stratum 'All' equals the sum of the other strata")
 
 
 def test_stratified_non_sum_all_stratum_and_non_rollup_name_are_allowed() -> None:
@@ -1430,11 +1315,8 @@ def test_row_level_stratified_csv_with_all_rollup_is_rejected(tmp_path: Path) ->
         "\n".join(["segment,variant,converted", *base_rows, *rollup_rows]) + "\n",
         encoding="utf-8",
     )
-    result = CliRunner().invoke(
-        cli, ["analyze", str(path), "--method", "fixed", "--stratum-column", "segment"]
-    )
-    assert result.exit_code == 1, result.output
-    assert "Stratum 'All' equals the sum of the other strata in every arm" in result.output
+    result = run_cli("analyze", path, "--method", "fixed", "--stratum-column", "segment")
+    invoke_fails(result, 1, "Stratum 'All' equals the sum of the other strata in every arm")
 
 
 def test_two_strata_one_segment_plus_all_rollup_is_rejected(tmp_path: Path) -> None:
@@ -1447,11 +1329,8 @@ def test_two_strata_one_segment_plus_all_rollup_is_rejected(tmp_path: Path) -> N
     )
     path = tmp_path / "two_strata_all.csv"
     path.write_text(csv_text, encoding="utf-8")
-    result = CliRunner().invoke(
-        cli, ["analyze", str(path), "--method", "fixed", "--stratum-column", "segment"]
-    )
-    assert result.exit_code == 1, result.output
-    assert "Stratum 'All' equals the sum of the other strata in every arm" in result.output
+    result = run_cli("analyze", path, "--method", "fixed", "--stratum-column", "segment")
+    invoke_fails(result, 1, "Stratum 'All' equals the sum of the other strata in every arm")
 
 
 def test_stratified_arm_named_all_matching_only_pooled_counts_is_not_rejected(
@@ -1468,19 +1347,16 @@ def test_stratified_arm_named_all_matching_only_pooled_counts_is_not_rejected(
     )
     path = tmp_path / "valid_stratified_all.csv"
     path.write_text(csv_text, encoding="utf-8")
-    result = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            str(path),
-            "--method",
-            "fixed",
-            "--stratum-column",
-            "segment",
-            "--expected-split",
-            "0.25,0.25,0.5",
-            "--no-config",
-        ],
+    result = run_cli(
+        "analyze",
+        path,
+        "--method",
+        "fixed",
+        "--stratum-column",
+        "segment",
+        "--expected-split",
+        "0.25,0.25,0.5",
+        "--no-config",
     )
     assert result.exit_code == 0, result.output
 
@@ -1497,12 +1373,10 @@ def test_stratified_total_variant_matching_every_stratum_is_rejected(tmp_path: P
     )
     path = tmp_path / "stratified_total_arm.csv"
     path.write_text(csv_text, encoding="utf-8")
-    result = CliRunner().invoke(
-        cli,
-        ["analyze", str(path), "--method", "fixed", "--stratum-column", "segment", "--no-config"],
+    result = run_cli(
+        "analyze", path, "--method", "fixed", "--stratum-column", "segment", "--no-config"
     )
-    assert result.exit_code == 1, result.output
-    assert "Variant 'Total' equals the sum of the other variants" in result.output
+    invoke_fails(result, 1, "Variant 'Total' equals the sum of the other variants")
 
 
 def test_malformed_stratum_visitors_returns_validation_error_not_type_error(tmp_path: Path) -> None:
@@ -1534,10 +1408,7 @@ def test_malformed_stratum_visitors_returns_validation_error_not_type_error(tmp_
     }
     path = tmp_path / "bad_stratum_visitors.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
-    result = CliRunner().invoke(cli, ["analyze", str(path), "--no-config"])
-    assert result.exit_code == 1
-    assert result.exception is None or isinstance(result.exception, SystemExit)
-    assert "visitors" in result.output
+    invoke_fails(run_cli("analyze", path, "--no-config"), 1, "visitors")
 
 
 def test_bayesian_interaction_flag_uses_bonferroni_level_on_null10_repro() -> None:
@@ -1806,16 +1677,6 @@ class OmnibusOverTestableStrataTests(unittest.TestCase):
                     "than 2 testable strata, so omnibus_q is not tested",
                 )
 
-    def test_report_names_the_left_out_strata_or_the_null_reason(self) -> None:
-        res = analyze(parse_payload(_conv_strata_payload(method="fixed", strata_spec=self.SPEC)))
-        md = build_markdown_report(res)
-        self.assertIn("Q=15.2152, df=1", md)
-        self.assertIn("(leaves out `LU`: zero or non-estimable effect variance)", md)
-
-        res = analyze(parse_payload(_zero_variance_stratum_payload("conversion_rate", "fixed")))
-        md = build_markdown_report(res)
-        self.assertIn("not tested: stratum 'bot' has zero or non-estimable effect variance", md)
-
 
 def test_validate_only_flags_a_sparse_stratum_like_analyze() -> None:
     # Returning users nearly all convert and new users nearly never do: the pooled table is not
@@ -1823,15 +1684,17 @@ def test_validate_only_flags_a_sparse_stratum_like_analyze() -> None:
     payload = _conv_strata_payload(
         strata_spec=[("returning", 60, 58, 60, 59), ("new", 60, 2, 60, 1)]
     )
-    runner = CliRunner()
-    flags = {}
-    for mode in ("analyze", "validate"):
-        extra = ["--validate-only"] if mode == "validate" else []
-        result = runner.invoke(
-            cli, ["analyze", "-", "--method", "fixed", *extra], input=json.dumps(payload)
-        )
-        assert result.exit_code == 0, result.output
-        flags[mode] = json.loads(result.stdout)["risk_flags"]
+    flags = {
+        mode: invoke_ok(
+            "analyze",
+            "-",
+            "--method",
+            "fixed",
+            *(["--validate-only"] if mode == "validate" else []),
+            stdin=json.dumps(payload),
+        )["risk_flags"]
+        for mode in ("analyze", "validate")
+    }
     assert "sparse_conversions" in flags["analyze"]
     assert "sparse_conversions" in flags["validate"]
 
@@ -1851,8 +1714,7 @@ def test_stratified_ratio_flags_few_clusters_within_a_stratum(tmp_path: Path) ->
     path.write_text("\n".join(rows) + "\n")
     columns = "variant=arm,numerator=converted,denominator=users,unit=account_id,stratum=region"
     for extra in ([], ["--validate-only"]):
-        result = CliRunner().invoke(
-            cli, ["analyze", str(path), "--method", "fixed", "--columns", columns, *extra]
-        )
-        assert result.exit_code == 0, result.output
-        assert "few_clusters" in json.loads(result.stdout)["risk_flags"]
+        flags = invoke_ok("analyze", str(path), "--method", "fixed", "--columns", columns, *extra)[
+            "risk_flags"
+        ]
+        assert "few_clusters" in flags

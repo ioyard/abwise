@@ -7,15 +7,13 @@ planners, so a plan and the analysis it is for use the same test.
 
 from __future__ import annotations
 
-import json
 import math
 from statistics import NormalDist
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
+from conftest import conversion_payload
 
-from abwise.cli import cli
 from abwise.engine import (
     adjusted_difference_se,
     analyze,
@@ -105,25 +103,11 @@ def test_default_conversion_tau_is_continuous_at_a_zero_control_rate():
         assert math.isclose(tau, nudged, rel_tol=1e-6)
 
 
-def _conversion_payload(control: tuple[int, int], treatment: tuple[int, int]) -> dict:
-    return {
-        "method": "sequential",
-        "primary_metric": "conversion_rate",
-        "variants": [
-            {
-                "name": "control",
-                "is_control": True,
-                "visitors": control[1],
-                "conversions": control[0],
-            },
-            {"name": "treatment", "visitors": treatment[1], "conversions": treatment[0]},
-        ],
-    }
-
-
 def test_zero_control_primary_conversion_lift_is_significant():
     """Issue #101: 0/2000 vs 60/2000 (z ~ 7.7) was not significant, e = 1.0001, with tau = 1e-6."""
-    comp = analyze(parse_payload(_conversion_payload((0, 2000), (60, 2000)))).comparisons[0]
+    comp = analyze(
+        parse_payload(conversion_payload("sequential", (2000, 0), (2000, 60)))
+    ).comparisons[0]
     assert comp.significant
     assert comp.e_value is not None and comp.e_value > 20
     assert comp.ci_low is not None and comp.ci_low > 0
@@ -133,19 +117,23 @@ def test_zero_control_primary_conversion_lift_is_significant():
 @pytest.mark.parametrize("max_relative_change", [0.5])
 def test_zero_control_conversion_guardrail_fails_on_a_regression(max_relative_change):
     """Issue #101: an error rate going from 0/10000 to 1000/10000 must fail its guardrail."""
-    payload = _conversion_payload((500, 10_000), (510, 10_000))
-    payload["guardrails"] = [
-        {
-            "name": "errors",
-            "metric": "conversion_rate",
-            "direction": "decrease",
-            "max_relative_change": max_relative_change,
-            "variants": [
-                {"name": "control", "conversions": 0},
-                {"name": "treatment", "conversions": 1000},
-            ],
-        }
-    ]
+    payload = conversion_payload(
+        "sequential",
+        (10_000, 500),
+        (10_000, 510),
+        guardrails=[
+            {
+                "name": "errors",
+                "metric": "conversion_rate",
+                "direction": "decrease",
+                "max_relative_change": max_relative_change,
+                "variants": [
+                    {"name": "control", "conversions": 0},
+                    {"name": "treatment", "conversions": 1000},
+                ],
+            }
+        ],
+    )
     (guardrail,) = analyze(parse_payload(payload)).guardrails
     assert not guardrail.passed, guardrail.reason
     assert guardrail.reason.startswith("Statistically significant regression"), guardrail.reason
@@ -232,7 +220,7 @@ def test_conversion_plan_uses_the_analysis_default_tau(relative_mde):
 
     # Data observed exactly at the planned rates get the e-value the plan assumed.
     n = 100_000
-    observed = _conversion_payload((round(p1 * n), n), (round(p2 * n), n))
+    observed = conversion_payload("sequential", (n, round(p1 * n)), (n, round(p2 * n)))
     comp = analyze(parse_payload(observed)).comparisons[0]
     se = sequential_conversion_se(round(p1 * n), n, round(p2 * n), n)
     assert comp.e_value == pytest.approx(msprt_statistic(p2 - p1, se, expected), rel=1e-12)
@@ -280,23 +268,6 @@ def _msprt_power(
     bound = math.sqrt(2 * v * (v + t2) / t2 * (math.log(1 / alpha) + 0.5 * math.log((v + t2) / v)))
     sd = math.sqrt(v if v_true is None else v_true)
     return 1 - NormalDist(delta, sd).cdf(bound) + NormalDist(delta, sd).cdf(-bound)
-
-
-def _cli_json(args: list[str]) -> dict:
-    result = CliRunner().invoke(cli, args)
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
-
-
-@pytest.mark.parametrize(("mean", "sd"), [("1.25e-08", "2.5e-08")])
-def test_cli_plans_match_the_issue_93_dollar_numbers(mean, sd):
-    base = ["--metric", "arpu", "--method", "sequential", "--baseline-mean", mean]
-    base += ["--baseline-sd", sd, "--relative-mde", "0.05"]
-    dollars_n = sequential_duration_arpu(12.5, 0.05, 50_000, baseline_sd=25.0).n_per_variant
-    duration = _cli_json(["duration", *base, "--daily-traffic", "50000"])
-    assert duration["n_per_variant"] == dollars_n
-    power = _cli_json(["power", *base, "--n-per-variant", str(dollars_n)])
-    assert power["power"] == pytest.approx(0.8, abs=0.01)
 
 
 def _sequential_conversion_se_vectorised(xc, nc, xt, nt):
@@ -468,12 +439,12 @@ def test_sequential_conversion_se_properties():
 def test_sequential_conversion_ci_agrees_with_e_value_under_uneven_splits():
     """e_value >= 1/alpha iff 0 is outside [ci_low, ci_high], including uneven splits."""
     for c, t, tau in (
-        ((35, 112_500), (0, 12_500), 0.0003),
-        ((30, 90_000), (15, 10_000), 0.001),
-        ((200, 90_000), (0, 10_000), 0.002),
-        ((0, 90_000), (25, 10_000), 0.002),
+        ((112_500, 35), (12_500, 0), 0.0003),
+        ((90_000, 30), (10_000, 15), 0.001),
+        ((90_000, 200), (10_000, 0), 0.002),
+        ((90_000, 0), (10_000, 25), 0.002),
     ):
-        payload = {**_conversion_payload(c, t), "sequential_tau": tau}
+        payload = conversion_payload("sequential", c, t, sequential_tau=tau)
         comp = analyze(parse_payload(payload)).comparisons[0]
         assert comp.ci_low is not None and comp.ci_high is not None
         excludes_zero = comp.ci_low > 0.0 or comp.ci_high < 0.0

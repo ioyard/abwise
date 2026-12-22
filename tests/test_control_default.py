@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
-from click.testing import CliRunner
-
-from abwise.cli import cli
+from conftest import invoke_fails, invoke_ok, run_cli
 
 AGGREGATED = "variant,visitors,conversions\ntreatment,1000,60\ncontrol,1000,50\n"
 ROW_LEVEL = "variant,outcome\n" + "".join(
@@ -16,11 +12,7 @@ ROW_LEVEL = "variant,outcome\n" + "".join(
 
 
 def _analyze(text: str, *args: str) -> dict:
-    res = CliRunner().invoke(
-        cli, ["analyze", "-", "--no-config", "--method", "fixed", *args], input=text
-    )
-    assert res.exit_code == 0, res.output
-    return json.loads(res.stdout)
+    return invoke_ok("analyze", "-", "--no-config", "--method", "fixed", *args, stdin=text)
 
 
 @pytest.mark.parametrize("text", [AGGREGATED, ROW_LEVEL], ids=["aggregated", "row_level"])
@@ -49,8 +41,6 @@ def test_an_is_control_column_still_wins_over_the_name():
 
 def test_two_arms_named_control_is_an_error():
     text = "variant,visitors,conversions\nControl,1000,60\ncontrol,1000,50\n"
-    res = CliRunner().invoke(
-        cli, ["analyze", "--method", "bayesian", "-", "--no-config"], input=text
+    invoke_fails(
+        run_cli("analyze", "--method", "bayesian", "-", "--no-config", stdin=text), 1, "is_control"
     )
-    assert res.exit_code == 1
-    assert "is_control" in res.output

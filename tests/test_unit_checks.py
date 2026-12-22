@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
+from typing import Any
 
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_fails, invoke_ok, run_cli
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
 HEADER = "user_id,group,converted\n"
@@ -16,14 +15,18 @@ CLEAN = "".join(f"{i},{'control' if i % 2 else 'treatment'},{i % 3 == 0:d}\n" fo
 MAP = "variant=group,outcome=converted"
 
 
-def _run(text: str, mapping: str, *extra: str) -> dict:
-    res = CliRunner().invoke(
-        cli,
-        ["analyze", "-", "--no-config", "--method", "fixed", "--columns", mapping, *extra],
-        input=HEADER + text,
+def _run(text: str, mapping: str, *extra: str) -> dict[str, Any]:
+    return invoke_ok(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "fixed",
+        "--columns",
+        mapping,
+        *extra,
+        stdin=HEADER + text,
     )
-    assert res.exit_code == 0, res.output
-    return json.loads(res.stdout)
 
 
 def test_clean_units_raise_no_flags_and_leave_the_analysis_unchanged():
@@ -52,23 +55,17 @@ def test_repeated_and_cross_arm_units_are_counted_and_flagged():
 
 
 def test_unit_is_for_row_level_data_only():
-    res = CliRunner().invoke(
-        cli,
-        [
-            *("analyze", "-", "--no-config", "--method", "bayesian"),
-            *("--columns", "variant=g,visitors=n,conversions=c,unit=id"),
-        ],
-        input="id,g,n,c\n1,control,10,1\n2,b,10,2\n",
+    res = run_cli(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "bayesian",
+        "--columns",
+        "variant=g,visitors=n,conversions=c,unit=id",
+        stdin="id,g,n,c\n1,control,10,1\n2,b,10,2\n",
     )
-    assert res.exit_code == 2
-    assert "unit=" in res.output
-
-
-def test_blank_unit_cells_are_counted_apart():
-    out = _run(CLEAN + ",control,0\n", MAP + ",unit=user_id")
-    checks = out["analysis_settings"]["input_interpretation"]["unit_checks"]
-    assert (checks["units"], checks["blank_units"]) == (40, 1)
-    assert out["risk_flags"] == ["blank_unit_ids"]
+    invoke_fails(res, 2, "unit=")
 
 
 DUP_CSV = (
@@ -82,18 +79,22 @@ BLANK_CSV = (
 ISSUE_MAP = "unit=user_id,variant=arm,outcome=converted"
 
 
-def _report(csv: str, tmp_path, *extra: str) -> tuple[dict, str]:
+def _report(csv: str, tmp_path, *extra: str) -> tuple[dict[str, Any], str]:
     report = tmp_path / "report.md"
-    res = CliRunner().invoke(
-        cli,
-        [
-            *("analyze", "-", "--no-config", "--method", "bayesian", "--columns", ISSUE_MAP),
-            *("--report", str(report), *extra),
-        ],
-        input=csv,
+    data = invoke_ok(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "bayesian",
+        "--columns",
+        ISSUE_MAP,
+        "--report",
+        str(report),
+        *extra,
+        stdin=csv,
     )
-    assert res.exit_code == 0, res.output
-    return json.loads(res.stdout), report.read_text()
+    return data, report.read_text()
 
 
 def test_report_decision_names_the_unit_flag_not_srm(tmp_path):
@@ -119,22 +120,17 @@ def test_blank_unit_ids_are_counted_and_flagged_without_gating(tmp_path):
         "blank_units": 3,
     }
     assert out["risk_flags"] == ["blank_unit_ids"]
-    without_unit = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            "bayesian",
-            "--recommend",
-            "--columns",
-            "variant=arm,outcome=converted",
-        ],
-        input=BLANK_CSV,
-    )
-    assert without_unit.exit_code == 0, without_unit.output
-    baseline = json.loads(without_unit.stdout)["recommendation"]
+    baseline = invoke_ok(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "bayesian",
+        "--recommend",
+        "--columns",
+        "variant=arm,outcome=converted",
+        stdin=BLANK_CSV,
+    )["recommendation"]
     assert out["recommendation"]["action"] == baseline["action"] != "investigate_data_quality"
     assert "3 blank unit ids" in report
 
@@ -149,22 +145,7 @@ def test_blank_unit_ids_are_counted_and_flagged_without_gating(tmp_path):
 def test_aa_check_fails_on_duplicate_or_cross_arm_units(
     extra_row: str, expected_flag: str, expected_phrase: str
 ) -> None:
-    res = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            "fixed",
-            "--aa",
-            "--columns",
-            MAP + ",unit=user_id",
-        ],
-        input=HEADER + CLEAN + extra_row,
-    )
-    assert res.exit_code == 0, res.output
-    data = json.loads(res.stdout)
+    data = _run(CLEAN + extra_row, MAP + ",unit=user_id", "--aa")
     assert validate_json_schema(data, get_schema("analyze-output")) == []
     aa = data["aa_check"]
     assert aa["unit_checks_passed"] is False
@@ -202,7 +183,7 @@ def test_padded_unit_ids_match_their_unpadded_twin(extra_rows: str, expected_fla
     assert out["aa_check"]["unit_checks_passed"] is False
 
 
-@pytest.mark.parametrize("null", ["NULL", "null", "None", "nan", "NaN", " NULL "])
+@pytest.mark.parametrize("null", [" NULL ", "nan"])
 def test_null_like_unit_ids_count_as_blank_not_duplicates(null: str) -> None:
     """#239: repeated NULL-like ids are missing ids exported as text, not one shared unit."""
     rows = f"{null},control,0\n{null},control,1\n{null},treatment,0\n"

@@ -7,17 +7,14 @@ import json
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from conftest import invoke_ok
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 
 
 def _run_cli(args: list[str], *, input_text: str | None = None) -> dict:
-    res = CliRunner().invoke(cli, args, input=input_text)
-    assert res.exit_code == 0, res.output
-    out = json.loads(res.stdout)
+    out = invoke_ok(*args, stdin=input_text)
     schema_name = "validate-output" if "--validate-only" in args else "analyze-output"
     assert validate_json_schema(out, get_schema(schema_name)) == []
     return out

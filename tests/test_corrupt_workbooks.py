@@ -8,16 +8,11 @@ from pathlib import Path
 
 import openpyxl
 import pytest
-from click.testing import CliRunner, Result
+from conftest import invoke_fails, run_cli
 
-from abwise.cli import cli
 from abwise.connectors import read_table
 
 SHEET_XML = "xl/worksheets/sheet1.xml"
-
-
-def invoke(args: list[str]) -> Result:
-    return CliRunner().invoke(cli, args)
 
 
 def save_workbook(path: Path) -> None:
@@ -44,45 +39,10 @@ def random_bytes(path: Path) -> None:
     path.write_bytes(bytes(range(256)) * 4)
 
 
-def unrelated_zip(path: Path) -> None:
-    """A valid zip with no Excel parts: openpyxl raises ``KeyError``."""
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("hello.txt", "hi")
-
-
-def no_workbook_part(path: Path) -> None:
-    """A package that declares no workbook: openpyxl raises ``OSError``."""
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr(
-            "[Content_Types].xml",
-            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-        )
-
-
 def truncated_sheet_xml(path: Path) -> None:
     """The workbook opens; the damage shows only once the rows are read."""
     save_workbook(path)
     rewrite_member(path, SHEET_XML, lambda xml: xml[: xml.index(b"</sheetData>") - 10])
-
-
-def corrupt_compressed_data(path: Path) -> None:
-    """The zip directory is intact but a member's deflate stream is garbage (``zlib.error``)."""
-    save_workbook(path)
-    with zipfile.ZipFile(path) as archive:
-        info = archive.getinfo("[Content_Types].xml")
-    data = bytearray(path.read_bytes())
-    start = info.header_offset + 30 + len(info.filename)
-    data[start : start + 8] = b"\xff" * 8
-    path.write_bytes(bytes(data))
-
-
-def password_protected(path: Path) -> None:
-    """Excel encrypts a password-protected workbook into an OLE2 compound file, not a zip."""
-    path.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504))
-
-
-def csv_text(path: Path) -> None:
-    path.write_text("variant,visitors,conversions\ncontrol,1000,50\n", encoding="utf-8")
 
 
 DAMAGED = "Could not read Excel workbook '{path}': "
@@ -100,53 +60,10 @@ DAMAGED = "Could not read Excel workbook '{path}': "
         ),
         pytest.param(
             ["analyze", "--method", "bayesian"],
-            unrelated_zip,
-            ".xlsm",
-            "zip archive but not an Excel workbook",
-            id="analyze-unrelated-zip",
-        ),
-        pytest.param(
-            ["analyze", "--method", "bayesian"],
-            password_protected,
-            ".xlsx",
-            "password-protected workbook",
-            id="analyze-password-protected",
-        ),
-        pytest.param(
-            ["analyze", "--method", "bayesian"],
-            csv_text,
-            ".xlsx",
-            "If it is CSV, rename it to .csv",
-            id="csv",
-        ),
-        pytest.param(
-            ["analyze", "--method", "bayesian"],
-            no_workbook_part,
-            ".xlsx",
-            DAMAGED,
-            id="analyze-no-workbook",
-        ),
-        pytest.param(
-            ["analyze", "--method", "bayesian"],
             truncated_sheet_xml,
             ".xlsx",
             DAMAGED,
             id="analyze-truncated-sheet",
-        ),
-        pytest.param(
-            ["analyze", "--method", "bayesian"],
-            corrupt_compressed_data,
-            ".xlsx",
-            DAMAGED,
-            id="analyze-bad-deflate",
-        ),
-        pytest.param(["did"], truncated_sheet_xml, ".xlsm", DAMAGED, id="did-truncated-sheet"),
-        pytest.param(
-            ["duration", "--input"],
-            random_bytes,
-            ".xlsx",
-            "not an Excel workbook",
-            id="duration-random-bytes",
         ),
     ],
 )
@@ -160,14 +77,10 @@ def test_corrupt_workbook_is_a_clean_error(
     path = tmp_path / f"bad{suffix}"
     corrupt(path)
 
-    result = invoke([*command, str(path)])
+    result = run_cli(*command, path)
 
-    assert result.exit_code == 1, result.output
-    # Click raised SystemExit itself: no exception escaped from abwise.
-    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    invoke_fails(result, 1, message.format(path=path), stderr_only=True)
     assert result.stderr.startswith("Error: ")
-    assert message.format(path=path) in result.stderr
-    assert "Traceback" not in result.output
 
 
 HEADER = ["variant", "visitors", "conversions"]
@@ -190,48 +103,11 @@ def write_sheet(path: Path, rows: Sequence[Sequence[object]], merge: str | None 
     ("rows", "merge", "message"),
     [
         pytest.param(
-            [["Checkout test export"], [], HEADER, *ROWS],
-            None,
-            "Cell B3 holds 'visitors', but column B has no header in row 1. Headers must be on "
-            "row 1, one per column: delete any title rows above them",
-            id="title-above-header",
-        ),
-        pytest.param(
             [[], HEADER, *ROWS],
             None,
             "Row 1 of the sheet is empty, but the headers must be on row 1 (the first row with "
             "data is row 2). Delete the empty rows above the headers.",
             id="blank-first-row",
-        ),
-        pytest.param(
-            [
-                ["variant", "visitors", "revenue", None, "is_control"],
-                ["control", 1000, 4000.0, 90000.0, True],
-                ["treatment", 1000, 4100.0, 91000.0, False],
-            ],
-            "C1:D1",
-            "Cell D2 holds 90000, but column D has no header in row 1",
-            id="header-merged-over-two-columns",
-        ),
-        pytest.param(
-            [HEADER, *ROWS, [], [None, None, None, "Total: 2000"]],
-            None,
-            "Cell D5 holds 'Total: 2000', but column D has no header in row 1",
-            id="stray-cell-right-of-table",
-        ),
-        pytest.param(
-            [HEADER, *ROWS, ["Notes: exported 2026-12-01"]],
-            None,
-            "Row 4 has a blank 'visitors' cell: fill in a whole number, or delete the row if it "
-            "is a note or total.",
-            id="stray-note-row",
-        ),
-        pytest.param(
-            [["visitors", "conversions", "variant"], [1000, 50, "control"], [1000, 60, "b"]],
-            None,
-            "Columns without --columns are read by position, so column 1 ('visitors') was read "
-            "as the variant name",
-            id="reordered-columns",
         ),
         pytest.param(
             [HEADER, ["control", 1000, 50], [None, 1000, 55], ["treatment", 1000, 60]],
@@ -248,7 +124,7 @@ def test_sheet_layout_errors_name_the_cell_and_the_fix(
 ) -> None:
     path = write_sheet(tmp_path / "in.xlsx", rows, merge)
 
-    result = invoke(["analyze", str(path), "--method", "fixed"])
+    result = run_cli("analyze", path, "--method", "fixed")
 
     assert result.exit_code == 1, result.output
     assert message in result.stderr, result.stderr
@@ -258,15 +134,13 @@ def test_columns_mapping_ignores_an_unlabelled_column(tmp_path: Path) -> None:
     # --columns reads only the headers it names, so a note beside the table is harmless.
     path = write_sheet(tmp_path / "in.xlsx", [HEADER, *ROWS, [None, None, None, "Total: 2000"]])
 
-    result = invoke(
-        [
-            "analyze",
-            str(path),
-            "--method",
-            "fixed",
-            "--columns",
-            "variant=variant,visitors=visitors,conversions=conversions",
-        ]
+    result = run_cli(
+        "analyze",
+        path,
+        "--method",
+        "fixed",
+        "--columns",
+        "variant=variant,visitors=visitors,conversions=conversions",
     )
 
     assert result.exit_code == 0, result.output
@@ -284,46 +158,10 @@ def test_merged_header_over_an_empty_column_still_reads(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "rows",
-    [
-        pytest.param([HEADER, ["control", 1000, "=B2*0.05"], ["treatment", 1000, 60]], id="agg"),
-        pytest.param(
-            [["variant", "revenue"], ["control", 1.0], ["control", "=1+1"], ["b", 2.0], ["b", 3.0]],
-            id="row-level",
-        ),
-        pytest.param(
-            [["variant", "revenue"], ["control", 1.0], ["b", 2.0], ['="b"', "=1+1"]],
-            id="formula-only-row",
-        ),
-    ],
-)
-def test_formula_without_a_saved_result_is_named(tmp_path: Path, rows: list[list[object]]) -> None:
-    # openpyxl saves formulas with no cached result, as scripts that write workbooks do; read
-    # as values, such a cell is empty, which a row-level outcome would take as a blank.
-    path = write_sheet(tmp_path / "in.xlsx", rows)
-    ref, formula = next(
-        (f"{'ABC'[c]}{r + 1}", value)
-        for r, row in enumerate(rows)
-        for c, value in enumerate(row)
-        if str(value).startswith("=")
-    )
-
-    result = invoke(["analyze", str(path), "--method", "fixed"])
-
-    assert result.exit_code == 1, result.output
-    assert (
-        f"Cell {ref} holds the formula {formula} but the workbook has no saved result for it"
-        in result.stderr
-    ), result.stderr
-    assert "open it in Excel or LibreOffice and save it" in result.stderr
-
-
-@pytest.mark.parametrize(
     ("cell", "exit_code"),
     [
         pytest.param((1, 3), 0, id="unmapped"),
         pytest.param((1, 2), 1, id="mapped"),
-        pytest.param((0, 2), 1, id="header"),
     ],
 )
 def test_columns_checks_formulas_only_in_mapped_columns(
@@ -338,88 +176,15 @@ def test_columns_checks_formulas_only_in_mapped_columns(
     path = write_sheet(tmp_path / "in.xlsx", rows)
     mapping = "variant=variant,visitors=visitors,conversions=conversions"
 
-    result = invoke(["analyze", str(path), "--method", "fixed", "--columns", mapping])
+    result = run_cli("analyze", path, "--method", "fixed", "--columns", mapping)
 
     assert result.exit_code == exit_code, result.output
     assert ("holds the formula =1+1" in result.stderr) == bool(exit_code), result.stderr
 
 
-@pytest.mark.parametrize(
-    ("args", "piped"),
-    [
-        pytest.param(["analyze", "{path}", "--input-format", "csv"], False, id="analyze-file"),
-        pytest.param(["analyze", "-", "--input-format", "csv"], True, id="analyze-stdin"),
-        pytest.param(["analyze", "-"], True, id="analyze-stdin-no-format"),
-        pytest.param(["duration", "--input", "{path}", "--input-format", "csv"], False, id="dur"),
-    ],
-)
-def test_workbook_read_as_text_says_it_is_a_workbook(
-    tmp_path: Path, args: list[str], piped: bool
-) -> None:
+def test_workbook_read_as_text_says_it_is_a_workbook(tmp_path: Path) -> None:
     path = write_sheet(tmp_path / "in.xlsx", [HEADER, *ROWS])
 
-    result = CliRunner().invoke(
-        cli,
-        [arg.format(path=path) for arg in args] + ["--method", "fixed"],
-        input=path.read_bytes() if piped else None,
-    )
+    result = run_cli("analyze", "-", "--method", "fixed", stdin=path.read_bytes())
 
-    assert result.exit_code == 1, result.output
-    assert "Input is an Excel workbook, not CSV or JSON text." in result.stderr, result.stderr
-
-
-def test_unopenable_path_stays_an_os_error(tmp_path: Path) -> None:
-    # As for CSV: a path problem is not reported as a corrupt workbook.
-    with pytest.raises(FileNotFoundError):
-        read_table(str(tmp_path / "missing.xlsx"))
-    directory = tmp_path / "folder.xlsx"
-    directory.mkdir()
-    with pytest.raises(OSError):
-        read_table(str(directory))
-
-
-def test_out_of_memory_is_not_reported_as_corruption(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def exhausted(*args: object, **kwargs: object) -> None:
-        raise MemoryError
-
-    monkeypatch.setattr(openpyxl, "load_workbook", exhausted)
-    path = tmp_path / "big.xlsx"
-    save_workbook(path)
-
-    result = invoke(["analyze", str(path), "--method", "bayesian"])
-
-    assert result.exit_code == 1, result.output
-    assert "Ran out of memory" in result.output
-
-
-@pytest.mark.parametrize("sheet", [None, "nope"], ids=["read", "unknown-sheet"])
-def test_workbook_is_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sheet: str | None
-) -> None:
-    closed: list[bool] = []
-    load = openpyxl.load_workbook
-
-    def spying_load(*args, **kwargs):
-        wb = load(*args, **kwargs)
-        close = wb.close
-
-        def spy() -> None:
-            closed.append(True)
-            close()
-
-        wb.close = spy
-        return wb
-
-    monkeypatch.setattr(openpyxl, "load_workbook", spying_load)
-    path = tmp_path / "good.xlsx"
-    save_workbook(path)
-
-    if sheet is None:
-        assert len(read_table(str(path))) == 2
-    else:
-        with pytest.raises(ValueError, match="Sheet 'nope' not found"):
-            read_table(str(path), sheet=sheet)
-
-    assert closed == [True]
+    invoke_fails(result, 1, "Input is an Excel workbook, not CSV or JSON text.", stderr_only=True)

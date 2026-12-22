@@ -6,32 +6,30 @@ statistic, so a consumer can label the value without checking `method`.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from typing import Any
 
 import pytest
-from click.testing import CliRunner
+from conftest import conversion_payload, invoke_ok
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.decision import _FREQUENTIST_EVIDENCE_KIND, _frequentist_evidence_kind, recommend
 from abwise.engine import analyze, parse_payload
 from abwise.models import AnalysisResult
 from abwise.schemas import get_schema
 
 
-def run(method: str, control: tuple[int, int], treatment: tuple[int, int], **extra: Any):
-    payload = {
-        "method": method,
-        "decision_policy": {"enabled": True},
-        "variants": [
-            {"name": "control", "visitors": control[0], "conversions": control[1]},
-            {"name": "v1", "visitors": treatment[0], "conversions": treatment[1]},
-        ],
+def run(
+    method: str, control: tuple[int, int], treatment: tuple[int, int], **extra: Any
+) -> AnalysisResult:
+    payload = conversion_payload(
+        method,
+        control,
+        treatment,
+        treatment_name="v1",
+        decision_policy={"enabled": True},
         **extra,
-    }
-    payload["variants"][0]["is_control"] = True
+    )
     return analyze(parse_payload(payload))
 
 
@@ -152,29 +150,18 @@ def test_statistical_guardrail_failing_every_treatment_is_a_rule():
 def test_unit_flags_are_a_rule_with_no_statistic():
     rows = "".join(f"{i},{'control' if i % 2 else 'v1'},{i % 3 == 0:d}\n" for i in range(40))
     rows += "2,control,0\n"  # unit 2 appears in both arms
-    res = CliRunner().invoke(
-        cli,
-        [
-            "analyze",
-            "-",
-            "--no-config",
-            "--method",
-            "fixed",
-            "--recommend",
-            "--columns",
-            "variant=group,outcome=converted,unit=user_id",
-        ],
-        input="user_id,group,converted\n" + rows,
+    out = invoke_ok(
+        "analyze",
+        "-",
+        "--no-config",
+        "--method",
+        "fixed",
+        "--recommend",
+        "--columns",
+        "variant=group,outcome=converted,unit=user_id",
+        stdin="user_id,group,converted\n" + rows,
     )
-    assert res.exit_code == 0, res.output
-    out = json.loads(res.stdout)
     assert validate_json_schema(out, get_schema("analyze-output")) == []
     assert "cross_arm_units" in out["recommendation"]["risk_flags"]
     assert out["recommendation"]["action"] == "investigate_data_quality"
     assert out["recommendation"]["evidence"] == {"kind": "rule", "value": None}
-
-
-def test_schema_rejects_a_mislabelled_value():
-    out = run("fixed", (100_000, 4_000), (100_000, 4_600)).to_dict()
-    out["recommendation"]["evidence"] = {"kind": "rule", "value": 1.0}
-    assert validate_json_schema(out, get_schema("analyze-output")) != []

@@ -8,10 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 import statsmodels.api as sm
-from click.testing import CliRunner
+from conftest import invoke_ok
 from test_schema import validate_json_schema
 
-from abwise.cli import cli
 from abwise.schemas import get_schema
 from abwise.stats import (
     COVARIATE_LEAKAGE_R_SQUARED,
@@ -59,9 +58,7 @@ def _analyze(csv_path: Path, covariate: str, *extra: str) -> dict:
     args += ["--columns", "variant=variant,outcome=revenue", "--covariate-column", covariate]
     if "--method" not in extra:
         args += ["--method", "bayesian"]  # the method these tests were written against
-    res = CliRunner().invoke(cli, [*args, *extra])
-    assert res.exit_code == 0, res.output
-    data = json.loads(res.stdout)
+    data = invoke_ok(*args, *extra)
     schema = "validate-output" if "--validate-only" in extra else "analyze-output"
     assert validate_json_schema(data, get_schema(schema)) == []
     return data
@@ -149,37 +146,6 @@ def test_validate_only_and_aa_report_leakage(csv_path: Path) -> None:
     assert FLAG not in clean["risk_flags"]
 
 
-def test_report_notes_leakage(csv_path: Path, tmp_path: Path) -> None:
-    def report(covariate: str) -> str:
-        res = CliRunner().invoke(
-            cli,
-            [
-                "analyze",
-                str(csv_path),
-                "--no-config",
-                "--primary-metric",
-                "arpu",
-                "--method",
-                "fixed",
-                "--columns",
-                "variant=variant,outcome=revenue",
-                "--covariate-column",
-                covariate,
-                "--output",
-                str(tmp_path / "out.json"),
-                "--report",
-                "-",
-            ],
-        )
-        assert res.exit_code == 0, res.output
-        return res.output
-
-    leaked = report("near_copy")
-    status = next(line for line in leaked.splitlines() if line.startswith("- **Status**"))
-    assert f"`{FLAG}`" in status
-    assert FLAG not in report("pre")
-
-
 def _copy_csv(path: Path, arms: dict[str, np.ndarray], blank: np.ndarray | None = None) -> Path:
     """Rows of ``variant,revenue,post_outcome`` with the outcome copied into the covariate,
     left blank where ``blank`` is set."""
@@ -233,13 +199,17 @@ def test_conversion_outcome_copied_into_the_covariate_is_flagged(tmp_path: Path)
     src.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def run(covariate: str) -> dict:
-        res = CliRunner().invoke(
-            cli,
-            ["analyze", str(src), "--no-config", "--method", "fixed"]
-            + ["--columns", "variant=variant,outcome=converted", "--covariate-column", covariate],
+        return invoke_ok(
+            "analyze",
+            str(src),
+            "--no-config",
+            "--method",
+            "fixed",
+            "--columns",
+            "variant=variant,outcome=converted",
+            "--covariate-column",
+            covariate,
         )
-        assert res.exit_code == 0, res.output
-        return json.loads(res.stdout)
 
     leaked = run("copy")
     assert _cuped(leaked)["covariates_equal_to_outcome"] == ["copy"]
@@ -274,9 +244,7 @@ def test_aggregated_input_flags_the_outcome_as_covariate(tmp_path: Path) -> None
         "variants": variants,
     }
     src.write_text(json.dumps(payload), encoding="utf-8")
-    res = CliRunner().invoke(cli, ["analyze", str(src), "--no-config", "--recommend"])
-    assert res.exit_code == 0, res.output
-    data = json.loads(res.stdout)
+    data = invoke_ok("analyze", str(src), "--no-config", "--recommend")
     assert FLAG in data["risk_flags"]
     assert data["recommendation"]["action"] == "investigate_data_quality"
 

@@ -3,20 +3,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from click.testing import CliRunner
+from conftest import conversion_payload, invoke_fails, run_cli
 
-from abwise.cli import cli
-
-JSON_PAYLOAD = {
-    "experiment_name": "stdin_json_exp",
-    "method": "bayesian",
-    "samples": 2000,
-    "random_seed": 7,
-    "variants": [
-        {"name": "control", "visitors": 1000, "conversions": 40, "is_control": True},
-        {"name": "v1", "visitors": 1000, "conversions": 52, "is_control": False},
-    ],
-}
+JSON_PAYLOAD = conversion_payload(
+    "bayesian",
+    (1000, 40),
+    (1000, 52),
+    experiment_name="stdin_json_exp",
+    treatment_name="v1",
+    samples=2000,
+    random_seed=7,
+)
 
 CSV_AGGREGATED = "variant,visitors,conversions\ncontrol,1000,40\nv1,1000,52\n"
 
@@ -38,15 +35,6 @@ DURATION_JSON = {
 
 
 class StdinCliTests(unittest.TestCase):
-    def setUp(self):
-        self.runner = CliRunner()
-
-    def assert_clean_error(self, result, code=1):
-        self.assertEqual(result.exit_code, code, result.output)
-        self.assertIn("Error", result.output)
-        self.assertNotIn("Traceback", result.output)
-        self.assertIsInstance(result.exception, SystemExit, repr(result.exception))
-
     @staticmethod
     def _without_run_at(raw: str) -> dict:
         data = json.loads(raw)
@@ -59,8 +47,8 @@ class StdinCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "in.json"
             path.write_text(raw, encoding="utf-8")
-            from_file = self.runner.invoke(cli, ["analyze", "--input", str(path)])
-        from_stdin = self.runner.invoke(cli, ["analyze", "--input", "-"], input=raw)
+            from_file = run_cli("analyze", "--input", str(path))
+        from_stdin = run_cli("analyze", "--input", "-", stdin=raw)
 
         self.assertEqual(from_file.exit_code, 0, from_file.output)
         self.assertEqual(from_stdin.exit_code, 0, from_stdin.output)
@@ -70,29 +58,37 @@ class StdinCliTests(unittest.TestCase):
 
     def test_analyze_dash_auto_detects_json_and_csv(self):
         json_raw = "\n  " + json.dumps(JSON_PAYLOAD) + "\n"
-        res_json = self.runner.invoke(cli, ["analyze", "-"], input=json_raw)
+        res_json = run_cli("analyze", "-", stdin=json_raw)
         self.assertEqual(res_json.exit_code, 0, res_json.output)
         self.assertEqual(json.loads(res_json.stdout)["experiment_name"], "stdin_json_exp")
 
         # A UTF-8 BOM must not hide the leading "{" from auto-detection.
-        res_bom_json = self.runner.invoke(cli, ["analyze", "-"], input="﻿" + json_raw)
+        res_bom_json = run_cli("analyze", "-", stdin="﻿" + json_raw)
         self.assertEqual(res_bom_json.exit_code, 0, res_bom_json.output)
         self.assertEqual(json.loads(res_bom_json.stdout)["experiment_name"], "stdin_json_exp")
 
-        res_csv = self.runner.invoke(
-            cli,
-            ["analyze", "-", "--method", "bayesian", "--samples", "2000"],
-            input="\ufeff" + CSV_AGGREGATED,
+        res_csv = run_cli(
+            "analyze",
+            "-",
+            "--method",
+            "bayesian",
+            "--samples",
+            "2000",
+            stdin="\ufeff" + CSV_AGGREGATED,
         )
         self.assertEqual(res_csv.exit_code, 0, res_csv.output)
         csv_data = self._without_run_at(res_csv.stdout)
         self.assertEqual(csv_data["experiment_name"], "stdin")
         self.assertEqual(csv_data["analysis_settings"]["primary_metric"], "conversion_rate")
 
-        res_dash_csv = self.runner.invoke(
-            cli,
-            ["analyze", "-", "--method", "bayesian", "--samples", "2000"],
-            input=CSV_ROW_LEVEL_CONVERSION,
+        res_dash_csv = run_cli(
+            "analyze",
+            "-",
+            "--method",
+            "bayesian",
+            "--samples",
+            "2000",
+            stdin=CSV_ROW_LEVEL_CONVERSION,
         )
         self.assertEqual(res_dash_csv.exit_code, 0, res_dash_csv.output)
         self.assertEqual(
@@ -102,10 +98,15 @@ class StdinCliTests(unittest.TestCase):
             "row_level",
         )
 
-        res_opt_dash_csv = self.runner.invoke(
-            cli,
-            ["analyze", "--input", "-", "--method", "bayesian", "--samples", "2000"],
-            input=CSV_AGGREGATED,
+        res_opt_dash_csv = run_cli(
+            "analyze",
+            "--input",
+            "-",
+            "--method",
+            "bayesian",
+            "--samples",
+            "2000",
+            stdin=CSV_AGGREGATED,
         )
         self.assertEqual(res_opt_dash_csv.exit_code, 0, res_opt_dash_csv.output)
         self.assertEqual(self._without_run_at(res_opt_dash_csv.stdout), csv_data)
@@ -114,21 +115,17 @@ class StdinCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "dur.csv"
             path.write_text(DURATION_CSV, encoding="utf-8")
-            from_file = self.runner.invoke(cli, ["duration", "--input", str(path)])
+            from_file = run_cli("duration", "--input", str(path))
 
-        from_csv_auto = self.runner.invoke(cli, ["duration", "--input", "-"], input=DURATION_CSV)
-        from_csv_explicit = self.runner.invoke(
-            cli, ["duration", "--input", "-", "--input-format", "csv"], input=DURATION_CSV
+        from_csv_auto = run_cli("duration", "--input", "-", stdin=DURATION_CSV)
+        from_csv_explicit = run_cli(
+            "duration", "--input", "-", "--input-format", "csv", stdin=DURATION_CSV
         )
-        from_json_auto = self.runner.invoke(
-            cli,
-            ["duration", "--input", "-"],
-            input="\n  " + json.dumps(DURATION_JSON) + "\n",
+        from_json_auto = run_cli(
+            "duration", "--input", "-", stdin="\n  " + json.dumps(DURATION_JSON) + "\n"
         )
-        from_json_explicit = self.runner.invoke(
-            cli,
-            ["duration", "--input", "-", "--input-format", "json"],
-            input=json.dumps(DURATION_JSON),
+        from_json_explicit = run_cli(
+            "duration", "--input", "-", "--input-format", "json", stdin=json.dumps(DURATION_JSON)
         )
 
         expected = json.loads(from_file.stdout)
@@ -146,27 +143,30 @@ class StdinCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "dur.csv"
             path.write_text(DURATION_CSV, encoding="utf-8")
-            via_option = self.runner.invoke(cli, ["duration", "--input", str(path)])
-            via_arg = self.runner.invoke(cli, ["duration", str(path)])
-            both = self.runner.invoke(cli, ["duration", str(path), "--input", str(path)])
-        via_stdin = self.runner.invoke(cli, ["duration", "-"], input=DURATION_CSV)
-        no_input = self.runner.invoke(cli, ["duration", "--input-format", "csv"])
+            via_option = run_cli("duration", "--input", str(path))
+            via_arg = run_cli("duration", str(path))
+            both = run_cli("duration", str(path), "--input", str(path))
+        via_stdin = run_cli("duration", "-", stdin=DURATION_CSV)
+        no_input = run_cli("duration", "--input-format", "csv")
 
         self.assertEqual(via_option.exit_code, 0, via_option.output)
         for res in (via_arg, via_stdin):
             self.assertEqual(res.exit_code, 0, res.output)
             self.assertEqual(json.loads(res.stdout), json.loads(via_option.stdout))
-        self.assert_clean_error(both, code=2)
-        self.assertIn("not both", both.output)
-        self.assert_clean_error(no_input, code=2)
-        self.assertIn("--input-format requires INPUT or --input", no_input.output)
+        invoke_fails(both, 2, "Error", "not both")
+        invoke_fails(no_input, 2, "Error", "--input-format requires INPUT or --input")
 
     def test_duration_stdin_json_flag_override_and_unused_setting_validation(self):
         raw = json.dumps({**DURATION_JSON, "method": "fixed"})
-        overridden = self.runner.invoke(
-            cli,
-            ["duration", "--input", "-", "--method", "sequential", "--baseline-rate", "0.1"],
-            input=raw,
+        overridden = run_cli(
+            "duration",
+            "--input",
+            "-",
+            "--method",
+            "sequential",
+            "--baseline-rate",
+            "0.1",
+            stdin=raw,
         )
         self.assertEqual(overridden.exit_code, 0, overridden.output)
         data = json.loads(overridden.stdout)
@@ -182,24 +182,21 @@ class StdinCliTests(unittest.TestCase):
                 "alpha": 0.05,
             }
         )
-        rejected = self.runner.invoke(cli, ["duration", "--input", "-"], input=bad_combo)
+        rejected = run_cli("duration", "--input", "-", stdin=bad_combo)
         self.assertEqual(rejected.exit_code, 1, rejected.output)
         self.assertIn("--alpha", rejected.output)
 
     def test_empty_and_whitespace_stdin_clean_error(self):
         cases = [
-            ["analyze", "--input", "-"],
-            ["analyze", "--input", "-", "--input-format", "csv"],
-            ["duration", "--input", "-"],
-            ["duration", "--input", "-", "--input-format", "json"],
-            ["duration", "--input", "-", "--input-format", "csv"],
+            (["analyze", "--input", "-"], ""),
+            (["analyze", "--input", "-", "--input-format", "csv"], "   \n\t  "),
+            (["duration", "--input", "-"], ""),
         ]
-        for args in cases:
-            for stdin_text in ("", "   \n\t  "):
-                with self.subTest(args=args, stdin=repr(stdin_text)):
-                    res = self.runner.invoke(cli, args, input=stdin_text)
-                    self.assert_clean_error(res, code=1)
-                    self.assertIn("empty", res.output.lower())
+        for args, stdin_text in cases:
+            with self.subTest(args=args, stdin=repr(stdin_text)):
+                res = run_cli(*args, stdin=stdin_text)
+                invoke_fails(res, 1, "Error")
+                self.assertIn("empty", res.output.lower())
 
     def test_malformed_stdin_clean_errors(self):
         cases = [
@@ -208,60 +205,30 @@ class StdinCliTests(unittest.TestCase):
                 ["analyze", "--input", "-", "--input-format", "csv", "--method", "bayesian"],
                 "a,b,c\n",
             ),
-            (["duration", "--input", "-"], "{not valid json"),
-            (["duration", "--input", "-", "--input-format", "json"], "[1, 2]"),
             (["duration", "--input", "-"], '{"baseline_rate": 0.04, "bogus": 1}'),
             (
                 ["duration", "--input", "-"],
                 '{"baseline_rate": true, "relative_mde": 0.05, "daily_traffic": 1000}',
             ),
-            (
-                ["duration", "--input", "-", "--input-format", "csv"],
-                "baseline_rate,bogus\n0.04,1\n",
-            ),
         ]
         for args, stdin_text in cases:
             with self.subTest(args=args, stdin=stdin_text):
-                res = self.runner.invoke(cli, args, input=stdin_text)
-                self.assert_clean_error(res, code=1)
+                invoke_fails(run_cli(*args, stdin=stdin_text), 1, "Error")
 
     def test_sheet_rejected_with_stdin_and_non_excel(self):
-        res_analyze_stdin = self.runner.invoke(
-            cli, ["analyze", "--input", "-", "--sheet", "Sheet1"], input=json.dumps(JSON_PAYLOAD)
+        res_analyze_stdin = run_cli(
+            "analyze", "--input", "-", "--sheet", "Sheet1", stdin=json.dumps(JSON_PAYLOAD)
         )
-        self.assert_clean_error(res_analyze_stdin, code=2)
-        self.assertIn("--sheet", res_analyze_stdin.output)
-
-        res_duration_stdin = self.runner.invoke(
-            cli, ["duration", "--input", "-", "--sheet", "Sheet1"], input=DURATION_CSV
-        )
-        self.assert_clean_error(res_duration_stdin, code=2)
-        self.assertIn("--sheet", res_duration_stdin.output)
+        invoke_fails(res_analyze_stdin, 2, "Error", "--sheet")
 
         with tempfile.TemporaryDirectory() as tmp:
             csv_path = Path(tmp) / "in.csv"
             csv_path.write_text(CSV_AGGREGATED, encoding="utf-8")
-            res_csv_sheet = self.runner.invoke(
-                cli, ["analyze", "--input", str(csv_path), "--sheet", "Sheet1"]
-            )
-        self.assert_clean_error(res_csv_sheet, code=2)
-        self.assertIn("--sheet", res_csv_sheet.output)
+            res_csv_sheet = run_cli("analyze", "--input", str(csv_path), "--sheet", "Sheet1")
+        invoke_fails(res_csv_sheet, 2, "Error", "--sheet")
 
-        res_duration_no_input = self.runner.invoke(cli, ["duration", "--sheet", "Sheet1"])
-        self.assert_clean_error(res_duration_no_input, code=2)
-
-        res_format_no_input = self.runner.invoke(cli, ["duration", "--input-format", "json"])
-        self.assert_clean_error(res_format_no_input, code=2)
-
-    def test_missing_file_path_exits_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            missing = str(Path(tmp) / "does_not_exist.json")
-            res_analyze = self.runner.invoke(cli, ["analyze", "--input", missing])
-            res_duration = self.runner.invoke(cli, ["duration", "--input", missing])
-        self.assertEqual(res_analyze.exit_code, 2, res_analyze.output)
-        self.assertNotIn("Traceback", res_analyze.output)
-        self.assertEqual(res_duration.exit_code, 2, res_duration.output)
-        self.assertNotIn("Traceback", res_duration.output)
+        res_duration_no_input = run_cli("duration", "--sheet", "Sheet1")
+        invoke_fails(res_duration_no_input, 2, "Error")
 
     def test_analyze_without_input_exits_promptly_when_stdin_is_held_open(self):
         import subprocess

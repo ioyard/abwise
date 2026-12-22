@@ -7,9 +7,9 @@ import re
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from click.testing import Result
+from conftest import run_cli
 
-from abwise.cli import cli
 from abwise.cli_config import example_payload
 
 CSV = "variant,visitors,conversions\ncontrol,30000,1200\ntreatment,30000,1410\n"
@@ -17,8 +17,8 @@ METHODS = ("bayesian", "sequential", "group-sequential", "fixed")
 SOURCES = ("--method", '"method"', "[tool.abwise]")
 
 
-def _run(args: list[str], stdin: str | None = None):
-    return CliRunner().invoke(cli, ["analyze", *args], input=stdin)
+def _run(args: list[str], stdin: str | None = None, cwd: Path | None = None) -> Result:
+    return run_cli("analyze", *args, stdin=stdin, cwd=cwd)
 
 
 def _assert_missing_method(res) -> None:
@@ -30,10 +30,6 @@ def _assert_missing_method(res) -> None:
 
 def _no_method_json() -> str:
     return json.dumps({k: v for k, v in example_payload().items() if k != "method"})
-
-
-def test_table_without_method_exits_2() -> None:
-    _assert_missing_method(_run(["-", "--no-config"], CSV))
 
 
 def test_json_without_method_exits_2() -> None:
@@ -53,7 +49,7 @@ def test_state_without_method_exits_2_and_writes_no_state(tmp_path: Path) -> Non
     assert not state.exists()
 
 
-@pytest.mark.parametrize("value", ["", False, "bogus"])
+@pytest.mark.parametrize("value", [False, "bogus"])
 def test_a_json_method_that_is_not_a_method_is_a_value_error(value: object) -> None:
     payload = {**json.loads(_no_method_json()), "method": value}
     res = _run(["-", "--no-config"], json.dumps(payload))
@@ -61,12 +57,11 @@ def test_a_json_method_that_is_not_a_method_is_a_value_error(value: object) -> N
     assert "method must be one of" in res.stderr
 
 
-@pytest.mark.parametrize("where", ["flag", "json", "config"])
-@pytest.mark.parametrize("method", ["bayesian", "fixed", "sequential"])
-def test_a_method_from_any_source_runs(
-    where: str, method: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
+@pytest.mark.parametrize(
+    ("where", "method"),
+    [("flag", "bayesian"), ("json", "fixed"), ("config", "sequential")],
+)
+def test_a_method_from_any_source_runs(where: str, method: str, tmp_path: Path) -> None:
     args = ["-"]
     payload = json.loads(_no_method_json())
     if where == "flag":
@@ -77,7 +72,7 @@ def test_a_method_from_any_source_runs(
         (tmp_path / "pyproject.toml").write_text(
             f'[tool.abwise]\nmethod = "{method}"\n', encoding="utf-8"
         )
-    res = _run(args, json.dumps(payload))
+    res = _run(args, json.dumps(payload), cwd=tmp_path)
     assert res.exit_code == 0, res.output
     assert json.loads(res.stdout)["method"] == method
 

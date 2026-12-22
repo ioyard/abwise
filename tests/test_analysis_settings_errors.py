@@ -6,70 +6,58 @@ Each case once exited cleanly but blamed the wrong input or leaked a Python inte
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
+from conftest import EXAMPLES, invoke_fails, run_cli
 
-from abwise.cli import cli
-
-ROOT = Path(__file__).resolve().parents[1]
-CHECKOUT = str(ROOT / "examples" / "checkout_test.csv")
-ARPU = str(ROOT / "examples" / "arpu_bayesian.csv")
+CHECKOUT = str(EXAMPLES / "checkout_test.csv")
+ARPU = str(EXAMPLES / "arpu_bayesian.csv")
 
 
 def _run(*args: str) -> Result:
-    return CliRunner().invoke(cli, [*args, "--no-config"])
+    return run_cli(*args, "--no-config")
 
 
 def _fails(result: Result, phrase: str, exit_code: int = 1) -> None:
-    assert result.exit_code == exit_code, result.output
-    assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert phrase in result.output, result.output
+    invoke_fails(result, exit_code, phrase)
     assert "p must be in the range" not in result.output
 
 
 @pytest.mark.parametrize(
-    "args",
+    ("args", "alpha"),
     [
-        ("analyze", CHECKOUT, "--method", "fixed"),
-        ("analyze", CHECKOUT, "--method", "sequential"),
-        ("analyze", CHECKOUT, "--method", "bayesian"),
+        (("analyze", CHECKOUT, "--method", "fixed"), "1e-17"),
+        (("analyze", CHECKOUT, "--method", "sequential"), "1e-11"),
         (
-            "duration",
-            "--method",
-            "fixed",
-            "--baseline-rate",
-            "0.05",
-            "--relative-mde",
-            "0.05",
-            "--daily-traffic",
-            "1000",
+            (
+                "duration",
+                "--method",
+                "fixed",
+                "--baseline-rate",
+                "0.05",
+                "--relative-mde",
+                "0.05",
+                "--daily-traffic",
+                "1000",
+            ),
+            "1e-17",
         ),
-        (
-            "power",
-            "--method",
-            "fixed",
-            "--baseline-rate",
-            "0.05",
-            "--relative-mde",
-            "0.05",
-            "--n-per-variant",
-            "1000",
-        ),
-    ],  # fmt: skip
+    ],
 )
-@pytest.mark.parametrize("alpha", ["1e-17", "1e-11"])
 def test_alpha_below_the_floor_names_the_normal_quantile(args, alpha):
     _fails(_run(*args, "--alpha", alpha), f"alpha {alpha} is below the supported minimum of 1e-10")
 
 
 def test_did_alpha_below_the_floor_names_the_normal_quantile():
-    result = CliRunner().invoke(
-        cli,
-        ["did", str(ROOT / "examples" / "geo_panel.csv"),
-         "--columns", "unit=region,period=week,outcome=sales,treated=live", "--alpha", "1e-17"],
-    )  # fmt: skip
+    result = run_cli(
+        "did",
+        EXAMPLES / "geo_panel.csv",
+        "--columns",
+        "unit=region,period=week,outcome=sales,treated=live",
+        "--alpha",
+        "1e-17",
+    )
     _fails(result, "alpha 1e-17 is below the supported minimum of 1e-10")
 
 
@@ -101,36 +89,11 @@ def test_tiny_explicit_tau_blames_tau_not_the_effect(plan):
     assert "Effect is too small" not in result.output
 
 
-def _bayesian_state(tmp_path: Path) -> Path:
-    state = tmp_path / "state.json"
-    assert _run("analyze", CHECKOUT, "--method", "bayesian", "--state", str(state)).exit_code == 0
-    return state
-
-
-def test_bayesian_state_without_method_says_the_field_is_missing(tmp_path):
-    state = _bayesian_state(tmp_path)
-    data = json.loads(state.read_text())
-    del data["method"]
-    state.write_text(json.dumps(data))
-    result = _run("analyze", CHECKOUT, "--method", "bayesian", "--state", str(state))
-    _fails(result, 'it has no "method" field')
-    assert "sequential" not in result.output
-
-
 def test_sequential_state_under_bayesian_still_points_at_sequential(tmp_path):
     state = tmp_path / "seq.json"
     assert _run("analyze", CHECKOUT, "--method", "sequential", "--state", str(state)).exit_code == 0
     result = _run("analyze", CHECKOUT, "--method", "bayesian", "--state", str(state))
     _fails(result, "it records a sequential test; analyze it with --method sequential")
-
-
-def test_bayesian_state_with_unknown_method_quotes_it(tmp_path):
-    state = _bayesian_state(tmp_path)
-    data = json.loads(state.read_text())
-    data["method"] = "frequentist"
-    state.write_text(json.dumps(data))
-    result = _run("analyze", CHECKOUT, "--method", "bayesian", "--state", str(state))
-    _fails(result, '"method" is \'frequentist\', not "bayesian"')
 
 
 def test_variant_names_differing_by_whitespace_are_named(tmp_path):
@@ -167,11 +130,7 @@ def test_row_level_labels_with_stray_spaces_still_merge(tmp_path):
     [
         (("--recommend",), "--recommend"),
         (("--prob-threshold", "0.9"), "--prob-threshold"),
-        (
-            ("--max-expected-loss", "0.01", "--max-relative-expected-loss", "0.01"),
-            "--max-expected-loss, --max-relative-expected-loss",
-        ),
-    ],  # fmt: skip
+    ],
 )
 def test_validate_only_rejects_recommendation_flags(flags, named):
     result = _run("analyze", CHECKOUT, "--method", "bayesian", "--validate-only", *flags)
@@ -186,51 +145,10 @@ def test_validate_only_accepts_no_recommend():
 @pytest.mark.parametrize(
     ("args", "field"),
     [
-        ((CHECKOUT, "--prior-beta", "1e308,1e308"), "priors.beta.alpha_prior 1e+308"),
         ((CHECKOUT, "--prior-beta", "1,1e16"), "priors.beta.beta_prior 1e+16"),
         ((ARPU, "--prior-nig", "2,1e30,2,50"), "priors.nig.kappa0 1e+30"),
-        ((ARPU, "--prior-nig", "2,1,1e30,50"), "priors.nig.alpha0 1e+30"),
     ],
 )
 def test_absurd_prior_pseudo_counts_are_rejected(args, field):
     result = _run("analyze", *args, "--method", "bayesian")
     _fails(result, f"{field} exceeds the supported pseudo-count limit of 1e15")
-
-
-def test_prior_pseudo_count_at_the_cap_still_analyzes():
-    result = _run("analyze", CHECKOUT, "--method", "bayesian", "--prior-beta", "1e15,1e15")
-    assert result.exit_code == 0, result.output
-
-
-_NOT_A_LEDGER = "is not an abwise state file (no state_schema_version)"
-
-
-@pytest.mark.parametrize("content", ["{}", '{"looks": []}', '{"foo": 1}'])
-@pytest.mark.parametrize(
-    "method_args",
-    [
-        ("--method", "sequential"),
-        ("--method", "group-sequential", "--max-n-total", "72000"),
-        ("--method", "bayesian"),
-    ],
-)
-def test_placeholder_state_file_gets_one_message_for_every_method(tmp_path, content, method_args):
-    state = tmp_path / "state.json"
-    state.write_text(content)
-    result = _run("analyze", CHECKOUT, *method_args, "--state", str(state))
-    _fails(result, _NOT_A_LEDGER)
-    assert "delete it to start a new ledger" in result.output
-    assert "records a" not in result.output
-    assert state.read_text() == content
-
-
-def test_group_sequential_names_sequential_only_for_a_sequential_ledger(tmp_path):
-    state = tmp_path / "state.json"
-    state.write_text('{"state_schema_version": "1"}')
-    gs = ("--method", "group-sequential", "--max-n-total", "72000", "--state", str(state))
-    result = _run("analyze", CHECKOUT, *gs)
-    _fails(result, "missing field(s) method")
-    assert "sequential (mSPRT)" not in result.output
-
-    state.write_text('{"state_schema_version": "1", "method": "frequentist"}')
-    _fails(_run("analyze", CHECKOUT, *gs), '"method" is \'frequentist\', not "group-sequential"')

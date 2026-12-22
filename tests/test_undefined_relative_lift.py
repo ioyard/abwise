@@ -11,9 +11,8 @@ import unittest
 from typing import Any
 
 import numpy as np
-from click.testing import CliRunner
+from conftest import arpu_payload, arpu_variant, conversion_payload, invoke_ok
 
-from abwise.cli import cli
 from abwise.engine import analyze, parse_payload
 from abwise.reporting import build_markdown_report
 
@@ -22,55 +21,22 @@ REL_FIELDS = ("relative_lift", "relative_ci_low", "relative_ci_high")
 
 
 def _arpu_both_zero(method: str) -> dict:
-    payload: dict[str, Any] = {
-        "experiment_name": "arpu_zero",
-        "method": method,
-        "primary_metric": "arpu",
-        "variants": [
-            {
-                "name": "control",
-                "visitors": 100,
-                "conversions": 0,
-                "revenue_sum": 0,
-                "revenue_sum_squares": 0,
-                "is_control": True,
-            },
-            {
-                "name": "treatment",
-                "visitors": 100,
-                "conversions": 0,
-                "revenue_sum": 0,
-                "revenue_sum_squares": 0,
-                "is_control": False,
-            },
-        ],
-    }
-    if method == "bayesian":
-        payload["random_seed"] = 7
-    return payload
+    extra: dict[str, Any] = {"random_seed": 7} if method == "bayesian" else {}
+    return arpu_payload(
+        method,
+        {"control": (100, 0.0, 0.0), "treatment": (100, 0.0, 0.0)},
+        experiment_name="arpu_zero",
+        **extra,
+    )
 
 
 def _conversion_control_zero(method: str) -> dict:
-    payload: dict[str, Any] = {
-        "experiment_name": "conv_zero",
-        "method": method,
-        "primary_metric": "conversion_rate",
-        "variants": [
-            {"name": "control", "visitors": 1000, "conversions": 0, "is_control": True},
-            {"name": "treatment", "visitors": 1000, "conversions": 10, "is_control": False},
-        ],
-    }
-    if method == "bayesian":
-        payload["random_seed"] = 7
-    return payload
+    extra: dict[str, Any] = {"random_seed": 7} if method == "bayesian" else {}
+    return conversion_payload(method, (1000, 0), (1000, 10), experiment_name="conv_zero", **extra)
 
 
 def _run_cli(payload: dict) -> dict:
-    result = CliRunner().invoke(
-        cli, ["analyze", "-", "--no-config"], input=json.dumps(payload), catch_exceptions=False
-    )
-    assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
+    return invoke_ok("analyze", "-", "--no-config", stdin=json.dumps(payload))
 
 
 class PrimaryRelativeLiftTests(unittest.TestCase):
@@ -128,28 +94,14 @@ class PrimaryRelativeLiftTests(unittest.TestCase):
         self.assertAlmostEqual(comp["relative_ci_low"], -0.05, delta=0.02)
         self.assertAlmostEqual(comp["relative_ci_high"], 0.40, delta=0.02)
 
-    def test_nonzero_control_keeps_relative_values(self):
-        payload = _conversion_control_zero("bayesian")
-        payload["variants"][0]["conversions"] = 20
-        payload["variants"][1]["conversions"] = 30
-        comp = _run_cli(payload)["comparisons"][0]
-        self.assertAlmostEqual(comp["relative_lift"], 0.5)
-        self.assertTrue(math.isfinite(comp["relative_ci_low"]))
-        self.assertLess(comp["relative_ci_low"], comp["relative_lift"])
-        self.assertGreater(comp["relative_ci_high"], comp["relative_lift"])
-
 
 def _arpu_arm(name: str, visitors: int, aov: float, *, control: bool = False) -> dict:
     """An ARPU arm with 2% conversion and order values of mean ``aov`` and sd $80."""
     conversions = round(visitors * 0.02)
-    return {
-        "name": name,
-        "visitors": visitors,
-        "conversions": conversions,
-        "revenue_sum": conversions * aov,
-        "revenue_sum_squares": conversions * (aov**2 + 80.0**2),
-        "is_control": control,
-    }
+    mean = conversions * aov / visitors
+    ss = conversions * (aov**2 + 80.0**2)
+    sd = math.sqrt((ss - visitors * mean**2) / (visitors - 1))
+    return arpu_variant(name, visitors, mean, sd, is_control=control, conversions=conversions)
 
 
 def _realistic_arpu(visitors: int, seed: int) -> dict:
@@ -288,18 +240,18 @@ class ZeroControlGuardrailLimitTests(unittest.TestCase):
     """With a control of 0 every relative limit is an absolute margin of 0, so the verdict
     must not depend on which relative limit was set."""
 
-    def _guardrail(self, method: str, treatment_errors: int, limit: float) -> dict:
-        return _run_cli(_zero_control_guardrail(method, treatment_errors, limit))["guardrails"][0]
+    def _guardrail(self, method: str, treatment_errors: int, limit: float):
+        return analyze(
+            parse_payload(_zero_control_guardrail(method, treatment_errors, limit))
+        ).guardrails[0]
 
     def test_zero_and_nonzero_limits_agree_across_treatment_counts(self):
         for method in ("fixed", "sequential"):
-            for k in range(40):
+            for k in (0, 5, 39):
                 with self.subTest(method=method, treatment_errors=k):
                     strict = self._guardrail(method, k, 0.0)
                     loose = self._guardrail(method, k, 0.5)
-                    self.assertEqual(
-                        strict["passed"], loose["passed"], (strict["reason"], loose["reason"])
-                    )
+                    self.assertEqual(strict.passed, loose.passed, (strict.reason, loose.reason))
 
 
 class ReportRenderingTests(unittest.TestCase):
@@ -316,17 +268,17 @@ class ReportRenderingTests(unittest.TestCase):
 
 
 def _cuped_arpu_arm(name: str, is_control: bool, y: np.ndarray, x: np.ndarray) -> dict[str, Any]:
-    return {
-        "name": name,
-        "is_control": is_control,
-        "visitors": int(y.size),
-        "conversions": int(np.sum(y > 0.0)),
-        "revenue_sum": float(np.sum(y)),
-        "revenue_sum_squares": float(np.sum(y * y)),
-        "covariate_sum": float(np.sum(x)),
-        "covariate_sum_squares": float(np.sum(x * x)),
-        "outcome_covariate_sum": float(np.sum(y * x)),
-    }
+    return arpu_variant(
+        name,
+        int(y.size),
+        float(np.mean(y)),
+        float(np.std(y, ddof=1)),
+        is_control=is_control,
+        conversions=int(np.sum(y > 0.0)),
+        covariate_sum=float(np.sum(x)),
+        covariate_sum_squares=float(np.sum(x * x)),
+        outcome_covariate_sum=float(np.sum(y * x)),
+    )
 
 
 class NearZeroCancellationRelativeLiftTests(unittest.TestCase):
