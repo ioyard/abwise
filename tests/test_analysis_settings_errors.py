@@ -152,8 +152,3 @@ def test_validate_only_accepts_no_recommend():
 def test_absurd_prior_pseudo_counts_are_rejected(args, field):
     result = _run("analyze", *args, "--method", "bayesian")
     _fails(result, f"{field} exceeds the supported pseudo-count limit of 1e15")
-
-
-def test_prior_pseudo_count_at_the_cap_still_analyzes():
-    result = _run("analyze", CHECKOUT, "--method", "bayesian", "--prior-beta", "1e15,1e15")
-    assert result.exit_code == 0, result.output

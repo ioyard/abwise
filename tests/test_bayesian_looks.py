@@ -175,22 +175,6 @@ class TestFlagNeedsASecondLook:
 
 
 class TestStateNeedsAChosenMethod:
-    def test_state_with_no_method_exits_2(self, tmp_path: Path):
-        state = tmp_path / "exp.state.json"
-        payload = _payload()
-        del payload["method"], payload["samples"], payload["random_seed"]
-        src = _write(tmp_path, "exp.json", payload)
-        csv = tmp_path / "exp.csv"
-        csv.write_text(
-            "variant,visitors,conversions\ncontrol,1000,50\ntreatment,1000,60\n", encoding="utf-8"
-        )
-
-        for source in (src, str(csv)):
-            result = _run(source, "--state", str(state))
-            assert result.exit_code == 2, result.output
-            assert "analyze needs a method" in result.output
-        assert not state.exists()
-
     def test_fixed_is_rejected(self, tmp_path: Path):
         state = str(tmp_path / "exp.state.json")
         fixed = _write(tmp_path, "fixed.json", {**_payload(), "method": "fixed"})

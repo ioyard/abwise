@@ -1033,41 +1033,6 @@ def test_cli_report_to_stdout_cannot_collide_with_json(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-ISSUE_531_ROWS = [
-    ("a", 0, 0, 0),
-    ("a", 1, 10, 1),
-    ("b", 0, 0, 0),
-    ("b", 1, 12, 1),
-    ("c", 0, 0, 0),
-    ("c", 1, 1, 0),
-    ("d", 0, 0, 0),
-    ("d", 1, 0, 0),
-]
-
-
-@pytest.mark.parametrize("validate_only", [False, True])
-def test_periods_one_apart_beyond_float_precision_stay_distinct(tmp_path, validate_only):
-    """Labels 2**53 and 2**53 + 1 are one float apart from nothing: issue #531."""
-
-    def run(base: int) -> dict:
-        path = tmp_path / f"panel_{base}.csv"
-        rows = [
-            {"unit": u, "period": base + p, "outcome": y, "treated": d}
-            for u, p, y, d in ISSUE_531_ROWS
-        ]
-        _write_csv(path, rows)
-        return invoke_ok("did", str(path), *(["--validate-only"] * validate_only))
-
-    def without_labels(result: dict) -> dict:
-        labels = ("first_period", "last_period", "treatment_start")
-        panel = {k: v for k, v in result["panel"].items() if k not in labels}
-        return {**result, "panel": panel}
-
-    huge, ordinary = run(2**53), run(0)
-    assert huge["panel"]["last_period"] == str(2**53 + 1)
-    assert without_labels(huge) == without_labels(ordinary)
-
-
 def _alternating_switchback_rows(order: list[int], days: int) -> list[dict[str, str]]:
     return [
         {

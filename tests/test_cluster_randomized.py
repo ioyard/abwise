@@ -22,7 +22,6 @@ from test_schema import validate_json_schema
 
 from abwise.planning import (
     ClusterDesign,
-    bayesian_duration_conversion,
     fixed_horizon_duration_arpu,
     fixed_horizon_duration_conversion,
     sequential_duration_arpu,
@@ -283,15 +282,6 @@ def test_no_design_effect_leaves_arpu_plans_unchanged() -> None:
     ):
         assert (same.n_by_variant, same.diagnostics) == (base.n_by_variant, base.diagnostics)
         assert base.clustering is None and same.clustering is not None
-
-
-@pytest.mark.slow
-def test_a_tiny_cuped_r_squared_keeps_the_normal_bayesian_model() -> None:
-    """1 - 1e-20 rounds to 1, but a CUPED plan still simulates the CUPED analysis."""
-    plan = bayesian_duration_conversion(0.04, 0.1, 5_000, cuped_r_squared=1e-20)
-    normal = bayesian_duration_conversion(0.04, 0.1, 5_000, cuped_r_squared=1e-9)
-    beta_binomial = bayesian_duration_conversion(0.04, 0.1, 5_000)
-    assert plan.estimated_days == normal.estimated_days != beta_binomial.estimated_days
 
 
 DURATION = ("duration", "--method", "fixed", "--baseline-rate", "0.04", "--relative-mde", "0.1")

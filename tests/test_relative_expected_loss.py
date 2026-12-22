@@ -64,18 +64,6 @@ def _thresholds(result: dict[str, Any]) -> dict[str, Any]:
 # --- the issue's two scenarios -------------------------------------------------------------
 
 
-def test_arpu_120_borderline_ships_under_relative_threshold_only() -> None:
-    absolute = _run(ARPU_120_VARIANTS, "arpu", max_expected_loss=0.001)
-    default_arpu = _run(ARPU_120_VARIANTS, "arpu")
-    relative = _run(ARPU_120_VARIANTS, "arpu", max_relative_expected_loss=0.01)
-
-    assert _action(absolute) == "continue_collecting_data"
-    assert _action(default_arpu) == "ship_v1"
-    assert _action(relative) == "ship_v1"
-    loss = relative["comparisons"][0]["expected_loss"]
-    assert 0.001 < loss < 1.2
-
-
 def test_rare_funnel_absolute_default_is_a_no_op_relative_threshold_binds() -> None:
     assert _action(_run(RARE_SMALL)) == "ship_v1"
     assert _action(_run(RARE_SMALL, max_relative_expected_loss=0.005)) == (

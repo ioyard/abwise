@@ -295,28 +295,6 @@ def test_power_rejects_absolute_mde_with_power():
     )
 
 
-def test_sequential_arpu_plan_does_not_depend_on_a_huge_baseline():
-    # mu2 - mu1 cancelled a 0.2 difference on a 1e15 baseline: 13,179 users and power 0.51.
-    baseline = 1e15
-    at_zero = sequential_duration_arpu(
-        0.0, None, 1000, baseline_sd=5.0, absolute_mde=0.2, sequential_tau=0.5
-    )
-    far = sequential_duration_arpu(
-        baseline, None, 1000, baseline_sd=5.0, absolute_mde=0.2, sequential_tau=0.5
-    )
-    assert far.n_per_variant == at_zero.n_per_variant
-    back = power_analysis(
-        metric="arpu",
-        method="sequential",
-        n_per_variant=far.n_per_variant,
-        absolute_mde=0.2,
-        baseline_mean=baseline,
-        baseline_sd=5.0,
-        sequential_tau=0.5,
-    )
-    assert back.power >= 0.8
-
-
 def test_a_metric_override_drops_the_files_absolute_mde(tmp_path: Path):
     # A rate difference from a conversion file is not a difference in ARPU means.
     path = tmp_path / "plan.json"

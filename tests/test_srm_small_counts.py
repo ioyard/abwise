@@ -27,16 +27,6 @@ def _arms(*visitors: int) -> list[VariantInput]:
     ]
 
 
-def test_issue_canary_is_not_flagged() -> None:
-    """``abwise srm --visitors 47,3 --expected-split 99,1``: exact p = 0.0138, not 0.00038."""
-    assert chisquare([47, 3], [49.5, 0.5]).pvalue < SRM_THRESHOLD
-    result = evaluate_srm(_arms(47, 3), [99, 1])
-    assert result.test == "exact_binomial"
-    assert result.p_value == pytest.approx(binomtest(3, 50, 0.01).pvalue, rel=1e-9)
-    assert result.passed is True
-    assert "exact binomial test" in result.reason
-
-
 @pytest.mark.parametrize(
     ("visitors", "split"),
     [

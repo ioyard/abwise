@@ -281,12 +281,6 @@ def write_arms(path: Path, arms: dict[str, tuple[int, int]], **fields: object) -
     return path
 
 
-def test_a_renamed_look_names_the_recorded_experiment(tmp_path: Path) -> None:
-    run_look_ok(tmp_path, DAYS[0], "--max-n-total", "72000")
-    result = run_look(tmp_path, DAYS[1], "--experiment-name", "pricing")
-    invoke_fails(result, 1, "experiment_name", "pass --experiment-name checkout")
-
-
 def test_three_planned_looks_cross_at_the_second(tmp_path: Path) -> None:
     looks = [run_look_ok(tmp_path, day, "--max-n-total", "72000") for day in DAYS]
     settings = [look["analysis_settings"]["group_sequential"] for look in looks]

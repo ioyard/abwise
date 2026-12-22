@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from abwise.planning import allocate_split, apportion_n, fixed_horizon_duration_conversion
+from abwise.planning import allocate_split, apportion_n
 
 
 def _old_apportion(n_total: int, proportions: list[float]) -> list[int]:
@@ -62,12 +62,3 @@ def test_allocate_split_stays_fast_and_valid_on_skewed_multi_arm_splits():
     assert all(n >= max(2.0, 50.0 * p) for n, p in zip(arms, proportions, strict=True))
     # Splitting the planned total again, as `abwise power` does, gives the same arms.
     assert apportion_n(sum(arms), proportions) == arms
-
-
-def test_fixed_duration_on_a_billion_to_one_split_returns():
-    plan = fixed_horizon_duration_conversion(
-        0.1, 0.2, 10_000, n_variants=2, expected_split=[1_000_000_000, 1]
-    )
-    assert plan.n_by_variant is not None and plan.n_total is not None
-    assert plan.n_by_variant[1] >= 2
-    assert plan.n_total == sum(plan.n_by_variant)

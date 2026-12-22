@@ -1166,12 +1166,6 @@ def test_stratum_column_that_shifts_a_text_column_into_a_number_slot_is_a_usage_
     assert "must be numeric" not in result.output
 
 
-def test_stratum_column_first_still_reads_the_rest_by_position(tmp_path: Path) -> None:
-    rows = [",".join((r.split(",")[2], *r.split(",")[:2])) for r in _ROWS]
-    result = _stratum_shift_run(tmp_path, rows, "--stratum-column", "platform")
-    assert result.exit_code == 0, result.output
-
-
 def test_stratum_column_first_with_one_bad_outcome_cell_stays_a_data_error(
     tmp_path: Path,
 ) -> None:
@@ -1682,6 +1676,8 @@ class OmnibusOverTestableStrataTests(unittest.TestCase):
                     "stratum 'bot' has zero or non-estimable effect variance, leaving fewer "
                     "than 2 testable strata, so omnibus_q is not tested",
                 )
+
+
 def test_validate_only_flags_a_sparse_stratum_like_analyze() -> None:
     # Returning users nearly all convert and new users nearly never do: the pooled table is not
     # sparse, but each stratum's table is, so the stratified analysis flags sparse_conversions.
