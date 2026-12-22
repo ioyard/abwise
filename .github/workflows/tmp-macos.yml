@@ -1,0 +1,23 @@
+name: tmp-macos
+on:
+  push:
+    branches: [fix/macos-ci-hang]
+    paths: [.github/workflows/tmp-macos.yml]
+jobs:
+  test-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest]
+        rep: [1, 2, 3, 4, 5]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: uv run pytest -n auto
+      - run: uv run abwise doctor --strict
+      - run: bash scripts/run_demo.sh
