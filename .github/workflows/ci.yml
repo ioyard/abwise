@@ -93,6 +93,7 @@ jobs:
   # and runs in about 100 s. macOS runners queue for ~10 minutes on GitHub Free,
   # so macOS runs only on pushes to main, nightly and on demand (not on PRs or in
   # the merge queue): abwise is pure Python and Linux covers POSIX on every PR.
+  # retry-unassigned.yml re-runs a job GitHub never found a runner for.
   test-os:
     strategy:
       fail-fast: false
