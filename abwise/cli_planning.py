@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -73,10 +74,67 @@ def _missing_method_error(
     choices: tuple[str, ...], *, from_input: bool = False, exit_one: bool = False
 ) -> click.ClickException:
     """Planning commands have no default method, so a plan never silently switches framework."""
-    where = " (as a flag or a 'method' input field)" if from_input else ""
+    sources = "a flag, a 'method' input field, or" if from_input else "a flag or"
+    where = f" (as {sources} method in [tool.abwise] in pyproject.toml)"
     hint = "Use " + ", ".join(_METHOD_HINTS[c] for c in choices) + "."
     msg = f"Missing --method{where}. Choose one of: {', '.join(repr(c) for c in choices)}. {hint}"
     return click.ClickException(msg) if exit_one else click.UsageError(msg)
+
+
+def _config_method_error(problem: str, config: dict[str, Any], config_source: str | None):
+    """Exit-1 error for an unusable ``[tool.abwise]`` method, naming the key like other config errors."""
+    blamed = config_error_message(
+        problem,
+        config=config,
+        flags={"method": None},
+        config_source=config_source,
+        keys=("method",),
+    )
+    return click.ClickException(blamed or problem)
+
+
+def _split_differs(configured: Any, plan_split: list[float] | None, n_variants: int) -> bool:
+    """Whether a config ``expected_split`` would allocate traffic differently from the plan."""
+    if isinstance(configured, dict):
+        return True  # keyed by variant name, which a plan's variant order cannot map onto
+    planned = list(plan_split) if plan_split is not None else [1.0] * n_variants
+    if len(configured) != len(planned):
+        return True
+    try:
+        want = [float(w) / sum(float(x) for x in configured) for w in configured]
+        have = [float(w) / sum(planned) for w in planned]
+    except (TypeError, ValueError, ZeroDivisionError):
+        return True
+    return not all(
+        math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12) for a, b in zip(want, have, strict=True)
+    )
+
+
+def _config_unused(
+    config: dict[str, Any],
+    *,
+    alpha: float | None,
+    expected_split: list[float] | None,
+    n_variants: int,
+) -> list[str]:
+    """Config ``alpha``/``expected_split`` that would change this plan but were not applied.
+
+    ``alpha`` is None for a plan that does not use one (bayesian duration).
+    """
+    unused = []
+    configured_alpha = config.get("alpha")
+    if (
+        configured_alpha is not None
+        and alpha is not None
+        and not math.isclose(float(configured_alpha), alpha)
+    ):
+        unused.append("alpha")
+    configured_split = config.get("expected_split")
+    if configured_split is not None and _split_differs(
+        configured_split, expected_split, n_variants
+    ):
+        unused.append("expected_split")
+    return unused
 
 
 _CLUSTER_HELP = {
@@ -184,8 +242,8 @@ def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
     "--method",
     type=click.Choice(["sequential", "fixed", "bayesian", "group-sequential"]),
     default=None,
-    help="Planning model; required here or as a 'method' input field. 'sequential' "
-    "matches 'analyze --method sequential' (mSPRT), 'fixed' a single planned look, "
+    help="Planning model; required here, as a 'method' input field, or as method in "
+    "[tool.abwise]. 'sequential' matches 'analyze --method sequential' (mSPRT), 'fixed' a single planned look, "
     "'bayesian' 'analyze --method bayesian', 'group-sequential' a few planned looks "
     "(the maximum sample size).",
 )
@@ -389,7 +447,7 @@ def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
     "--no-config",
     "no_config",
     is_flag=True,
-    help="Ignore [tool.abwise] in ./pyproject.toml (its cuped_r_squared planning default).",
+    help="Ignore [tool.abwise] in ./pyproject.toml (its method and cuped_r_squared).",
 )
 @_option(
     IO,
@@ -502,6 +560,7 @@ def duration(
         "looks": 5,
         "spending": "obrien-fleming",
     }
+    config_method: str | None = None
     try:
         file_keys: set[str] = set()
         file_has_both_sd_cv = False
@@ -541,6 +600,8 @@ def duration(
         )
         file_has_both_mdes = all(k in file_keys for k in ("relative_mde", "absolute_mde"))
         req.update({k: v for k, v in flags.items() if v is not None})
+        if req.get("method") is None and config.get("method") is not None:
+            req["method"] = config_method = config["method"]
         configured_r2 = config.get("cuped_r_squared")
         if (
             cuped_r_squared is None
@@ -749,11 +810,18 @@ def duration(
             flags=flags,
             config_source=config_source,
             merged_input=req,
-            keys=("cuped_r_squared",),
+            keys=("method", "cuped_r_squared") if config_method else ("cuped_r_squared",),
         )
         raise click.ClickException(blamed or str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
+
+    config_unused = _config_unused(
+        config,
+        alpha=None if req["method"] == "bayesian" else req["alpha"],
+        expected_split=req.get("expected_split"),
+        n_variants=req["n_variants"],
+    )
 
     plan_json = json.dumps(
         {
@@ -769,6 +837,7 @@ def duration(
             "diagnostics": plan.diagnostics,
             "clustering": plan.clustering,
             "config_source": config_source,
+            "config_unused": config_unused,
         },
         indent=2,
     )
@@ -801,7 +870,8 @@ Examples:
     "--method",
     type=click.Choice(["fixed", "sequential"]),
     default=None,
-    help="Required. 'fixed' is the classic single-look test; 'sequential' matches mSPRT analysis. "
+    help="Required here or as method in [tool.abwise]. 'fixed' is the classic single-look test; "
+    "'sequential' matches mSPRT analysis. "
     "For 'bayesian' or 'group-sequential' plans, use 'abwise duration'.",
 )
 @click.option(
@@ -888,7 +958,7 @@ Examples:
     "--no-config",
     "no_config",
     is_flag=True,
-    help="Ignore [tool.abwise] in ./pyproject.toml (its cuped_r_squared planning default).",
+    help="Ignore [tool.abwise] in ./pyproject.toml (its method and cuped_r_squared).",
 )
 def power(
     metric: str,
@@ -919,6 +989,19 @@ def power(
 
     config, config_source = _load_project_config(use_config=not no_config)
 
+    if method is None and config.get("method") is not None:
+        method = config["method"]
+        if method in ("bayesian", "group-sequential"):
+            raise _config_method_error(
+                f"The method '{method}' cannot be planned with 'abwise power', which "
+                "plans 'fixed' and 'sequential'; use 'abwise duration' for it.",
+                config,
+                config_source,
+            )
+        if method not in ("fixed", "sequential"):
+            raise _config_method_error(
+                f"Unknown method '{method}'. Use fixed or sequential.", config, config_source
+            )
     if method is None:
         raise _missing_method_error(("sequential", "fixed"))
     if (n_per_variant is None) == (n_total is None):
@@ -1006,7 +1089,14 @@ def power(
         raise click.ClickException(blamed or str(exc)) from exc
 
     rendered = json.dumps(
-        {"schema_version": SCHEMA_VERSION, **asdict(result), "config_source": config_source},
+        {
+            "schema_version": SCHEMA_VERSION,
+            **asdict(result),
+            "config_source": config_source,
+            "config_unused": _config_unused(
+                config, alpha=alpha, expected_split=parsed_expected_split, n_variants=n_variants
+            ),
+        },
         indent=2,
     )
     if output_path:
