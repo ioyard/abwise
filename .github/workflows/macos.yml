@@ -1,0 +1,28 @@
+name: macOS
+
+# The test suite on macOS, nightly and on demand (gh workflow run macos.yml --ref main).
+# Separate from ci.yml because GitHub cancels a job it finds no runner for within 15 minutes,
+# and macOS runners are scarce: a night without one must not turn CI on main red. A run
+# cancelled that way tested nothing; the next night covers it. abwise is pure Python and
+# Linux covers POSIX on every PR.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: uv run pytest -n auto
+      - run: uv run abwise doctor --strict
+      - run: make demo

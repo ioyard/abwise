@@ -1,6 +1,8 @@
 name: Release
 
 # Push a tag like v0.5.0 to build, smoke-test and publish to PyPI.
+# Neither this workflow nor CI on main runs macOS. To test the release commit there before
+# tagging, run: gh workflow run macos.yml --ref main
 # PyPI publishing uses trusted publishing (OIDC): no API token is stored in the repo.
 # One-time setup on pypi.org: add a trusted publisher for this repository with
 # workflow "release.yml" and environment "pypi".
