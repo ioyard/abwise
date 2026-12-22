@@ -858,6 +858,24 @@ def test_staggered_rollout_with_one_glitch_is_rejected_naming_the_unit(rollback)
     )
 
 
+def test_staggered_rollout_with_an_outage_across_the_early_cohort_is_rejected():
+    # Both pilot units launch in period 2 and drop out in period 8, so neither switches once.
+    pilot, late = [0, 1, 1, 1, 1, 1, 1, 0], [0, 0, 0, 0, 0, 1, 1, 1]
+    _design_error([pilot, pilot, *[late] * 3, *[[0] * 8] * 4], "Staggered.*'u0' and 'u1'")
+
+
+def test_always_treated_units_with_one_cohort_and_an_outage_are_rejected():
+    late, outage = [0, 0, 0, 1, 1, 1, 1, 1], [0, 0, 0, 1, 1, 0, 1, 1]
+    _design_error([*[[1] * 8] * 2, outage, *[late] * 3, *[[0] * 8] * 4], "Staggered.*'u2'")
+
+
+def test_unequal_groups_taking_turns_are_a_switchback():
+    first, second = [0, 1, 1, 1, 0, 0, 0], [0, 0, 0, 0, 1, 1, 1]
+    d = np.array([*[first] * 2, *[second] * 4, *[[0] * 7] * 2], dtype=bool)
+    y = np.random.default_rng(0).standard_normal(d.shape)
+    assert analyze_panel(_panel(y, d))["design"] == "switchback"
+
+
 @pytest.mark.parametrize(
     "treated",
     [
