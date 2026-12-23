@@ -158,6 +158,37 @@ ORDER BY exposure_week, CASE WHEN variant = 'control' THEN 0 ELSE 1 END;
 
 The `WHERE` filters units, not orders, so it is safe here; the window on orders stays in the `ON` condition. `DATE_TRUNC` and interval syntax differ between warehouses. For a test shorter than three weeks, truncate to `'day'` instead so there are enough cohorts to compare. Pass the result to `abwise analyze` with `--method fixed --stratum-column exposure_week`.
 
+### Same users for a novelty check
+
+To check whether the lift fades as each user gets used to the change (see [Following the same users](methods.md#following-the-same-users)), measure every unit over two equal windows after its first exposure. Replace everything after `clean_units` in the first query with this, which returns one row per user:
+
+```sql
+unit_windows AS (
+    SELECT
+        u.user_id,
+        u.variant,
+        COUNT(CASE WHEN o.ordered_at < u.first_exposed_at + INTERVAL '7 days' THEN 1 END) AS orders_w1,
+        COUNT(CASE WHEN o.ordered_at >= u.first_exposed_at + INTERVAL '7 days' THEN 1 END) AS orders_w2
+    FROM clean_units u
+    LEFT JOIN orders o
+        ON o.user_id = u.user_id
+        AND o.ordered_at >= u.first_exposed_at
+        AND o.ordered_at < u.first_exposed_at + INTERVAL '14 days'
+    -- Keep only units whose second window closed before the data ends.
+    WHERE u.first_exposed_at < <data_end> - INTERVAL '14 days'
+    GROUP BY u.user_id, u.variant
+)
+SELECT
+    user_id,
+    variant,
+    orders_w1,
+    orders_w2,
+    orders_w2 - orders_w1 AS orders_change
+FROM unit_windows;
+```
+
+For revenue, replace each `COUNT(CASE WHEN ... THEN 1 END)` with `SUM(CASE WHEN ... THEN COALESCE(o.revenue, 0) ELSE 0 END)`. Users with no orders stay in as zeros.
+
 ## Piping CSV into `abwise analyze`
 
 Pipe the query's CSV output (including the header row) straight into `abwise analyze --input - --input-format csv`:
