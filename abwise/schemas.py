@@ -2257,6 +2257,216 @@ def _srm_result_schema() -> dict[str, Any]:
     }
 
 
+def _reported(kind: str | list[str], description: str, **extra: Any) -> dict[str, Any]:
+    """A field of input_interpretation: also null, as a JSON input's own object can hold nulls."""
+    kinds = [kind] if isinstance(kind, str) else kind
+    return {"type": [*kinds, "null"], "description": description, **extra}
+
+
+def _reported_map(kind: str, description: str) -> dict[str, Any]:
+    return _reported("object", description, additionalProperties={"type": [kind, "null"]})
+
+
+def _number_or_list(description: str) -> dict[str, Any]:
+    return _reported(["number", "array"], description, items={"type": ["number", "null"]})
+
+
+def _names(description: str) -> dict[str, Any]:
+    return _reported("array", description, items={"type": "string"})
+
+
+def _cuped_diagnostics_schema() -> dict[str, Any]:
+    return _reported(
+        "object",
+        "CUPED diagnostics; absent (null in validate-output) without covariates. The fields from "
+        "'n_covariates' on appear only with several covariates or --cuped-folds.",
+        properties={
+            "enabled": _reported("boolean", "True when CUPED ran."),
+            "theta": _number_or_list(
+                "The control arm's regression slope of the outcome on the covariate; a list, in "
+                "covariate order, for several covariates. Averaged over the folds when cross-fitted."
+            ),
+            "theta_by_arm": _reported(
+                "object",
+                "Each arm's own slope, which adjusts that arm, in the form of 'theta'.",
+                additionalProperties=_number_or_list("The arm's slope or slopes."),
+            ),
+            "r_squared": _reported(
+                "number", "Share of the outcome's variance the covariates explain, 0 to 1."
+            ),
+            "variance_reduction_pct": _reported(
+                "number",
+                "Percent by which CUPED cut the outcome's variance; negative when it grew.",
+            ),
+            "pooled_covariate_mean": _number_or_list(
+                "The covariate's mean over all arms, which every arm is adjusted to; a list for "
+                "several covariates."
+            ),
+            "covariate_balance_p_value": _reported(
+                "number",
+                "The smallest p-value over the treatments, Bonferroni-corrected across them, for "
+                "equal covariate means in treatment and control.",
+            ),
+            "covariate_imbalanced": _reported(
+                "boolean",
+                "covariate_balance_p_value < 0.001: the covariates differ across arms, so they may "
+                "not be pre-experiment data or the assignment may be broken.",
+            ),
+            "covariate_leakage_suspected": _reported(
+                "boolean",
+                "A covariate copies the outcome, or the covariates explain at least 99% of its "
+                "variance.",
+            ),
+            "covariates_equal_to_outcome": _names(
+                "Row-level inputs: covariates whose values copy the outcome; absent when none do."
+            ),
+            "n_covariates": _reported("integer", "Number of covariates."),
+            "effective_rank": _reported(
+                "integer", "Number of covariates left after dropping linear combinations of others."
+            ),
+            "cross_fitted": _reported("boolean", "Whether --cuped-folds fitted the slopes."),
+            "folds": _reported("integer", "Number of folds; null when not cross-fitted."),
+            "adjusted_r_squared": _reported(
+                "number",
+                "r_squared adjusted for the number of covariates, or the out-of-fold R-squared "
+                "when cross-fitted. Can be negative.",
+            ),
+            "covariates": _reported(
+                "array",
+                "One entry per covariate.",
+                items={
+                    "type": "object",
+                    "properties": {
+                        "name": _reported("string", "The covariate's name."),
+                        "theta": _reported("number", "The control arm's slope for it."),
+                        "pooled_mean": _reported("number", "Its mean over all arms."),
+                        "marginal_r_squared": _reported(
+                            "number", "Share of the outcome's variance it explains on its own."
+                        ),
+                        "balance_p_value": _reported(
+                            "number", "covariate_balance_p_value for this covariate alone."
+                        ),
+                    },
+                },
+            ),
+        },
+    )
+
+
+def _arpu_tail_diagnostics_schema() -> dict[str, Any]:
+    return _reported(
+        "object",
+        "ARPU only: whether a heavy revenue tail makes the normal approximation doubtful. Computed "
+        "after any --winsorize cap.",
+        properties={
+            "source": _reported(
+                "string", "'row_level' or 'aggregated', which decides the fields present."
+            ),
+            "heavy_tailed": _reported("boolean", "The verdict; true raises a risk flag."),
+            "pooled_skewness": _reported("number", "Row-level: skewness over all arms."),
+            "pooled_excess_kurtosis": _reported(
+                "number", "Row-level: excess kurtosis over all arms."
+            ),
+            "max_arm_skewness": _reported(
+                "number", "Row-level: the largest |skewness| of any arm or of all arms pooled."
+            ),
+            "max_to_mean_ratio": _reported(
+                "number", "Row-level: the largest max(|value|) / mean(|value|) of any arm."
+            ),
+            "kohavi_min_n": _reported(
+                "number",
+                "Row-level: visitors per arm the normal approximation needs, "
+                "355 * max_arm_skewness^2.",
+            ),
+            "min_arm_n": _reported("integer", "Row-level: visitors in the smallest arm."),
+            "max_cv": _reported("number", "Aggregated: the largest per_variant_cv."),
+            "per_variant_cv": _reported_map(
+                "number",
+                "Each arm's sd / |mean|; 0 when the mean is 0 or the arm has one visitor.",
+            ),
+            "per_variant_mean": _reported_map("number", "Row-level: each arm's mean."),
+        },
+    )
+
+
+def _winsorization_schema() -> dict[str, Any]:
+    cap = {
+        "cap_value": _reported("number", "Values above this were set to it."),
+        "capped_count": _reported("integer", "Number of values capped, over all arms."),
+        "capped_rate": _reported("number", "Share of all values capped."),
+        "per_variant_capped": _reported_map("integer", "Number of values capped in each arm."),
+        "variance_reduction_ratio": _reported(
+            "number", "Share of the pooled variance the cap removed, 0 to 1."
+        ),
+    }
+    return _reported(
+        "object",
+        "Present with --winsorize: the upper cap put on the outcome.",
+        properties={
+            "quantile": _reported("number", "The --winsorize quantile."),
+            **cap,
+            "cap_look": _reported(
+                "integer", "The --state look whose cap this look reuses; null when it set its own."
+            ),
+            "covariates": _reported(
+                "object",
+                "With --winsorize-covariates: the cap put on each covariate, by name. Covariates "
+                "with only 0 and 1 are not capped and not listed.",
+                additionalProperties={"type": ["object", "null"], "properties": deepcopy(cap)},
+            ),
+        },
+    )
+
+
+def _cuped_missing_schema() -> dict[str, Any]:
+    return _reported(
+        "object",
+        "Present with --cuped-missing indicator: how blank covariates were filled.",
+        properties={
+            "policy": _reported("string", "The --cuped-missing policy."),
+            "fill_value": _reported("number", "The value put in place of a blank."),
+            "covariates": _reported(
+                "object",
+                "The blanks of each covariate, by name.",
+                additionalProperties={
+                    "type": ["object", "null"],
+                    "properties": {
+                        "missing_count": _reported("integer", "Number of blank values."),
+                        "missing_rate": _reported("number", "Share of rows that are blank."),
+                        "per_variant_missing": _reported_map(
+                            "integer", "Number of blank values in each arm."
+                        ),
+                        "indicator": _reported(
+                            "string",
+                            "Name of the 0/1 covariate added to mark the blanks; null when none "
+                            "was added.",
+                        ),
+                    },
+                },
+            ),
+        },
+    )
+
+
+def _bootstrap_ci_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "description": (
+            "Present with --bootstrap-samples: a percentile bootstrap interval for the absolute "
+            "lift, by treatment. It is a cross-check and changes no verdict."
+        ),
+        "additionalProperties": {
+            "type": "object",
+            "properties": {
+                "ci_low": {"type": "number", "description": "Lower bound, in metric units."},
+                "ci_high": {"type": "number", "description": "Upper bound, in metric units."},
+                "n_bootstrap": {"type": "integer", "description": "Number of resamples."},
+                "confidence_level": {"type": "number", "description": "The interval's level."},
+            },
+        },
+    }
+
+
 def build_analyze_output_schema() -> dict[str, Any]:
     """Return the JSON Schema for ``abwise analyze`` JSON output payloads."""
     return {
@@ -2647,6 +2857,33 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "input_interpretation": {
                         "type": "object",
                         "properties": {
+                            "source_type": _reported(
+                                "string",
+                                "'row_level' (one row per unit), 'aggregated' (one row per arm) or "
+                                "'json'; a JSON input can give its own value.",
+                            ),
+                            "variant_count": _reported("integer", "Number of arms."),
+                            "control_source": _reported(
+                                "string",
+                                "Table inputs: what chose the control: 'is_control_column', "
+                                "'variant_name' or 'first_variant' (raises control_inferred).",
+                            ),
+                            "column_roles": _reported(
+                                "object",
+                                "Table inputs: the header read for each role.",
+                                additionalProperties={"type": "string"},
+                            ),
+                            "stratum_column": _reported("string", "The header with the strata."),
+                            "stratum_count": _reported("integer", "Number of strata in the table."),
+                            "covariates_equal_to_outcome": _names(
+                                "Row-level inputs: covariates whose values copy the outcome; "
+                                "absent when none do."
+                            ),
+                            "arpu_tail_diagnostics": _arpu_tail_diagnostics_schema(),
+                            "winsorization": _winsorization_schema(),
+                            "cuped": _cuped_diagnostics_schema(),
+                            "cuped_missing": _cuped_missing_schema(),
+                            "bootstrap_ci": _bootstrap_ci_schema(),
                             "primary_metric_source": {
                                 "type": "string",
                                 "enum": ["requested", "inferred"],
@@ -2789,7 +3026,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         },
                         "description": (
                             "How abwise read and prepared the input. A JSON input's own "
-                            "input_interpretation is copied here."
+                            "input_interpretation is copied here, so its fields can be partial or null."
                         ),
                     },
                     "input_hash": {
@@ -4093,27 +4330,8 @@ def build_validate_output_schema() -> dict[str, Any]:
                 ),
             },
             "srm": {"$ref": "#/$defs/SrmResult"},
-            "cuped": _nullable(
-                {
-                    "type": "object",
-                    "description": (
-                        "CUPED diagnostics, including 'covariate_imbalanced' and "
-                        "'covariate_leakage_suspected' (a covariate copies the outcome, listed "
-                        "in 'covariates_equal_to_outcome', or the covariates explain at least "
-                        "99% of its variance)."
-                    ),
-                }
-            ),
-            "arpu_tail_diagnostics": _nullable(
-                {
-                    "type": "object",
-                    "description": (
-                        "ARPU tail checks. 'per_variant_cv' is each arm's sd / |mean| (0 when the "
-                        "mean is 0 or the arm has one visitor), after any --winsorize cap; "
-                        "row-level input also reports 'per_variant_mean'."
-                    ),
-                }
-            ),
+            "cuped": _cuped_diagnostics_schema(),
+            "arpu_tail_diagnostics": _arpu_tail_diagnostics_schema(),
             "risk_flags": {
                 **deepcopy(_RISK_FLAGS),
                 "description": "Data-quality and peeking risk flags detected before inference.",

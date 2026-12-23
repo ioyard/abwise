@@ -740,6 +740,48 @@ class SchemaValidationAgainstRealPayloadsTests(unittest.TestCase):
             )
         )
 
+    def test_input_interpretation_types_every_field_a_row_level_run_reports(self):
+        def untyped(value: Any, schema: dict[str, Any], path: str) -> Iterator[str]:
+            if isinstance(value, list):
+                for item in value:
+                    yield from untyped(item, schema["items"], f"{path}[]")
+            elif isinstance(value, dict):
+                for key, item in value.items():
+                    sub = schema.get("properties", {}).get(key, schema.get("additionalProperties"))
+                    if sub is None:
+                        yield f"{path}.{key}"
+                    else:
+                        yield from untyped(item, sub, f"{path}.{key}")
+
+        # A blank covariate in arm b, and one large revenue for the cap to act on.
+        rows = [
+            f"{arm},{900 if i == 7 else i % 5},{'' if arm == 'b' and i == 3 else i % 7},{i % 3}"
+            for arm in ("control", "b")
+            for i in range(60)
+        ]
+        table = "\n".join(["variant,revenue,pre,visits", *rows])
+        settings = self.schemas["analyze-output"]["$defs"]["AnalysisSettings"]["properties"]
+        for options, block in (
+            ("--covariate-column pre,visits --cuped-missing indicator", "cuped_missing"),
+            ("--covariate-column visits --winsorize-covariates --winsorize 0.95", "winsorization"),
+            ("--bootstrap-samples 100", "bootstrap_ci"),
+        ):
+            with self.subTest(options=options):
+                run = self.runner.invoke(
+                    cli,
+                    "analyze - --no-config --method fixed --primary-metric arpu "
+                    f"--columns variant=variant,outcome=revenue {options}".split(),
+                    input=table,
+                )
+                self.assertEqual(run.exit_code, 0, run.output)
+                result = json.loads(run.stdout)
+                self._assert_valid(result, "analyze-output")
+                interpretation = result["analysis_settings"]["input_interpretation"]
+                self.assertIn(block, interpretation)
+                self.assertEqual(
+                    list(untyped(interpretation, settings["input_interpretation"], "")), []
+                )
+
 
 def _properties(node: Any, path: str = "") -> Iterator[tuple[str, dict[str, Any]]]:
     """Every property a schema declares, at any depth, with its path."""
