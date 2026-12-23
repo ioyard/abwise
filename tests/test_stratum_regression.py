@@ -212,6 +212,22 @@ def test_gate_on_the_harmed_stratum_blocks_shipping(tmp_path: Path, method: str)
     assert out["analysis_settings"]["decision_policy"]["must_not_break_strata"] == ["ios"]
 
 
+@pytest.mark.parametrize("rope", [(), ("--rope", "0.05")])
+def test_report_names_the_protected_stratum_that_blocked_a_winner(
+    tmp_path: Path, rope: tuple[str, ...]
+) -> None:
+    path = tmp_path / "in.json"
+    path.write_text(json.dumps(_repro_payload({"must_not_break_strata": ["ios"]})), "utf-8")
+    report = tmp_path / "r.md"
+    out = _analyze(str(path), "--method", "fixed", *rope, "--report", str(report))
+
+    assert out["comparisons"][0]["significant"]
+    assert (
+        "- **Decision**: Do not ship — a protected stratum regressed (`ios` for `treatment`)."
+        in report.read_text(encoding="utf-8")
+    )
+
+
 def test_gate_on_an_unharmed_stratum_still_ships(tmp_path: Path) -> None:
     out = _analyze_json(tmp_path, _repro_payload({"must_not_break_strata": ["android"]}))
 

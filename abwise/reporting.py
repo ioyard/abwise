@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any, NamedTuple
 
+from .comparison import classify_rope_status
 from .did import _and_list
 from .group_sequential import alpha_spent_early_look
 from .models import (
@@ -220,6 +222,27 @@ class _RopeReading(NamedTuple):
     reason: str
 
 
+def _at_look_that_spent_alpha(
+    result: AnalysisResult, comp: ComparisonResult
+) -> tuple[ComparisonResult, int | None]:
+    """``comp`` with the interval and ROPE status of the look that spent its alpha, and that look.
+
+    Later group-sequential looks have no interval, but that look's reading still holds.
+    """
+    settings = result.analysis_settings
+    gs = settings.group_sequential
+    if gs is None or settings.rope is None or comp.rope_status != "undefined":
+        return comp, None
+    look = _alpha_spent_early_look(gs, comp.treatment)
+    if look is None or look == gs["look_number"] or look in gs["srm_failed_looks"]:
+        return comp, None
+    row = gs["previous_looks"][look - 1]["comparisons"][comp.treatment]
+    comp = replace(comp, ci_low=row["ci_low"], ci_high=row["ci_high"])
+    low, high = settings.rope
+    comp.rope_status = classify_rope_status(comp, rope=(low, high), relative_rope=None)
+    return comp, look
+
+
 def _rope_reading(
     result: AnalysisResult, comparisons: list[ComparisonResult]
 ) -> _RopeReading | None:
@@ -232,6 +255,9 @@ def _rope_reading(
     if "before_planned_sample" in result.risk_flags:
         return None
     settings = result.analysis_settings
+    spent = [_at_look_that_spent_alpha(result, c) for c in comparisons]
+    comparisons = [c for c, _ in spent]
+    looks = {c.treatment: f" at look {look}" for c, look in spent if look is not None}
     readable = [c for c in comparisons if c.rope_status not in (None, "undefined")]
     if not readable:
         return None
@@ -249,8 +275,9 @@ def _rope_reading(
 
     def names(comps: list[ComparisonResult]) -> str:
         if len(result.comparisons) == 1:
-            return ""
-        return f" for {', '.join(f'`{c.treatment}`' for c in comps)}"
+            return looks.get(comps[0].treatment, "")
+        listed = (f"`{c.treatment}`{looks.get(c.treatment, '')}" for c in comps)
+        return f" for {', '.join(listed)}"
 
     possible = [c for c in readable if c.rope_status in ("inconclusive", "above_rope")]
     if possible:
@@ -467,6 +494,20 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 return (
                     f"- **Decision**: Do not ship — {subject} underperformed "
                     f"`{result.control_variant}`."
+                )
+            guarded = result.analysis_settings.decision_policy["must_not_break_strata"]
+            broke = [
+                r
+                for r in (result.stratified.regressions if result.stratified else [])
+                if r.stratum in guarded
+            ]
+            if broke:
+                names = ", ".join(f"`{r.stratum}` for `{r.treatment}`" for r in broke)
+                others = len({r.treatment for r in broke}) < len(result.comparisons)
+                others_note = ", and no other treatment qualified to ship" if others else ""
+                return (
+                    f"- **Decision**: Do not ship — a protected stratum regressed ({names})"
+                    f"{others_note}."
                 )
             held = [
                 c
@@ -740,10 +781,13 @@ def _exec_lift_bullet(
             ci_part = f"{level} always-valid interval: {span}"
             seq = result.analysis_settings.sequential_state
             # Under current_look (bh, ebh with several treatments) the verdict is this look's,
-            # so the summary quotes this look's interval only.
+            # so the summary quotes this look's interval only, as it does when the interval
+            # across looks is inconsistent.
             running = (
                 _running_interval(result, focal)
-                if seq is not None and seq["stopping_rule"] == "running_max"
+                if seq is not None
+                and seq["stopping_rule"] == "running_max"
+                and not inconsistent_running_intervals([focal], seq["running_intervals"])
                 else None
             )
             if running is not None:
