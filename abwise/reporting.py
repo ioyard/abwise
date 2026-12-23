@@ -1829,9 +1829,9 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
     lines.extend(["", "### Per-Stratum Summary"])
     lines.extend(
         [
-            f"| Stratum | Weight | Visitors | SRM | Treatment | {obs}Absolute Lift "
-            f"| Interval{prior_tag} | Evidence |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            f"| Stratum | Weight | Visitors | SRM | Treatment | Control {rate_label} "
+            f"| {obs}Absolute Lift | {obs}Relative Lift | Interval{prior_tag} | Evidence |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
     for st in strat.strata:
@@ -1848,7 +1848,9 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
                 )
             lines.append(
                 f"| `{st.name}` | {st.weight * 100:.1f}% | {st.visitors:,} | {srm_disp} "
-                f"| `{comp.treatment}` | {_fmt_lift(comp.absolute_lift, comp.metric)} "
+                f"| `{comp.treatment}` | {_fmt_metric_value(comp.control_rate, comp.metric)} "
+                f"| {_fmt_lift(comp.absolute_lift, comp.metric)} "
+                f"| {_fmt_pct(comp.relative_lift)} "
                 f"| {_fmt_lift_interval(comp.ci_low, comp.ci_high, comp.metric)} | {evidence} |"
             )
     rule = _stratum_regression_rule(result)

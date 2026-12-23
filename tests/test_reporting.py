@@ -87,7 +87,9 @@ class BayesianReportTests(unittest.TestCase):
         section = report.split("## Stratified Analysis", 1)[1].split("## Guardrails")[0]
         # Overall, per-stratum and contrast rows: lifts and intervals in pp (#317).
         self.assertIn("| 4.500% | 4.850% | +0.35 pp | 7.778% | [", section)
-        self.assertIn("| `mobile` | 50.0% | 40,000 | pass | `v1` | +0.50 pp | [", section)
+        self.assertIn(
+            "| `mobile` | 50.0% | 40,000 | pass | `v1` | 4.000% | +0.50 pp | 12.500% | [", section
+        )
         self.assertIn("| `v1` | `mobile` | `desktop` | +0.50 pp | +0.20 pp | -0.30 pp | [", section)
         self.assertIn(" pp, +", section)
         self.assertNotIn("0.350%", section)
@@ -101,7 +103,7 @@ class BayesianReportTests(unittest.TestCase):
             primary_metric="arpu",
         )
         section = report.split("## Stratified Analysis", 1)[1]
-        self.assertIn("| 0.600000 | [", section)
+        self.assertIn("| `v1` | 5.000000 | 0.600000 | 12.000% | [", section)
         self.assertNotIn(" pp", section)
 
     def test_rate_guardrail_interval_is_in_pp(self):
