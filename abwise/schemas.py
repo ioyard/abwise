@@ -138,11 +138,21 @@ _GUARDRAIL_OUTCOME = {"type": "string", "enum": ["regressed", "non_inferior", "i
 _ARM_COUNTS = {
     "type": "object",
     "properties": {
-        "visitors": {"type": "integer", "minimum": 0},
-        "conversions": {"type": "integer", "minimum": 0},
-        "revenue_sum": {"type": "number"},
-        "numerator_sum": {"type": "number"},
-        "denominator_sum": {"type": "number"},
+        "visitors": {"type": "integer", "minimum": 0, "description": "Visitors in the arm so far."},
+        "conversions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Converted visitors so far (conversion_rate).",
+        },
+        "revenue_sum": {"type": "number", "description": "Total revenue so far (arpu)."},
+        "numerator_sum": {
+            "type": "number",
+            "description": "Total of the ratio's numerator so far.",
+        },
+        "denominator_sum": {
+            "type": "number",
+            "description": "Total of the ratio's denominator so far.",
+        },
     },
     "required": ["visitors"],
     "additionalProperties": False,
@@ -162,15 +172,32 @@ def _sequential_look_guardrails_schema() -> dict[str, Any]:
         "additionalProperties": {
             "type": "object",
             "properties": {
-                "arms": {"type": "object", "additionalProperties": _ARM_COUNTS},
+                "arms": {
+                    "type": "object",
+                    "additionalProperties": _ARM_COUNTS,
+                    "description": "The guardrail metric's cumulative totals per arm.",
+                },
                 "comparisons": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
                         "properties": {
-                            "sequential_tau": {"type": "number", "minimum": 0},
-                            "e_value": {"type": "number", "minimum": 0},
-                            "absolute_lift": {"type": "number"},
+                            "sequential_tau": {
+                                "type": "number",
+                                "minimum": 0,
+                                "description": "The mSPRT tau this look used for the guardrail.",
+                            },
+                            "e_value": {
+                                "type": "number",
+                                "minimum": 0,
+                                "description": "This look's own e-value.",
+                            },
+                            "absolute_lift": {
+                                "type": "number",
+                                "description": (
+                                    "The guardrail metric's treatment - control at this look."
+                                ),
+                            },
                             "regressed": {
                                 "type": "boolean",
                                 "description": "Whether this look's data alone showed a regression.",
@@ -194,6 +221,9 @@ def _sequential_look_guardrails_schema() -> dict[str, Any]:
                         ],
                         "additionalProperties": False,
                     },
+                    "description": (
+                        "Per treatment, the guardrail's statistics and verdicts at this look."
+                    ),
                 },
             },
             "required": ["arms", "comparisons"],
@@ -228,7 +258,11 @@ def _sequential_look_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "look_number": {"type": "integer", "minimum": 1},
+            "look_number": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The look's number, counted from 1.",
+            },
             "timestamp": {"type": "string", "description": "UTC time of the look (ISO 8601)."},
             "forced": {
                 "type": "boolean",
@@ -275,8 +309,19 @@ def _sequential_look_schema() -> dict[str, Any]:
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
-                        "e_value": {"type": "number", "minimum": 0},
-                        "running_max_e_value": {"type": "number", "minimum": 0},
+                        "e_value": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": "This look's own e-value.",
+                        },
+                        "running_max_e_value": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": (
+                                "The largest e-value over this look and the earlier looks it built "
+                                "on (see running_max_e_values)."
+                            ),
+                        },
                         "p_value": {
                             "type": ["number", "null"],
                             "minimum": 0,
@@ -286,8 +331,17 @@ def _sequential_look_schema() -> dict[str, Any]:
                                 "visitors: no variance estimate, so no test."
                             ),
                         },
-                        "significant": {"type": ["boolean", "null"]},
-                        "absolute_lift": {"type": "number"},
+                        "significant": {
+                            "type": ["boolean", "null"],
+                            "description": (
+                                "This look's verdict, as in comparisons[].significant; null when "
+                                "not tested."
+                            ),
+                        },
+                        "absolute_lift": {
+                            "type": "number",
+                            "description": "Treatment - control at this look, in metric units.",
+                        },
                         "sequential_tau": {
                             "type": "number",
                             "minimum": 0,
@@ -296,12 +350,22 @@ def _sequential_look_schema() -> dict[str, Any]:
                                 "look whose means and standard error were all 0."
                             ),
                         },
-                        "ci_low": {"type": ["number", "null"]},
+                        "ci_low": {
+                            "type": ["number", "null"],
+                            "description": (
+                                "Lower bound of this look's always-valid interval (absolute lift)."
+                            ),
+                        },
                         "ci_high": {
                             "type": ["number", "null"],
                             "description": "This look's always-valid interval (absolute lift).",
                         },
-                        "running_ci_low": {"type": ["number", "null"]},
+                        "running_ci_low": {
+                            "type": ["number", "null"],
+                            "description": (
+                                "Lower bound of the running interval; see running_ci_high."
+                            ),
+                        },
                         "running_ci_high": {
                             "type": ["number", "null"],
                             "description": (
@@ -369,7 +433,11 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
             "experiment's recorded history."
         ),
         "properties": {
-            "look_number": {"type": "integer", "minimum": 1},
+            "look_number": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "This look's number in the state file, counted from 1.",
+            },
             "previous_looks": {
                 "type": "array",
                 "items": _sequential_look_schema(),
@@ -450,8 +518,14 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
-                        "ci_low": {"type": ["number", "null"]},
-                        "ci_high": {"type": ["number", "null"]},
+                        "ci_low": {
+                            "type": ["number", "null"],
+                            "description": "Lower bound of the intersection, in metric units.",
+                        },
+                        "ci_high": {
+                            "type": ["number", "null"],
+                            "description": "Upper bound of the intersection, in metric units.",
+                        },
                         "null_reason": {
                             "type": ["string", "null"],
                             "description": "Why the bounds are null; null when they are not.",
@@ -546,8 +620,17 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
                     },
                 },
             },
-            "forced": {"type": "boolean"},
-            "mismatches": {"type": "array", "items": {"type": "string"}},
+            "forced": {
+                "type": "boolean",
+                "description": "True when --force took this look past the entries of 'mismatches'.",
+            },
+            "mismatches": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "What this look broke in the recorded history (empty unless forced)."
+                ),
+            },
         },
         "required": [
             "look_number",
@@ -576,8 +659,12 @@ def _group_sequential_look_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "look_number": {"type": "integer", "minimum": 1},
-            "timestamp": {"type": "string"},
+            "look_number": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The look's number, counted from 1.",
+            },
+            "timestamp": {"type": "string", "description": "UTC time of the look (ISO 8601)."},
             "srm_passed": {
                 "type": "boolean",
                 "description": (
@@ -607,17 +694,38 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
-                        "visitors": {"type": "integer", "minimum": 0},
-                        "conversions": {"type": "integer", "minimum": 0},
-                        "revenue_sum": {"type": "number"},
-                        "numerator_sum": {"type": "number"},
-                        "denominator_sum": {"type": "number"},
+                        "visitors": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Visitors in the arm so far.",
+                        },
+                        "conversions": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Converted visitors so far (conversion_rate).",
+                        },
+                        "revenue_sum": {
+                            "type": "number",
+                            "description": "Total revenue so far (arpu).",
+                        },
+                        "numerator_sum": {
+                            "type": "number",
+                            "description": "Total of the ratio's numerator so far.",
+                        },
+                        "denominator_sum": {
+                            "type": "number",
+                            "description": "Total of the ratio's denominator so far.",
+                        },
                     },
                     "required": ["visitors"],
                     "additionalProperties": False,
                 },
             },
-            "n_total": {"type": "integer", "minimum": 1},
+            "n_total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Visitors across all arms at this look.",
+            },
             "final_look": {
                 "type": "boolean",
                 "description": "n_total reached max_n_total: the look spent what was left.",
@@ -649,7 +757,13 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                                 "alpha to spend (it could not reject)."
                             ),
                         },
-                        "z": {"type": "number"},
+                        "z": {
+                            "type": "number",
+                            "description": (
+                                "This look's z-statistic; 0 for an ARPU arm with fewer than 2 "
+                                "visitors, which has none."
+                            ),
+                        },
                         "repeated_p_value": {
                             "type": "number",
                             "minimum": 0,
@@ -665,12 +779,39 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                                 "visitors: no variance estimate, so no test."
                             ),
                         },
-                        "significant": {"type": ["boolean", "null"]},
-                        "absolute_lift": {"type": "number"},
-                        "ci_low": interval,
-                        "ci_high": interval,
-                        "running_ci_low": interval,
-                        "running_ci_high": interval,
+                        "significant": {
+                            "type": ["boolean", "null"],
+                            "description": (
+                                "The verdict at this look, which an earlier crossing keeps true; "
+                                "null when not tested."
+                            ),
+                        },
+                        "absolute_lift": {
+                            "type": "number",
+                            "description": "Treatment - control at this look, in metric units.",
+                        },
+                        "ci_low": {
+                            **interval,
+                            "description": (
+                                "Lower bound of this look's repeated confidence interval (absolute "
+                                "lift)."
+                            ),
+                        },
+                        "ci_high": {
+                            **interval,
+                            "description": (
+                                "Upper bound of this look's repeated confidence interval (absolute "
+                                "lift)."
+                            ),
+                        },
+                        "running_ci_low": {
+                            **interval,
+                            "description": "Lower bound of running_intervals as of this look.",
+                        },
+                        "running_ci_high": {
+                            **interval,
+                            "description": "Upper bound of running_intervals as of this look.",
+                        },
                     },
                     "required": [
                         "information_fraction",
@@ -688,6 +829,7 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                     ],
                     "additionalProperties": False,
                 },
+                "description": "Per treatment: this look's boundary, statistics and verdict.",
             },
         },
         "required": [
@@ -713,10 +855,26 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
             "smallest repeated p-value across looks."
         ),
         "properties": {
-            "spending": {"type": "string", "enum": ["obrien-fleming", "pocock"]},
-            "max_n_total": {"type": "integer", "minimum": 2},
-            "look_number": {"type": "integer", "minimum": 1},
-            "n_total": {"type": "integer", "minimum": 1},
+            "spending": {
+                "type": "string",
+                "enum": ["obrien-fleming", "pocock"],
+                "description": "The alpha-spending function, fixed at the first look.",
+            },
+            "max_n_total": {
+                "type": "integer",
+                "minimum": 2,
+                "description": "Planned maximum visitors across all arms, fixed at the first look.",
+            },
+            "look_number": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "This look's number in the state file, counted from 1.",
+            },
+            "n_total": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Visitors across all arms at this look.",
+            },
             "final_look": {
                 "type": "boolean",
                 "description": (
@@ -724,7 +882,14 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                     "further looks are allowed."
                 ),
             },
-            "alpha_per_comparison": {"type": "number", "exclusiveMinimum": 0},
+            "alpha_per_comparison": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": (
+                    "Two-sided alpha each treatment spends over the whole test: alpha / the number "
+                    "of treatments, or alpha for correction 'none'."
+                ),
+            },
             "information_fractions": {
                 **treatment_map,
                 "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
@@ -746,7 +911,11 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                     "alpha_per_comparison, or null when the look has no alpha to spend."
                 ),
             },
-            "previous_looks": {"type": "array", "items": _group_sequential_look_schema()},
+            "previous_looks": {
+                "type": "array",
+                "items": _group_sequential_look_schema(),
+                "description": "Every earlier look, as recorded in the state file.",
+            },
             "repeated_p_values": {
                 **treatment_map,
                 "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1},
@@ -765,8 +934,14 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
-                        "ci_low": {"type": ["number", "null"]},
-                        "ci_high": {"type": ["number", "null"]},
+                        "ci_low": {
+                            "type": ["number", "null"],
+                            "description": "Lower bound of the intersection, in metric units.",
+                        },
+                        "ci_high": {
+                            "type": ["number", "null"],
+                            "description": "Upper bound of the intersection, in metric units.",
+                        },
                         "null_reason": {
                             "type": ["string", "null"],
                             "description": "Why the bounds are null; null when they are not.",
@@ -1015,9 +1190,9 @@ def _ratio_component_schema(side: str) -> dict[str, Any]:
         "type": "object",
         "description": f"Per-unit {side} mean (sum / visitors) in each arm and its lift.",
         "properties": {
-            "control_mean": {"type": "number"},
-            "treatment_mean": {"type": "number"},
-            "absolute_lift": {"type": "number"},
+            "control_mean": {"type": "number", "description": "The control's sum / visitors."},
+            "treatment_mean": {"type": "number", "description": "The treatment's sum / visitors."},
+            "absolute_lift": {"type": "number", "description": "treatment_mean - control_mean."},
             "relative_lift": {
                 "type": ["number", "null"],
                 "description": "absolute_lift / |control_mean|; null when control_mean is 0.",
@@ -1073,12 +1248,32 @@ def _comparison_result_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "treatment": {"type": "string"},
-            "control": {"type": "string"},
-            "metric": {"type": "string", "enum": ["conversion_rate", "arpu", "ratio", "quantile"]},
-            "control_rate": {"type": "number"},
-            "treatment_rate": {"type": "number"},
-            "absolute_lift": {"type": "number"},
+            "treatment": {"type": "string", "description": "Name of the treatment arm."},
+            "control": {"type": "string", "description": "Name of the control arm."},
+            "metric": {
+                "type": "string",
+                "enum": ["conversion_rate", "arpu", "ratio", "quantile"],
+                "description": "The metric compared.",
+            },
+            "control_rate": {
+                "type": "number",
+                "description": (
+                    "The control's estimate in metric units: a rate, mean, ratio or sample "
+                    "quantile. The CUPED-adjusted mean on the primary metric under CUPED, and the "
+                    "stratum-weighted estimate in stratified.overall."
+                ),
+            },
+            "treatment_rate": {
+                "type": "number",
+                "description": "The treatment's estimate, on the same basis as control_rate.",
+            },
+            "absolute_lift": {
+                "type": "number",
+                "description": (
+                    "treatment_rate - control_rate, in metric units. A Bayesian prior moves the "
+                    "interval but not this estimate."
+                ),
+            },
             "relative_lift": {
                 "type": ["number", "null"],
                 "description": (
@@ -1097,17 +1292,94 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "so always for Bayesian."
                 ),
             },
-            "p_value": {"type": ["number", "null"]},
-            "raw_p_value": {"type": ["number", "null"]},
-            "test_statistic": {"type": ["number", "null"]},
-            "degrees_of_freedom": {"type": ["number", "null"]},
-            "e_value": {"type": ["number", "null"]},
-            "e_threshold": {"type": ["number", "null"]},
-            "significant": {"type": ["boolean", "null"]},
-            "probability_beats_control": {"type": ["number", "null"]},
-            "expected_loss": {"type": ["number", "null"]},
-            "probability_best": {"type": ["number", "null"]},
-            "multi_arm_expected_loss": {"type": ["number", "null"]},
+            "p_value": {
+                "type": ["number", "null"],
+                "description": (
+                    "The p-value adjusted for multiple comparisons: across treatments by "
+                    "'correction', or across all secondary metrics and treatments with "
+                    "secondary_correction 'bh'. A guardrail's is not adjusted. Always-valid for "
+                    "sequential, and from the alpha-spending boundary for group-sequential. Null "
+                    "for Bayesian and when null_reason is set."
+                ),
+            },
+            "raw_p_value": {
+                "type": ["number", "null"],
+                "description": (
+                    "The p-value before adjustment. Sequential: min(1, 1 / e), with e the e_value "
+                    "or, with --state, sequential_state.decision_e_values. Group-sequential: the "
+                    "smallest repeated p-value over the looks that count. Null when p_value is."
+                ),
+            },
+            "test_statistic": {
+                "type": ["number", "null"],
+                "description": (
+                    "Fixed: the z or t statistic of 'test', null for Fisher's exact test and when "
+                    "arms that differ have no variance. Group-sequential: this look's z. Null for "
+                    "sequential, Bayesian and an untested comparison."
+                ),
+            },
+            "degrees_of_freedom": {
+                "type": ["number", "null"],
+                "description": (
+                    "Fixed t-tests only (arpu, and any metric under CUPED): Welch-Satterthwaite "
+                    "degrees of freedom. Null otherwise."
+                ),
+            },
+            "e_value": {
+                "type": ["number", "null"],
+                "description": (
+                    "Sequential only: this look's own mSPRT e-value. With --state, significant can "
+                    "rest on an earlier look's larger one (sequential_state.decision_e_values). An "
+                    "untested comparison has 1, or null in stratified.overall."
+                ),
+            },
+            "e_threshold": {
+                "type": ["number", "null"],
+                "description": (
+                    "Sequential only: the e-value at which the correction calls a comparison "
+                    "significant (n_comparisons / alpha for bonferroni)."
+                ),
+            },
+            "significant": {
+                "type": ["boolean", "null"],
+                "description": (
+                    "The verdict of 'test' after correction, two-sided. Fixed: p_value <= alpha. "
+                    "Sequential: the e-value behind raw_p_value >= e_threshold. Group-sequential: "
+                    "raw_p_value <= alpha_per_comparison. A guardrail's comparison is tested at 2 "
+                    "* alpha (alpha capped at 0.5) and does not decide the guardrail: read its "
+                    "'passed'. Null for Bayesian and when null_reason is set."
+                ),
+            },
+            "probability_beats_control": {
+                "type": ["number", "null"],
+                "description": (
+                    "Bayesian only: posterior probability that the treatment's value is higher "
+                    "than the control's."
+                ),
+            },
+            "expected_loss": {
+                "type": ["number", "null"],
+                "description": (
+                    "Bayesian only: E[max(control - treatment, 0)], the expected loss in metric "
+                    "units from choosing this treatment over the control when higher is better. "
+                    "Null when it does not exist (risk flag expected_loss_undefined)."
+                ),
+            },
+            "probability_best": {
+                "type": ["number", "null"],
+                "description": (
+                    "Bayesian only: posterior probability that this treatment has the highest "
+                    "value of all arms, control included."
+                ),
+            },
+            "multi_arm_expected_loss": {
+                "type": ["number", "null"],
+                "description": (
+                    "Bayesian only: E[max_j(theta_j) - theta_i], the expected loss against the "
+                    "best of all arms, in metric units. Null when it does not exist (risk flag "
+                    "expected_loss_undefined)."
+                ),
+            },
             "probability_in_rope": {
                 "type": ["number", "null"],
                 "minimum": 0,
@@ -1183,7 +1455,10 @@ def _comparison_result_schema() -> dict[str, Any]:
                                     "deciding_bound is null."
                                 ),
                             },
-                            "null_reason": {"type": ["string", "null"]},
+                            "null_reason": {
+                                "type": ["string", "null"],
+                                "description": "Why there is no verdict; null when there is one.",
+                            },
                             "non_inferior_look": {
                                 "type": ["integer", "null"],
                                 "minimum": 1,
@@ -1212,8 +1487,20 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "for guardrail and secondary-metric comparisons."
                 ),
             },
-            "ci_low": {"type": ["number", "null"]},
-            "ci_high": {"type": ["number", "null"]},
+            "ci_low": {
+                "type": ["number", "null"],
+                "description": (
+                    "Lower bound of the interval for the absolute lift, in metric units, at the "
+                    "level in ci_level: credible (Bayesian), confidence (fixed), always-valid "
+                    "(sequential) or repeated confidence (group-sequential). It uses this look's "
+                    "data only, also with --state: see running_intervals for all looks. Null when "
+                    "no finite interval exists."
+                ),
+            },
+            "ci_high": {
+                "type": ["number", "null"],
+                "description": "Upper bound of the interval that ci_low describes.",
+            },
             "ci_level": _ci_level_schema(
                 "Level of ci_low/ci_high and of the relative interval: 1 - alpha for Bayesian, "
                 "1 - alpha_per_comparison for fixed, sequential and group-sequential (over all "
@@ -1343,9 +1630,17 @@ def _bayesian_arm_summary_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "variant": {"type": "string"},
-            "is_control": {"type": "boolean"},
-            "probability_best": {"type": "number", "minimum": 0, "maximum": 1},
+            "variant": {"type": "string", "description": "Name of the arm."},
+            "is_control": {"type": "boolean", "description": "Whether the arm is the control."},
+            "probability_best": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": (
+                    "Posterior probability that the arm has the highest value of all arms. Sums to "
+                    "1 over the arms."
+                ),
+            },
             "multi_arm_expected_loss": {
                 "type": ["number", "null"],
                 "minimum": 0,
@@ -1889,7 +2184,13 @@ def _srm_result_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "passed": {"type": "boolean"},
+            "passed": {
+                "type": "boolean",
+                "description": (
+                    "Whether p_value is at or above the cutoff: 0.001, or 0.001 / S for each of S "
+                    "strata. False means a sample ratio mismatch."
+                ),
+            },
             "p_value": {
                 "type": "number",
                 "minimum": 0,
@@ -1923,18 +2224,24 @@ def _srm_result_schema() -> dict[str, Any]:
                 "type": "array",
                 "minItems": 2,
                 "items": {"type": "integer", "minimum": 0},
+                "description": "Visitors counted in each arm.",
             },
             "expected": {
                 "type": "array",
                 "minItems": 2,
                 "items": {"type": "number", "exclusiveMinimum": 0},
+                "description": "Visitors each arm would hold under expected_proportions.",
             },
             "expected_proportions": {
                 "type": "array",
                 "minItems": 2,
                 "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+                "description": (
+                    "The planned traffic split as shares that sum to 1; equal shares when no split "
+                    "is given."
+                ),
             },
-            "reason": {"type": "string"},
+            "reason": {"type": "string", "description": "The result and its cutoff in words."},
         },
         "required": [
             "passed",
@@ -1967,24 +2274,40 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "primary_metric": {
                         "type": "string",
                         "enum": ["conversion_rate", "arpu", "ratio", "quantile"],
+                        "description": "The metric that the top-level comparisons compare.",
                     },
-                    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+                    "alpha": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 1,
+                        "description": (
+                            "The significance level the run was given. Each interval reports its "
+                            "own level as ci_level."
+                        ),
+                    },
                     "multiple_comparisons": {
                         "type": "object",
                         "properties": {
                             "correction": {
                                 "type": "string",
                                 "enum": ["none", "bonferroni", "holm", "bh", "ebh"],
+                                "description": (
+                                    "The correction across treatments; always 'none' for Bayesian."
+                                ),
                             },
                             "error_rate": {
                                 "type": "string",
                                 "enum": ["none", "fwer", "fdr"],
                                 "description": (
                                     "Error rate controlled at alpha: family-wise (fwer), false "
-                                    "discovery rate (fdr) or none. Sequential and fixed only."
+                                    "discovery rate (fdr) or none. Absent for Bayesian."
                                 ),
                             },
-                            "n_comparisons": {"type": "integer", "minimum": 1},
+                            "n_comparisons": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": "Number of treatments compared with the control.",
+                            },
                             "alpha_per_comparison": {
                                 "type": "number",
                                 "exclusiveMinimum": 0,
@@ -2001,9 +2324,29 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                     "treatment) pair."
                                 ),
                                 "properties": {
-                                    "correction": {"type": "string", "enum": ["bh"]},
-                                    "error_rate": {"type": "string", "enum": ["fdr"]},
-                                    "n_comparisons": {"type": "integer", "minimum": 0},
+                                    "correction": {
+                                        "type": "string",
+                                        "enum": ["bh"],
+                                        "description": (
+                                            "Benjamini-Hochberg, run on the e-values (e-BH) for "
+                                            "sequential."
+                                        ),
+                                    },
+                                    "error_rate": {
+                                        "type": "string",
+                                        "enum": ["fdr"],
+                                        "description": (
+                                            "The false discovery rate, controlled at alpha."
+                                        ),
+                                    },
+                                    "n_comparisons": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": (
+                                            "Number of (secondary metric, treatment) pairs in the "
+                                            "family."
+                                        ),
+                                    },
                                 },
                                 "required": ["correction", "error_rate", "n_comparisons"],
                                 "additionalProperties": False,
@@ -2020,8 +2363,18 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             },
                         },
                         "required": ["correction", "n_comparisons"],
+                        "description": (
+                            "How the comparisons are corrected across treatments, and the level of "
+                            "their intervals."
+                        ),
                     },
-                    "sequential_tau": {"type": ["number", "null"]},
+                    "sequential_tau": {
+                        "type": ["number", "null"],
+                        "description": (
+                            "The mSPRT tau the caller set for the primary metric, or null when "
+                            "none was set. Each comparison's sequential_tau is the one it used."
+                        ),
+                    },
                     "samples": {
                         "type": ["integer", "null"],
                         "minimum": 1000,
@@ -2049,6 +2402,11 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                     "family": {
                                         "type": "string",
                                         "enum": ["not_applicable", "delta_normal_asymptotic"],
+                                        "description": (
+                                            "delta_normal_asymptotic for a Bayesian ratio (a "
+                                            "normal posterior with no prior parameters); "
+                                            "not_applicable for the other methods."
+                                        ),
                                     }
                                 },
                                 "required": ["family"],
@@ -2057,9 +2415,27 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             {
                                 "type": "object",
                                 "properties": {
-                                    "family": {"type": "string", "const": "beta_binomial"},
-                                    "alpha_prior": {"type": "number", "exclusiveMinimum": 0},
-                                    "beta_prior": {"type": "number", "exclusiveMinimum": 0},
+                                    "family": {
+                                        "type": "string",
+                                        "const": "beta_binomial",
+                                        "description": (
+                                            "A Beta prior on each arm's conversion rate."
+                                        ),
+                                    },
+                                    "alpha_prior": {
+                                        "type": "number",
+                                        "exclusiveMinimum": 0,
+                                        "description": (
+                                            "Prior pseudo-count of conversions (1 by default)."
+                                        ),
+                                    },
+                                    "beta_prior": {
+                                        "type": "number",
+                                        "exclusiveMinimum": 0,
+                                        "description": (
+                                            "Prior pseudo-count of non-conversions (1 by default)."
+                                        ),
+                                    },
                                 },
                                 "required": ["family", "alpha_prior", "beta_prior"],
                                 "additionalProperties": False,
@@ -2073,12 +2449,42 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                             "normal_inverse_gamma",
                                             "cuped_normal_inverse_gamma",
                                         ],
+                                        "description": (
+                                            "The default reference prior on each arm's mean and "
+                                            "variance; the cuped_ name when the means are CUPED- "
+                                            "adjusted."
+                                        ),
                                     },
-                                    "mu0": {"type": "null"},
-                                    "kappa0": {"const": 0.0},
-                                    "alpha0": {"const": -0.5},
-                                    "beta0": {"const": 0.0},
-                                    "beta0_scale": {"const": "reference"},
+                                    "mu0": {
+                                        "type": "null",
+                                        "description": (
+                                            "The prior mean: null, as the reference prior has none."
+                                        ),
+                                    },
+                                    "kappa0": {
+                                        "const": 0.0,
+                                        "description": (
+                                            "Pseudo-visitors behind the prior mean: none."
+                                        ),
+                                    },
+                                    "alpha0": {
+                                        "const": -0.5,
+                                        "description": (
+                                            "Shape of the inverse-gamma prior on the variance, at "
+                                            "its reference value."
+                                        ),
+                                    },
+                                    "beta0": {
+                                        "const": 0.0,
+                                        "description": (
+                                            "Scale of the inverse-gamma prior on the variance, at "
+                                            "its reference value."
+                                        ),
+                                    },
+                                    "beta0_scale": {
+                                        "const": "reference",
+                                        "description": "'reference' marks the default prior.",
+                                    },
                                 },
                                 "required": [
                                     "family",
@@ -2099,12 +2505,44 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                             "normal_inverse_gamma",
                                             "cuped_normal_inverse_gamma",
                                         ],
+                                        "description": (
+                                            "The custom priors.nig on each arm's mean and "
+                                            "variance; the cuped_ name when the means are CUPED- "
+                                            "adjusted."
+                                        ),
                                     },
-                                    "mu0": {"type": "number"},
-                                    "kappa0": {"type": "number", "exclusiveMinimum": 0},
-                                    "alpha0": {"type": "number", "exclusiveMinimum": 0},
-                                    "beta0": {"type": "number", "minimum": 0},
-                                    "beta0_scale": {"const": "fixed"},
+                                    "mu0": {
+                                        "type": "number",
+                                        "description": (
+                                            "The prior mean of each arm, in metric units."
+                                        ),
+                                    },
+                                    "kappa0": {
+                                        "type": "number",
+                                        "exclusiveMinimum": 0,
+                                        "description": "Pseudo-visitors behind the prior mean.",
+                                    },
+                                    "alpha0": {
+                                        "type": "number",
+                                        "exclusiveMinimum": 0,
+                                        "description": (
+                                            "Shape of the inverse-gamma prior on the variance."
+                                        ),
+                                    },
+                                    "beta0": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "description": (
+                                            "Scale of the inverse-gamma prior on the variance, in "
+                                            "squared metric units."
+                                        ),
+                                    },
+                                    "beta0_scale": {
+                                        "const": "fixed",
+                                        "description": (
+                                            "'fixed' marks a custom prior, used as given."
+                                        ),
+                                    },
                                 },
                                 "required": [
                                     "family",
@@ -2121,8 +2559,22 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "decision_policy": {
                         "type": "object",
                         "properties": {
-                            "enabled": {"type": "boolean"},
-                            "source": {"type": "string", "enum": ["none", "decision_policy"]},
+                            "enabled": {
+                                "type": "boolean",
+                                "description": (
+                                    "Whether a recommendation was asked for. Always false under "
+                                    "--aa."
+                                ),
+                            },
+                            "source": {
+                                "type": "string",
+                                "enum": ["none", "decision_policy"],
+                                "description": (
+                                    "'decision_policy' when a recommendation was asked for, by "
+                                    "--recommend or the decision_policy settings; 'none' "
+                                    "otherwise."
+                                ),
+                            },
                             "must_not_break_strata": {
                                 "type": "array",
                                 "items": {"type": "string"},
@@ -2136,7 +2588,13 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                     {
                                         "type": "object",
                                         "properties": {
-                                            "bayes_prob_beats_control": {"type": "number"},
+                                            "bayes_prob_beats_control": {
+                                                "type": "number",
+                                                "description": (
+                                                    "The probability_beats_control a treatment "
+                                                    "needs to ship."
+                                                ),
+                                            },
                                             "expected_loss_threshold": {
                                                 "type": "string",
                                                 "enum": ["absolute", "relative"],
@@ -2171,7 +2629,11 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                         ],
                                     },
                                     {"type": "null"},
-                                ]
+                                ],
+                                "description": (
+                                    "The Bayesian ship thresholds; null for other methods and when "
+                                    "no recommendation was asked for."
+                                ),
                             },
                         },
                         "required": [
@@ -2180,6 +2642,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "thresholds",
                             "must_not_break_strata",
                         ],
+                        "description": "The recommendation settings that applied.",
                     },
                     "input_interpretation": {
                         "type": "object",
@@ -2203,11 +2666,39 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                     "not checked). Unit ids are stripped first."
                                 ),
                                 "properties": {
-                                    "unit_column": {"type": "string"},
-                                    "units": {"type": "integer", "minimum": 0},
-                                    "duplicate_rows": {"type": "integer", "minimum": 0},
-                                    "cross_arm_units": {"type": "integer", "minimum": 0},
-                                    "blank_units": {"type": "integer", "minimum": 0},
+                                    "unit_column": {
+                                        "type": "string",
+                                        "description": "The column mapped as unit=.",
+                                    },
+                                    "units": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": "Number of distinct unit ids.",
+                                    },
+                                    "duplicate_rows": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": (
+                                            "Rows that repeat a unit within an arm; above 0 raises "
+                                            "duplicate_units."
+                                        ),
+                                    },
+                                    "cross_arm_units": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": (
+                                            "Units seen in more than one arm; above 0 raises "
+                                            "cross_arm_units."
+                                        ),
+                                    },
+                                    "blank_units": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": (
+                                            "Rows with no usable unit id, left out of these "
+                                            "checks; above 0 raises blank_unit_ids."
+                                        ),
+                                    },
                                 },
                             },
                             "blank_outcomes": {
@@ -2233,22 +2724,45 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                     "investigate_data_quality, and fails --aa."
                                 ),
                                 "properties": {
-                                    "passed": {"type": "boolean"},
-                                    "p_value": {"type": "number", "minimum": 0, "maximum": 1},
-                                    "chi2_statistic": {"type": "number", "minimum": 0},
-                                    "degrees_of_freedom": {"type": "integer", "minimum": 1},
+                                    "passed": {
+                                        "type": "boolean",
+                                        "description": "Whether p_value is at or above threshold.",
+                                    },
+                                    "p_value": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1,
+                                        "description": "The chi-square test's p-value.",
+                                    },
+                                    "chi2_statistic": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "description": "The Pearson chi-square statistic.",
+                                    },
+                                    "degrees_of_freedom": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "description": "Number of arms minus 1.",
+                                    },
                                     "threshold": {
                                         "type": "number",
                                         "exclusiveMinimum": 0,
                                         "exclusiveMaximum": 1,
+                                        "description": (
+                                            "The p-value below which the check fails (0.001)."
+                                        ),
                                     },
                                     "blank_counts": {
                                         "type": "object",
                                         "additionalProperties": {"type": "integer", "minimum": 0},
+                                        "description": "Rows with a blank outcome, per arm.",
                                     },
                                     "total_rows": {
                                         "type": "object",
                                         "additionalProperties": {"type": "integer", "minimum": 1},
+                                        "description": (
+                                            "All rows of each arm, blank outcomes included."
+                                        ),
                                     },
                                     "blank_rates": {
                                         "type": "object",
@@ -2257,6 +2771,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                             "minimum": 0,
                                             "maximum": 1,
                                         },
+                                        "description": "blank_counts / total_rows, per arm.",
                                     },
                                 },
                                 "required": [
@@ -2272,6 +2787,10 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 "additionalProperties": False,
                             },
                         },
+                        "description": (
+                            "How abwise read and prepared the input. A JSON input's own "
+                            "input_interpretation is copied here."
+                        ),
                     },
                     "input_hash": {
                         "type": "string",
@@ -2349,8 +2868,16 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             {
                                 "type": "object",
                                 "properties": {
-                                    "margin": {"type": "number"},
-                                    "scale": {"const": "relative"},
+                                    "margin": {
+                                        "type": "number",
+                                        "description": (
+                                            "The relative margin, a fraction of the control."
+                                        ),
+                                    },
+                                    "scale": {
+                                        "const": "relative",
+                                        "description": "The margin is on the relative lift.",
+                                    },
                                     "one_sided_alpha": {
                                         "type": "number",
                                         "description": (
@@ -2406,20 +2933,77 @@ def build_analyze_output_schema() -> dict[str, Any]:
             "GuardrailResult": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string"},
-                    "direction": {"type": "string", "enum": ["decrease", "increase"]},
-                    "control": {"type": "number"},
-                    "treatment": {"type": "number"},
+                    "name": {"type": "string", "description": "The guardrail's name."},
+                    "direction": {
+                        "type": "string",
+                        "enum": ["decrease", "increase"],
+                        "description": (
+                            "'decrease' when lower is better, so a rise is the regression; "
+                            "'increase' when higher is better."
+                        ),
+                    },
+                    "control": {
+                        "type": "number",
+                        "description": (
+                            "The control's value: as given for a threshold guardrail, else "
+                            "comparison.control_rate."
+                        ),
+                    },
+                    "treatment": {
+                        "type": "number",
+                        "description": (
+                            "The treatment's value: as given for a threshold guardrail, else "
+                            "comparison.treatment_rate."
+                        ),
+                    },
                     "relative_change": {
                         "type": ["number", "null"],
                         "description": "Relative change vs control; null when control is 0.",
                     },
-                    "max_relative_change": {"type": "number", "minimum": 0},
-                    "passed": {"type": "boolean"},
-                    "reason": {"type": "string"},
-                    "variant": {"type": ["string", "null"]},
-                    "mode": {"type": "string", "enum": ["threshold", "statistical"]},
-                    "comparison": _nullable({"$ref": "#/$defs/ComparisonResult"}),
+                    "max_relative_change": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": (
+                            "The largest relative move in the bad direction that is allowed, as a "
+                            "fraction of the control."
+                        ),
+                    },
+                    "passed": {
+                        "type": "boolean",
+                        "description": (
+                            "Whether the guardrail passed: for a threshold guardrail, the move is "
+                            "within max_relative_change; for test 'harm', outcome is not "
+                            "'regressed'; for test 'non_inferiority', outcome is 'non_inferior'."
+                        ),
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Why it passed or failed, in words.",
+                    },
+                    "variant": {
+                        "type": ["string", "null"],
+                        "description": (
+                            "The treatment this row is about; null for a threshold guardrail, "
+                            "which covers the whole experiment."
+                        ),
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["threshold", "statistical"],
+                        "description": (
+                            "'statistical' when tested from per-arm data; 'threshold' when two "
+                            "given values are compared without a test."
+                        ),
+                    },
+                    "comparison": _nullable(
+                        {
+                            "$ref": "#/$defs/ComparisonResult",
+                            "description": (
+                                "The metric's comparison for this treatment, with no correction "
+                                "across treatments; null for a threshold guardrail."
+                            ),
+                        }
+                    ),
                     "test": {
                         "type": ["string", "null"],
                         "enum": ["harm", "non_inferiority", None],
@@ -2465,19 +3049,27 @@ def build_analyze_output_schema() -> dict[str, Any]:
             "SecondaryMetricResult": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string"},
+                    "name": {"type": "string", "description": "The secondary metric's name."},
                     "metric": {
                         "type": "string",
                         "enum": ["conversion_rate", "arpu", "ratio", "quantile"],
+                        "description": "The metric's type.",
                     },
                     "comparisons": {
                         "type": "array",
                         "items": {"$ref": "#/$defs/ComparisonResult"},
+                        "description": (
+                            "One comparison per treatment. None of them changes the recommendation."
+                        ),
                     },
                     "bayesian_arms": _nullable(
                         {
                             "type": "array",
                             "items": {"$ref": "#/$defs/BayesianArmSummary"},
+                            "description": (
+                                "Bayesian only: every arm's chance of being best on this metric; "
+                                "null otherwise."
+                            ),
                         }
                     ),
                     "diagnostics": _diagnostics_schema(
@@ -2518,24 +3110,43 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                     "repeated_p_value",
                                     "srm_p_value",
                                 ],
+                                "description": "Which probability or p-value 'value' is.",
                             },
-                            "value": {"type": "number", "minimum": 0, "maximum": 1},
+                            "value": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                                "description": "The posterior probability or p-value.",
+                            },
                         },
                         "required": ["kind", "value"],
                         "additionalProperties": False,
                     },
                     {
                         "properties": {
-                            "kind": {"type": "string", "const": "relative_ci_low"},
-                            "value": {"type": "number"},
+                            "kind": {
+                                "type": "string",
+                                "const": "relative_ci_low",
+                                "description": (
+                                    "'value' is a bound on the relative lift, not a probability."
+                                ),
+                            },
+                            "value": {
+                                "type": "number",
+                                "description": "The deciding relative_ci_low.",
+                            },
                         },
                         "required": ["kind", "value"],
                         "additionalProperties": False,
                     },
                     {
                         "properties": {
-                            "kind": {"type": "string", "const": "rule"},
-                            "value": {"type": "null"},
+                            "kind": {
+                                "type": "string",
+                                "const": "rule",
+                                "description": "A rule decided the action, not one statistic.",
+                            },
+                            "value": {"type": "null", "description": "Always null."},
                         },
                         "required": ["kind", "value"],
                         "additionalProperties": False,
@@ -2552,10 +3163,19 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "'do_not_ship', 'investigate_data_quality', or 'stop_and_rollback'."
                         ),
                     },
-                    "rationale": {"type": "string"},
-                    "evidence": {"$ref": "#/$defs/DecisionEvidence"},
-                    "next_best_action": {"type": "string"},
-                    "risk_flags": deepcopy(_RISK_FLAGS),
+                    "rationale": {"type": "string", "description": "Why this action, in words."},
+                    "evidence": {
+                        "$ref": "#/$defs/DecisionEvidence",
+                        "description": "The statistic the action was decided on.",
+                    },
+                    "next_best_action": {
+                        "type": "string",
+                        "description": "What to do next, in words.",
+                    },
+                    "risk_flags": {
+                        **deepcopy(_RISK_FLAGS),
+                        "description": "The same flags as the top-level risk_flags.",
+                    },
                 },
                 "required": [
                     "action",
@@ -2573,7 +3193,10 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "(or engine.analyze(..., aa_mode=True)) is used."
                 ),
                 "properties": {
-                    "srm_passed": {"type": "boolean"},
+                    "srm_passed": {
+                        "type": "boolean",
+                        "description": "Whether the overall SRM check passed (srm.passed).",
+                    },
                     "srm_failed_strata": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -2582,7 +3205,13 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "for S strata."
                         ),
                     },
-                    "covariate_balanced": {"type": ["boolean", "null"]},
+                    "covariate_balanced": {
+                        "type": ["boolean", "null"],
+                        "description": (
+                            "Whether the CUPED covariates are balanced across arms (p >= 0.001); "
+                            "null without CUPED."
+                        ),
+                    },
                     "unit_checks_passed": {
                         "type": ["boolean", "null"],
                         "description": (
@@ -2593,16 +3222,32 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "flagged_variants": {
                         "type": "array",
                         "items": {"type": "string"},
+                        "description": (
+                            "Treatments whose primary comparison differs from control, in either "
+                            "direction."
+                        ),
                     },
-                    "null_preserved": {"type": "boolean"},
+                    "null_preserved": {
+                        "type": "boolean",
+                        "description": "Whether flagged_variants is empty.",
+                    },
                     "flagged_metrics": {
                         "type": "array",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "kind": {"enum": ["secondary_metric", "guardrail"]},
-                                "name": {"type": "string"},
-                                "treatment": {"type": "string"},
+                                "kind": {
+                                    "enum": ["secondary_metric", "guardrail"],
+                                    "description": "Which list the metric is in.",
+                                },
+                                "name": {
+                                    "type": "string",
+                                    "description": "The secondary metric's or guardrail's name.",
+                                },
+                                "treatment": {
+                                    "type": "string",
+                                    "description": "The treatment that differs from control.",
+                                },
                             },
                             "required": ["kind", "name", "treatment"],
                             "additionalProperties": False,
@@ -2614,9 +3259,24 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "input has no secondary metrics or guardrails."
                         ),
                     },
-                    "passed": {"type": "boolean"},
-                    "reason": {"type": "string"},
-                    "resampling": {"$ref": "#/$defs/AaResampling"},
+                    "passed": {
+                        "type": "boolean",
+                        "description": (
+                            "Whether every check passed: these fields, covariate_leakage_suspected "
+                            "and blank_outcome_imbalance. It does not include resampling, which "
+                            "has its own 'passed'."
+                        ),
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "The result in words, naming each failed check.",
+                    },
+                    "resampling": {
+                        "$ref": "#/$defs/AaResampling",
+                        "description": (
+                            "The repeated A/A resampling; absent without --aa-resamples."
+                        ),
+                    },
                 },
                 "required": [
                     "srm_passed",
@@ -2641,8 +3301,16 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "rule."
                 ),
                 "properties": {
-                    "resamples": {"type": "integer", "minimum": 100},
-                    "random_seed": {"type": "integer", "minimum": 0},
+                    "resamples": {
+                        "type": "integer",
+                        "minimum": 100,
+                        "description": "Number of resamples run (--aa-resamples).",
+                    },
+                    "random_seed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The seed of the reassignments.",
+                    },
                     "assignment": {
                         "const": "complete_randomization",
                         "description": (
@@ -2655,7 +3323,12 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "additionalProperties": {"type": "integer", "minimum": 2},
                         "description": "Rows assigned to each variant in every resample.",
                     },
-                    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+                    "alpha": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "exclusiveMaximum": 1,
+                        "description": "The level false positives are counted at.",
+                    },
                     "p_value_type": {
                         "enum": ["p_value", "always_valid_p_value", "posterior_two_sided_tail"],
                         "description": (
@@ -2666,9 +3339,21 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "which single-run --aa flags at alpha."
                         ),
                     },
-                    "interval_method": {"const": "wilson"},
-                    "interval_level": {"const": 0.95},
-                    "flagged_resamples": {"type": "integer", "minimum": 0},
+                    "interval_method": {
+                        "const": "wilson",
+                        "description": "The method behind each comparison's ci_low and ci_high.",
+                    },
+                    "interval_level": {
+                        "const": 0.95,
+                        "description": "The level of each comparison's ci_low and ci_high.",
+                    },
+                    "flagged_resamples": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": (
+                            "Number of resamples in which single-run --aa would flag any variant."
+                        ),
+                    },
                     "flagged_resample_rate": {
                         "type": "number",
                         "minimum": 0,
@@ -2682,9 +3367,13 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "type": "array",
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/AaResamplingComparison"},
+                        "description": "One row per treatment.",
                     },
-                    "passed": {"type": "boolean"},
-                    "reason": {"type": "string"},
+                    "passed": {
+                        "type": "boolean",
+                        "description": "False when any comparison's calibration is 'inflated'.",
+                    },
+                    "reason": {"type": "string", "description": "The result in words."},
                 },
                 "required": [
                     "resamples",
@@ -2710,12 +3399,37 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "p-value <= alpha) and the distribution of its p-values."
                 ),
                 "properties": {
-                    "treatment": {"type": "string"},
-                    "control": {"type": "string"},
-                    "false_positives": {"type": "integer", "minimum": 0},
-                    "false_positive_rate": {"type": "number", "minimum": 0, "maximum": 1},
-                    "ci_low": {"type": "number", "minimum": 0, "maximum": 1},
-                    "ci_high": {"type": "number", "minimum": 0, "maximum": 1},
+                    "treatment": {"type": "string", "description": "Name of the treatment arm."},
+                    "control": {"type": "string", "description": "Name of the control arm."},
+                    "false_positives": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Number of resamples with p-value <= alpha.",
+                    },
+                    "false_positive_rate": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "false_positives / resamples; near alpha for a calibrated test."
+                        ),
+                    },
+                    "ci_low": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "Lower bound of the 95% Wilson interval for false_positive_rate."
+                        ),
+                    },
+                    "ci_high": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "Upper bound of the 95% Wilson interval for false_positive_rate."
+                        ),
+                    },
                     "inflation_p_value": {
                         "type": "number",
                         "minimum": 0,
@@ -2739,8 +3453,18 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "items": {
                             "type": "object",
                             "properties": {
-                                "quantile": {"type": "number"},
-                                "p_value": {"type": "number", "minimum": 0, "maximum": 1},
+                                "quantile": {
+                                    "type": "number",
+                                    "description": "The quantile level.",
+                                },
+                                "p_value": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1,
+                                    "description": (
+                                        "The resampled p-values' value at that quantile."
+                                    ),
+                                },
                             },
                             "required": ["quantile", "p_value"],
                             "additionalProperties": False,
@@ -2759,7 +3483,15 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "sorted p-values, with tied p-values at their mid-rank."
                         ),
                     },
-                    "ks_p_value": {"type": "number", "minimum": 0, "maximum": 1},
+                    "ks_p_value": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "Approximate p-value of ks_statistic; below 0.01 sets "
+                            "p_values_too_small."
+                        ),
+                    },
                     "p_values_too_small": {
                         "type": "boolean",
                         "description": (
@@ -2796,20 +3528,46 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "when 'srm.p_value' < 0.001 / S for S strata."
                 ),
                 "properties": {
-                    "name": {"type": "string", "minLength": 1},
-                    "weight": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
-                    "visitors": {"type": "integer", "minimum": 1},
-                    "srm": {"$ref": "#/$defs/SrmResult"},
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "The stratum's name.",
+                    },
+                    "weight": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "The stratum's share of all visitors, its weight in stratified.overall."
+                        ),
+                    },
+                    "visitors": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Visitors in the stratum across all arms.",
+                    },
+                    "srm": {
+                        "$ref": "#/$defs/SrmResult",
+                        "description": "The SRM check within the stratum.",
+                    },
                     "comparisons": {
                         "type": "array",
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/ComparisonResult"},
+                        "description": (
+                            "One comparison per treatment on the stratum's data alone, corrected "
+                            "across treatments but not across strata."
+                        ),
                     },
                     "bayesian_arms": _nullable(
                         {
                             "type": "array",
                             "minItems": 2,
                             "items": {"$ref": "#/$defs/BayesianArmSummary"},
+                            "description": (
+                                "Bayesian only: every arm's chance of being best in the stratum; "
+                                "null otherwise."
+                            ),
                         }
                     ),
                 },
@@ -2829,27 +3587,102 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "Pairwise difference-in-lifts contrast (lift_b - lift_a) between two strata."
                 ),
                 "properties": {
-                    "stratum_a": {"type": "string", "minLength": 1},
-                    "stratum_b": {"type": "string", "minLength": 1},
-                    "lift_a": {"type": "number"},
-                    "lift_b": {"type": "number"},
-                    "contrast": {"type": "number"},
-                    "se": {"type": ["number", "null"], "minimum": 0},
-                    "p_value": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-                    "raw_p_value": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-                    "test_statistic": {"type": ["number", "null"]},
-                    "degrees_of_freedom": {"type": ["number", "null"], "exclusiveMinimum": 0},
-                    "e_value": {"type": ["number", "null"], "minimum": 0},
-                    "e_threshold": {"type": ["number", "null"], "minimum": 0},
-                    "significant": {"type": ["boolean", "null"]},
+                    "stratum_a": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Name of the first stratum.",
+                    },
+                    "stratum_b": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Name of the second stratum.",
+                    },
+                    "lift_a": {
+                        "type": "number",
+                        "description": "Observed absolute lift in stratum_a, in metric units.",
+                    },
+                    "lift_b": {
+                        "type": "number",
+                        "description": "Observed absolute lift in stratum_b, in metric units.",
+                    },
+                    "contrast": {"type": "number", "description": "lift_b - lift_a."},
+                    "se": {
+                        "type": ["number", "null"],
+                        "minimum": 0,
+                        "description": (
+                            "Standard error of the contrast (Bayesian: its posterior standard "
+                            "deviation); null when not tested."
+                        ),
+                    },
+                    "p_value": {
+                        "type": ["number", "null"],
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "The p-value adjusted across this treatment's tested contrasts. "
+                            "Compare it with multiple_comparisons.alpha_per_comparison, not alpha. "
+                            "Null for Bayesian and when not tested."
+                        ),
+                    },
+                    "raw_p_value": {
+                        "type": ["number", "null"],
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "The p-value before adjustment (always-valid for sequential); null "
+                            "when p_value is."
+                        ),
+                    },
+                    "test_statistic": {
+                        "type": ["number", "null"],
+                        "description": "Fixed only: the z statistic, or Welch t for arpu.",
+                    },
+                    "degrees_of_freedom": {
+                        "type": ["number", "null"],
+                        "exclusiveMinimum": 0,
+                        "description": "Fixed arpu only: Welch-Satterthwaite degrees of freedom.",
+                    },
+                    "e_value": {
+                        "type": ["number", "null"],
+                        "minimum": 0,
+                        "description": "Sequential only: the contrast's mSPRT e-value.",
+                    },
+                    "e_threshold": {
+                        "type": ["number", "null"],
+                        "minimum": 0,
+                        "description": (
+                            "Sequential only: the e-value at which the correction calls the "
+                            "contrast significant."
+                        ),
+                    },
+                    "significant": {
+                        "type": ["boolean", "null"],
+                        "description": (
+                            "Whether the lifts differ: p_value <= alpha_per_comparison for fixed, "
+                            "e_value >= e_threshold for sequential. Null for Bayesian and when not "
+                            "tested."
+                        ),
+                    },
                     "probability_positive": {
                         "type": ["number", "null"],
                         "minimum": 0,
                         "maximum": 1,
                         "description": "Bayesian only: posterior P(lift_b > lift_a).",
                     },
-                    "ci_low": {"type": ["number", "null"]},
-                    "ci_high": {"type": ["number", "null"]},
+                    "ci_low": {
+                        "type": ["number", "null"],
+                        "description": (
+                            "Lower bound of the contrast's interval, in metric units, at the level "
+                            "in ci_level."
+                        ),
+                    },
+                    "ci_high": {
+                        "type": ["number", "null"],
+                        "description": (
+                            "Upper bound of the contrast's interval, in metric units, at the level "
+                            "in ci_level."
+                        ),
+                    },
                     "ci_level": _ci_level_schema(
                         "Level of ci_low/ci_high: 1 - alpha for Bayesian, otherwise corrected "
                         "across this treatment's tested contrasts as well as across treatments."
@@ -2904,9 +3737,13 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "pairwise interaction contrasts for one treatment arm."
                 ),
                 "properties": {
-                    "treatment": {"type": "string"},
-                    "control": {"type": "string"},
-                    "metric": {"type": "string", "enum": ["conversion_rate", "arpu", "ratio"]},
+                    "treatment": {"type": "string", "description": "Name of the treatment arm."},
+                    "control": {"type": "string", "description": "Name of the control arm."},
+                    "metric": {
+                        "type": "string",
+                        "enum": ["conversion_rate", "arpu", "ratio"],
+                        "description": "The primary metric.",
+                    },
                     "omnibus_q": {
                         "type": ["number", "null"],
                         "minimum": 0,
@@ -2921,12 +3758,27 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "minimum": 1,
                         "description": "Testable strata minus 1; null when omnibus_q is null.",
                     },
-                    "omnibus_p_value": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-                    "omnibus_significant": {"type": ["boolean", "null"]},
+                    "omnibus_p_value": {
+                        "type": ["number", "null"],
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": (
+                            "Fixed only: the chi-square p-value of omnibus_q; null when omnibus_q "
+                            "is."
+                        ),
+                    },
+                    "omnibus_significant": {
+                        "type": ["boolean", "null"],
+                        "description": (
+                            "Fixed only: omnibus_p_value <= "
+                            "multiple_comparisons.alpha_per_comparison; null when omnibus_q is."
+                        ),
+                    },
                     "contrasts": {
                         "type": "array",
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/InteractionContrast"},
+                        "description": "One contrast per pair of strata.",
                     },
                     "omnibus_excluded_strata": {
                         "type": "array",
@@ -2972,16 +3824,22 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "type": "array",
                         "minItems": 2,
                         "items": {"$ref": "#/$defs/StratumResult"},
+                        "description": "One entry per stratum.",
                     },
                     "overall": {
                         "type": "array",
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/ComparisonResult"},
+                        "description": (
+                            "One stratum-weighted comparison per treatment. The top-level "
+                            "comparisons pool the strata without weights."
+                        ),
                     },
                     "interactions": {
                         "type": "array",
                         "minItems": 1,
                         "items": {"$ref": "#/$defs/InteractionResult"},
+                        "description": "One heterogeneity test per treatment.",
                     },
                     "regression_test_level": {
                         "type": "number",
@@ -3001,8 +3859,14 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "items": {
                             "type": "object",
                             "properties": {
-                                "stratum": {"type": "string"},
-                                "treatment": {"type": "string"},
+                                "stratum": {
+                                    "type": "string",
+                                    "description": "The stratum that regressed.",
+                                },
+                                "treatment": {
+                                    "type": "string",
+                                    "description": "The treatment that regressed in it.",
+                                },
                             },
                             "required": ["stratum", "treatment"],
                             "additionalProperties": False,
@@ -3013,9 +3877,19 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "type": "array",
                             "minItems": 2,
                             "items": {"$ref": "#/$defs/BayesianArmSummary"},
+                            "description": (
+                                "Bayesian only: every arm's stratum-weighted chance of being best; "
+                                "null otherwise."
+                            ),
                         }
                     ),
-                    "risk_flags": deepcopy(_RISK_FLAGS),
+                    "risk_flags": {
+                        **deepcopy(_RISK_FLAGS),
+                        "description": (
+                            "Flags the stratified analysis raised, also in the top-level "
+                            "risk_flags."
+                        ),
+                    },
                 },
                 "required": [
                     "strata",
@@ -3030,22 +3904,50 @@ def build_analyze_output_schema() -> dict[str, Any]:
             },
         },
         "properties": {
-            "schema_version": {"type": "string", "const": SCHEMA_VERSION},
-            "experiment_name": {"type": "string"},
+            "schema_version": {
+                "type": "string",
+                "const": SCHEMA_VERSION,
+                "description": "Version of this output contract.",
+            },
+            "experiment_name": {
+                "type": "string",
+                "description": "The experiment's name, as given or a default.",
+            },
             "method": {
                 "type": "string",
                 "enum": ["bayesian", "sequential", "fixed", "group-sequential"],
+                "description": "The statistical method, which decides what each number means.",
             },
-            "analysis_settings": {"$ref": "#/$defs/AnalysisSettings"},
-            "control_variant": {"type": "string"},
+            "analysis_settings": {
+                "$ref": "#/$defs/AnalysisSettings",
+                "description": "The settings the run used and how it read the input.",
+            },
+            "control_variant": {"type": "string", "description": "Name of the control arm."},
             "comparisons": {
                 "type": "array",
                 "minItems": 1,
                 "items": {"$ref": "#/$defs/ComparisonResult"},
+                "description": (
+                    "One comparison per treatment on the primary metric. Pooled over the strata "
+                    "when stratified."
+                ),
             },
-            "guardrails_passed": {"type": "boolean"},
-            "guardrails": {"type": "array", "items": {"$ref": "#/$defs/GuardrailResult"}},
-            "srm": {"$ref": "#/$defs/SrmResult"},
+            "guardrails_passed": {
+                "type": "boolean",
+                "description": "Whether every guardrail passed; true when there are none.",
+            },
+            "guardrails": {
+                "type": "array",
+                "items": {"$ref": "#/$defs/GuardrailResult"},
+                "description": (
+                    "One entry per threshold guardrail, and one per treatment for each statistical "
+                    "guardrail."
+                ),
+            },
+            "srm": {
+                "$ref": "#/$defs/SrmResult",
+                "description": "The sample ratio mismatch check on all visitors.",
+            },
             "risk_flags": {
                 **deepcopy(_RISK_FLAGS),
                 "description": (
@@ -3061,20 +3963,40 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "with --aa) also fail --aa."
                 ),
             },
-            "recommendation": _nullable({"$ref": "#/$defs/Recommendation"}),
+            "recommendation": _nullable(
+                {
+                    "$ref": "#/$defs/Recommendation",
+                    "description": (
+                        "The recommended action; null unless it was asked for with --recommend or "
+                        "decision_policy."
+                    ),
+                }
+            ),
             "bayesian_arms": _nullable(
                 {
                     "type": "array",
                     "minItems": 2,
                     "items": {"$ref": "#/$defs/BayesianArmSummary"},
+                    "description": (
+                        "Bayesian only: every arm's chance of being best on the primary metric, "
+                        "control included; null otherwise."
+                    ),
                 }
             ),
             "secondary_metrics": {
                 "type": "array",
                 "items": {"$ref": "#/$defs/SecondaryMetricResult"},
+                "description": "One entry per secondary metric; empty when there are none.",
             },
-            "aa_check": _nullable({"$ref": "#/$defs/AaCheck"}),
-            "stratified": _nullable({"$ref": "#/$defs/StratifiedResult"}),
+            "aa_check": _nullable(
+                {"$ref": "#/$defs/AaCheck", "description": "The A/A validation; null without --aa."}
+            ),
+            "stratified": _nullable(
+                {
+                    "$ref": "#/$defs/StratifiedResult",
+                    "description": "The stratified analysis; null without strata.",
+                }
+            ),
         },
         "required": [
             "schema_version",

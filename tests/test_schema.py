@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import unittest
+from collections.abc import Iterator
 from typing import Any
 
 import click
@@ -738,6 +739,35 @@ class SchemaValidationAgainstRealPayloadsTests(unittest.TestCase):
                 {**dur_req, "cuped_r_squared": 1.0}, self.schemas["duration-input"]
             )
         )
+
+
+def _properties(node: Any, path: str = "") -> Iterator[tuple[str, dict[str, Any]]]:
+    """Every property a schema declares, at any depth, with its path."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _properties(item, path)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key in {"properties", "$defs"}:
+                for name, sub in value.items():
+                    if key == "properties":
+                        yield f"{path}.{name}", sub
+                    yield from _properties(sub, f"{path}.{name}")
+            else:
+                yield from _properties(value, path)
+
+
+class SchemaDescriptionTests(unittest.TestCase):
+    def test_every_analyze_output_property_has_a_description(self):
+        properties = list(_properties(get_schema("analyze-output")))
+        self.assertIn(".ComparisonResult.non_inferiority.margin", dict(properties))
+        # A nullable object keeps its description inside its anyOf branch.
+        missing = [
+            path
+            for path, sub in properties
+            if not any(s.get("description") for s in [sub, *sub.get("anyOf", [])])
+        ]
+        self.assertEqual(missing, [], "add a description to each in abwise/schemas.py")
 
 
 class SchemaModelSyncTests(unittest.TestCase):
