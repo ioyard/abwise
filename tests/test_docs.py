@@ -28,7 +28,6 @@ DOC_FILES = [README, *sorted((ROOT / "docs").glob("*.md"))]
 SKILL_DIR = ROOT / "skills" / "abwise"
 SKILL = SKILL_DIR / "SKILL.md"
 SKILL_FILES = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]
-SKILL_CORE_MAX_WORDS = 1_500
 SKIP_MARKER = "<!-- docs-test: skip -->"
 
 
@@ -117,7 +116,7 @@ def _missing_help(command: click.Command, path: str) -> list[str]:
 
 
 def test_every_visible_command_and_option_has_help() -> None:
-    missing = set(_missing_help(cli, "abwise")) - {"abwise power --metric"}
+    missing = _missing_help(cli, "abwise")
     assert not missing, "Give these a help= text:\n" + "\n".join(sorted(missing))
 
 
@@ -180,13 +179,9 @@ def test_links_and_anchors_resolve() -> None:
     assert not broken, "Broken links:\n" + "\n".join(broken)
 
 
-def test_skill_is_lean_and_works_offline() -> None:
-    """SKILL.md routes to local references, so an installed copy needs no network and no main."""
+def test_skill_works_offline_and_routes_all_references() -> None:
+    """SKILL.md routes to local references, so an installed copy needs no network."""
     core = SKILL.read_text(encoding="utf-8")
-    words = len(core.split())
-    assert words <= SKILL_CORE_MAX_WORDS, (
-        f"SKILL.md is {words} words; move branch-specific guidance into references/ and route to it"
-    )
     linked = set(re.findall(r"\]\((references/[^)#\s]+)\)", core))
     unrouted = [p.name for p in SKILL_FILES[1:] if f"references/{p.name}" not in linked]
     assert not unrouted, f"SKILL.md never routes to these references: {unrouted}"

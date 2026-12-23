@@ -1765,8 +1765,9 @@ def _repeated_rows_help(stratified: bool) -> str:
     return (
         "If these are per-day or per-segment rows, do not sum them. A user seen on two days "
         "would count twice. Re-query distinct users per variant over the whole test, "
-        f"cumulative up to this look (see docs/sql.md){stratum}. If the file holds several "
-        "experiments, filter it to one."
+        "cumulative up to this look "
+        f"(see https://github.com/ioyard/docs/blob/main/abwise/sql.md){stratum}. If the file "
+        "holds several experiments, filter it to one."
     )
 
 

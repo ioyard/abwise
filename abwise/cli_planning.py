@@ -875,6 +875,7 @@ Examples:
     type=click.Choice(["conversion_rate", "arpu"]),
     default="conversion_rate",
     show_default=True,
+    help="Primary metric to plan for.",
 )
 @click.option(
     "--method",

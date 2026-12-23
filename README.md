@@ -113,8 +113,8 @@ Install the [`skills/abwise/`](https://github.com/ioyard/abwise/tree/main/skills
 # Claude Code: .claude/skills/abwise (or ~/.claude/skills/abwise)
 # Codex / Cursor: .agents/skills/abwise (or ~/.agents/skills/abwise)
 dest=.claude/skills/abwise
-for f in SKILL.md references/did.md references/flag-combinations.md references/inputs.md \
-  references/metrics-and-cuped.md references/planning.md references/srm-and-data-quality.md \
+for f in SKILL.md references/did.md references/metrics-and-cuped.md \
+  references/planning.md references/srm-and-data-quality.md \
   references/state-and-peeking.md; do
   curl -fsSL --create-dirs -o "$dest/$f" \
     "https://raw.githubusercontent.com/ioyard/abwise/main/skills/abwise/$f"
