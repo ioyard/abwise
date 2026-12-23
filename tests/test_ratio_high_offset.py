@@ -23,6 +23,7 @@ from scipy import stats as scipy_stats
 
 from abwise.connectors import build_payload_from_rows
 from abwise.engine import analyze, parse_payload
+from abwise.stats import row_ratio_centred_sums
 
 EPS = float(np.finfo(float).eps)
 ARM_NAMES = ("control", "treatment")
@@ -285,6 +286,80 @@ def test_one_price_in_both_arms_is_not_a_difference() -> None:
     comp = _run(_rows(arms), "fixed")["comparisons"][0]
     assert comp["p_value"] == pytest.approx(1.0)
     assert comp["significant"] is False
+
+
+@pytest.mark.parametrize("method", ("fixed", "sequential", "bayesian"))
+def test_a_tie_with_a_remnant_of_variance_is_not_a_difference(method: str) -> None:
+    # An A/A test at one price stored as float32. The ratios tie to within rounding, and the
+    # residual variance of these sums rounds to a remnant far below the truth: p was 1e-16.
+    # Given as sums, so no BLAS dot product (whose rounding varies by thread count) is involved.
+    fields = (
+        "numerator_sum",
+        "numerator_sum_squares",
+        "denominator_sum",
+        "denominator_sum_squares",
+        "numerator_denominator_sum",
+    )
+    sums = {
+        "control": (
+            9998671.07649231,
+            249876483.50176573,
+            1000868.0,
+            2503770.0,
+            25012661.655593872,
+        ),
+        "treatment": (
+            9984954.807525635,
+            249207723.1378034,
+            999495.0,
+            2497069.0,
+            24945718.670906067,
+        ),
+    }
+
+    def variants(copies: int) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": name,
+                "is_control": name == "control",
+                "visitors": copies * 500_000,
+                **{f: copies * v for f, v in zip(fields, values, strict=True)},
+            }
+            for name, values in sums.items()
+        ]
+
+    payload = {
+        "experiment_name": "one-price",
+        "primary_metric": "ratio",
+        "method": method,
+        "variants": variants(2),
+        "strata": [{"name": name, "variants": variants(1)} for name in ("web", "app")],
+    }
+    result = analyze(parse_payload(payload))
+    assert result.stratified is not None
+    comps = [*result.comparisons, *result.stratified.overall]
+    comps += [c for stratum in result.stratified.strata for c in stratum.comparisons]
+    assert len(comps) == 4
+    for comp in comps:
+        if method == "bayesian":
+            assert comp.probability_beats_control is not None
+            assert 0.05 < comp.probability_beats_control < 0.95
+        else:
+            assert comp.p_value is not None
+            assert comp.p_value > 0.5
+
+
+def test_centred_sums_of_a_few_distinct_values_do_not_drift() -> None:
+    # Whole items at one price. A BLAS dot product was off by hundreds of ulps here, and by a
+    # different amount per thread count, which hid the variance the sums are combined into.
+    n, twos = 10**6, 300_001
+    den = np.ones(n)
+    den[np.random.default_rng(0).permutation(n)[:twos]] = 2.0
+    s_yy, s_xx, s_xy = row_ratio_centred_sums(9.95 * den, den)
+    step = Fraction(9.95 * 2.0) - Fraction(9.95)
+    spread = Fraction(twos * (n - twos), n)
+    for value, exact in ((s_yy, step**2 * spread), (s_xx, spread), (s_xy, step * spread)):
+        assert value == pytest.approx(float(exact), rel=16 * EPS)
 
 
 def test_sums_added_in_row_order_at_large_n_are_rejected() -> None:

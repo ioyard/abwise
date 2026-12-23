@@ -59,6 +59,7 @@ from .stats import (
     has_few_clusters,
     normal_two_sided_p,
     ratio_centred_sums,
+    ratio_spread_rounding,
 )
 
 
@@ -87,10 +88,11 @@ def _combined_stratified_ratio_mean_and_var(
         R_strat = X_bar_strat / D_bar_strat
         Var(R_strat) = (1 / D_bar_strat^2) * sum_s (w_s^2 / n_s) *
                        max(s^2_{X,s} - 2 R_strat s_{XD,s} + R_strat^2 s^2_{D,s}, 0)
+    A positive spread is raised to its own rounding error, as in ``ratio_arm_mean_and_var``.
     """
     x_bar_strat = 0.0
     d_bar_strat = 0.0
-    stratum_covs: list[tuple[float, int, float, float, float]] = []
+    stratum_covs: list[tuple[float, VariantInput, float, float, float]] = []
     for w_s, v in zip(weights, arm_by_stratum, strict=True):
         n = v.visitors
         num_sum = float(v.numerator_sum or 0.0)
@@ -98,15 +100,18 @@ def _combined_stratified_ratio_mean_and_var(
         x_bar_strat += w_s * (num_sum / n)
         d_bar_strat += w_s * (den_sum / n)
         if n <= 1:
-            stratum_covs.append((w_s, n, 0.0, 0.0, 0.0))
+            stratum_covs.append((w_s, v, 0.0, 0.0, 0.0))
         else:
             s_yy, s_xx, s_xy = ratio_centred_sums(v, label=f"Variant '{v.name}'")
             dof = n - 1
-            stratum_covs.append((w_s, n, s_yy / dof, s_xx / dof, s_xy / dof))
+            stratum_covs.append((w_s, v, s_yy / dof, s_xx / dof, s_xy / dof))
     r_strat = x_bar_strat / d_bar_strat
     var_strat = 0.0
-    for w_s, n, s2_x, s2_d, s_xd in stratum_covs:
+    for w_s, v, s2_x, s2_d, s_xd in stratum_covs:
+        n = v.visitors
         spread = max(s2_x - 2.0 * r_strat * s_xd + (r_strat * r_strat) * s2_d, 0.0)
+        if spread > 0.0:
+            spread = max(spread, ratio_spread_rounding(v, r_strat) / (n - 1))
         var_strat += ((spread / d_bar_strat) / d_bar_strat) * ((w_s * w_s) / n)
     return float(r_strat), float(max(var_strat, 0.0))
 

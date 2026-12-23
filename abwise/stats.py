@@ -300,9 +300,16 @@ def has_few_clusters(variants: list[VariantInput]) -> bool:
 
 
 def ratio_arm_mean_and_var(v: VariantInput, *, label: str) -> tuple[float, float]:
-    """A ratio arm's estimate and Delta-method variance, exact from raw rows when centred."""
+    """A ratio arm's estimate and Delta-method variance, exact from raw rows when centred.
+
+    A positive variance is raised to its own rounding error. Arms whose ratios tie pass
+    :func:`check_ratio_precision` with an unresolved variance, and a remnant of it far below the
+    truth made an A/A test significant. Exactly zero stays zero, which every method reads as no
+    evidence when the ratios tie.
+    """
     num_sum, _, den_sum, _, _ = _ratio_sums(v)
-    return _ratio_delta(v.visitors, num_sum, den_sum, *ratio_centred_sums(v, label=label))
+    ratio, var = _ratio_delta(v.visitors, num_sum, den_sum, *ratio_centred_sums(v, label=label))
+    return ratio, max(var, _hidden_ratio_variance(v)[1]) if var > 0.0 else 0.0
 
 
 def normal_sf(z: float) -> float:
@@ -912,48 +919,64 @@ def check_arpu_precision(control: VariantInput, treatment: VariantInput, label: 
     )
 
 
+def _ratio_rounding(v: VariantInput) -> tuple[float, float, float]:
+    """Rounding error of a ratio arm's centred ``(s_yy, s_xx, s_xy)``.
+
+    Each raw sum of squares is uncertain by about ``sqrt(n)`` ulps for ``n`` values added one at
+    a time (a SQL ``SUM``), the spread of ``n`` independent roundings. The worst case of
+    :func:`_centred_sums`, ``2n`` ulps, would reject exact sums over a billion users. Digits
+    dropped on export are not covered. Row-level arms were centred exactly and added pairwise
+    here, so only a few ulps of their centred sums are uncertain at any ``n``.
+    """
+    n = v.visitors
+    if v.ratio_centred_sums is not None:
+        s_yy, s_xx, _ = v.ratio_centred_sums
+        err_y, err_x = _CONSISTENCY_ULPS * _EPS * s_yy, _CONSISTENCY_ULPS * _EPS * s_xx
+    else:
+        num_sum, num_sq, den_sum, den_sq, _ = _ratio_sums(v)
+        ulps = (math.sqrt(n) + _CONSISTENCY_ULPS) * _EPS
+        err_y = ulps * max(abs(num_sq), num_sum * (num_sum / n))
+        err_x = ulps * max(abs(den_sq), den_sum * (den_sum / n))
+    return err_y, err_x, math.sqrt(err_y) * math.sqrt(err_x)
+
+
+def ratio_spread_rounding(v: VariantInput, ratio: float) -> float:
+    """Rounding error of an arm's ``s_yy - 2 * ratio * s_xy + ratio**2 * s_xx``.
+
+    Those terms cancel when the numerator is nearly proportional to the denominator.
+    """
+    err_y, err_x, err_xy = _ratio_rounding(v)
+    return err_y + 2.0 * abs(ratio) * err_xy + ratio * ratio * err_x
+
+
 def _hidden_ratio_variance(v: VariantInput) -> tuple[float, float]:
     """Delta-method variance a ratio arm's sums may hide or add through float64 rounding.
 
-    Returns ``(offset, total)``. Each raw sum of squares is uncertain by about ``sqrt(n)`` ulps
-    for ``n`` values added one at a time (a SQL ``SUM``), the spread of ``n`` independent
-    roundings. The worst case of :func:`_centred_sums`, ``2n`` ulps, would reject exact sums over
-    a billion users. Digits dropped on export are not covered. Row-level arms were centred
-    exactly and summed here, so only a few ulps of their centred sums are uncertain at any ``n``.
-
-    ``total`` carries that rounding through ``s_yy - 2 R s_xy + R^2 s_xx``, whose terms cancel
-    when the numerator is nearly proportional to the denominator. ``offset`` is the part from
-    centred sums that are themselves unresolved, where the uncertainty exceeds
-    ``_HIDDEN_SE_FRACTION`` of the sum (of ``sqrt(s_yy * s_xx)`` for the cross product): the
-    cancellation of a large offset.
+    Returns ``(offset, total)``. ``total`` is the variance of :func:`ratio_spread_rounding`.
+    ``offset`` is the part from centred sums that are themselves unresolved, where the
+    uncertainty exceeds ``_HIDDEN_SE_FRACTION`` of the sum (of ``sqrt(s_yy * s_xx)`` for the
+    cross product): the cancellation of a large offset.
     """
     n = v.visitors
     if n <= 1:
         return 0.0, 0.0
-    num_sum, num_sq, den_sum, den_sq, _ = _ratio_sums(v)
+    num_sum, _, den_sum, _, _ = _ratio_sums(v)
     s_yy, s_xx, _ = ratio_centred_sums(v, label=f"Variant {v.name!r}")
-    if v.ratio_centred_sums is None:
-        ulps = (math.sqrt(n) + _CONSISTENCY_ULPS) * _EPS
-        err_y = ulps * max(abs(num_sq), num_sum * (num_sum / n))
-        err_x = ulps * max(abs(den_sq), den_sum * (den_sum / n))
-    else:
-        err_y, err_x = _CONSISTENCY_ULPS * _EPS * s_yy, _CONSISTENCY_ULPS * _EPS * s_xx
-    err_xy = math.sqrt(err_y) * math.sqrt(err_x)
+    err_y, err_x, err_xy = _ratio_rounding(v)
     ratio = abs(num_sum / den_sum)
 
     def unresolved(err: float, centred: float) -> float:
         return err if err > _HIDDEN_SE_FRACTION * centred else 0.0
 
-    def variance(yy: float, xy: float, xx: float) -> float:
-        spread = yy + 2.0 * ratio * xy + ratio * ratio * xx
+    def variance(spread: float) -> float:
         return spread / (n - 1) / den_sum * n / den_sum
 
     offset = variance(
-        unresolved(err_y, s_yy),
-        unresolved(err_xy, math.sqrt(s_yy) * math.sqrt(s_xx)),
-        unresolved(err_x, s_xx),
+        unresolved(err_y, s_yy)
+        + 2.0 * ratio * unresolved(err_xy, math.sqrt(s_yy) * math.sqrt(s_xx))
+        + ratio * ratio * unresolved(err_x, s_xx)
     )
-    return offset, variance(err_y, err_xy, err_x)
+    return offset, variance(ratio_spread_rounding(v, ratio))
 
 
 def check_ratio_precision(control: VariantInput, treatment: VariantInput, label: str) -> None:
@@ -967,13 +990,19 @@ def check_ratio_precision(control: VariantInput, treatment: VariantInput, label:
     :func:`check_arpu_precision`, reject when the variance rounding may hide or add would move
     the standard error by more than ``_HIDDEN_SE_FRACTION`` of the larger of that standard error
     and the difference. Exactly proportional arms (every order at one price) pass: at different
-    prices the difference dwarfs the rounding, and at the same price the ratios are equal up to
-    rounding, which no variance could make significant.
+    prices the difference dwarfs the rounding, and at the same price the ratios tie up to
+    rounding. A tie is no evidence of a difference as long as its variance is not understated,
+    which the floor in :func:`ratio_arm_mean_and_var` ensures.
     """
     c_offset, c_total = _hidden_ratio_variance(control)
     t_offset, t_total = _hidden_ratio_variance(treatment)
-    c_ratio, c_var = ratio_arm_mean_and_var(control, label=f"Variant {control.name!r}")
-    t_ratio, t_var = ratio_arm_mean_and_var(treatment, label=f"Variant {treatment.name!r}")
+
+    def measured(v: VariantInput) -> tuple[float, float]:
+        num_sum, _, den_sum, _, _ = _ratio_sums(v)
+        centred = ratio_centred_sums(v, label=f"Variant {v.name!r}")
+        return _ratio_delta(v.visitors, num_sum, den_sum, *centred)
+
+    (c_ratio, c_var), (t_ratio, t_var) = measured(control), measured(treatment)
     diff = abs(t_ratio - c_ratio)
     se = math.sqrt(c_var + t_var)
 
@@ -1003,7 +1032,8 @@ def check_ratio_precision(control: VariantInput, treatment: VariantInput, label:
             f"{control.name} vs {treatment.name}. In the row-level data, subtract the same "
             f"multiple of the denominator from every numerator in every arm (for example "
             f"{c_ratio:.6g} times the denominator) and analyze the remainder. The absolute lift "
-            "and its standard error do not change; the relative lift does."
+            "and its standard error do not change, but relative lifts, margins and thresholds "
+            "lose their meaning, and a sequential test needs an explicit --sequential-tau."
         )
 
 
@@ -1351,12 +1381,16 @@ def row_centred_ss(values: np.ndarray, what: str = "Outcome values") -> float:
 def row_ratio_centred_sums(
     num: np.ndarray, den: np.ndarray, what: str = "Ratio"
 ) -> tuple[float, float, float]:
-    """Centred ``(s_yy, s_xx, s_xy)`` of raw numerators and denominators, exact on an offset."""
+    """Centred ``(s_yy, s_xx, s_xy)`` of raw numerators and denominators, exact on an offset.
+
+    Added with ``np.sum``, which is pairwise: a BLAS dot product of a few distinct values (whole
+    items at one price) drifts by thousands of ulps, and by a different amount per thread count.
+    """
     _, yc = _centre_values(num)
     _, xc = _centre_values(den)
     _check_row_spread(yc, f"{what} numerators")
     _check_row_spread(xc, f"{what} denominators")
-    return float(yc @ yc), float(xc @ xc), float(yc @ xc)
+    return float(np.sum(yc * yc)), float(np.sum(xc * xc)), float(np.sum(yc * xc))
 
 
 def _centre_rows(
