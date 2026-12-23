@@ -34,6 +34,8 @@ The dbt model follows the rules in [Reference SQL](sql.md): deduplicate exposure
 
 Each daily run must aggregate **cumulative data since experiment start** (not single-day deltas) so sequential mSPRT guarantees hold.
 
+To stay short, this example uses an open-ended outcome window: every order after exposure counts. For daily looks, and above all for a metric whose outcomes arrive late, give each unit a fixed window and count it only once that window has closed ([Choosing the outcome window](sql.md#choosing-the-outcome-window)).
+
 ```sql
 -- models/marts/exp_checkout_daily_summary.sql
 {{

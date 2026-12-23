@@ -66,7 +66,65 @@ ORDER BY
 
 Without an `is_control` column, `abwise` treats the first row as control. The `ORDER BY` places `'control'` first; if your control arm has another name, either adjust the `ORDER BY` or append a last column `CASE WHEN name = 'baseline' THEN 1 ELSE 0 END AS is_control`. A SQL boolean works too: `abwise` reads `psql`'s and Redshift's `t`/`f` like `true`/`false`. Keep the column free of `NULL`, which is an error.
 
-The outcome window here is open-ended: every order after a unit's first exposure counts. For a fixed analysis window, add `AND o.ordered_at < <experiment_end>` (or a per-unit window such as 7 days after exposure; interval syntax differs between warehouses) to the `LEFT JOIN ... ON` condition, never to `WHERE`. An order whose `revenue` is `NULL` still counts as a conversion and adds `0` revenue; filter such orders in the `ON` condition if they are not real purchases.
+The outcome window here is open-ended: every order after a unit's first exposure counts. To stop counting at a fixed date, add `AND o.ordered_at < <experiment_end>` to the `LEFT JOIN ... ON` condition, never to `WHERE`. If you look more than once, or orders arrive days after exposure, use a [fixed window per unit](#choosing-the-outcome-window) instead. An order whose `revenue` is `NULL` still counts as a conversion and adds `0` revenue; filter such orders in the `ON` condition if they are not real purchases.
+
+### Choosing the outcome window
+
+The outcome window decides which orders count for each unit. Choose it before the first look and keep it for the whole test. abwise sees only the totals, so it may not notice a window that changed.
+
+| Situation | Window |
+|---|---|
+| You read the test once, at the planned end, and outcomes arrive soon after exposure | Open-ended, or cut at the experiment's end |
+| You look repeatedly (`--state`) | A fixed window per unit, counting only units whose window has closed |
+| Outcomes arrive late, or the treatment may change when they arrive | The same, with a window long enough to cover the delay seen in past data |
+
+For a fixed window per unit, replace `unit_metrics` in the query above with this:
+
+```sql
+unit_metrics AS (
+    -- <window>:   the time each unit is given to convert, e.g. INTERVAL '14 days'
+    -- <data_end>: the time up to which orders are complete, e.g. TIMESTAMP '2026-03-01'
+    SELECT
+        u.user_id,
+        u.variant,
+        CASE WHEN COUNT(o.user_id) > 0 THEN 1 ELSE 0 END AS converted,
+        COALESCE(SUM(o.revenue), 0.0) AS unit_revenue
+    FROM clean_units u
+    LEFT JOIN orders o
+        ON o.user_id = u.user_id
+        AND o.ordered_at >= u.first_exposed_at
+        AND o.ordered_at < u.first_exposed_at + <window>
+    -- Keep only units whose window closed before the data ends.
+    WHERE u.first_exposed_at < <data_end> - <window>
+    GROUP BY u.user_id, u.variant
+),
+```
+
+Interval syntax differs between warehouses. abwise does not model censoring. Leave out a unit whose window is still open; do not count it as a non-converter.
+
+**Repeated looks.** With an open-ended window, a unit's value can still change after a look has counted it. Each look then estimates a different quantity, and the [running interval](methods.md#sequential-looks---state) across looks is not an interval for any one of them. With a fixed window, a counted unit's value is final, unless [refunds rewrite it](#common-traps). Later looks only add units, so the counts pass the `--state` checks.
+
+**Late outcomes.** A treatment that only makes people convert sooner can look like a large win. In this example, 60,000 users per arm enter evenly over 14 days, and 10% of each arm eventually converts. The delay is exponential, with a mean of 5 days in control and 2.5 days in treatment. The counts are the expected ones, analysed with `--method fixed --primary-metric conversion_rate`:
+
+| Window | Read on day | Users per arm | Control | Treatment | Relative lift | p |
+|---|---|---|---|---|---|---|
+| Open-ended | 14 | 60,000 | 6.64% | 8.22% | +23.8% | 1e-25 |
+| Open-ended | 21 | 60,000 | 9.17% | 9.89% | +7.9% | 2e-05 |
+| 7 days | 14 | 30,000 | 7.54% | 9.39% | +24.6% | 3e-16 |
+| 7 days | 21 | 60,000 | 7.54% | 9.39% | +24.6% | 7e-31 |
+| 14 days | 28 | 60,000 | 9.39% | 9.96% | +6.1% | 0.0008 |
+| 28 days | 42 | 60,000 | 9.96% | 10.00% | +0.4% | 0.83 |
+
+The 7-day window gives the same lift on both read dates, while the open-ended lift falls. But that window still measures "sooner", not "more". Only a window that covers nearly all of the delay shows that the treatment brings no extra conversions. Choose it from past users who were observed for much longer than the window you are considering. If you cannot wait that long, report a short window as what it is: conversion within 7 days.
+
+A fixed window has four consequences:
+
+- **`visitors` counts only units whose window has closed**, so the SRM check covers only those. To catch an assignment problem sooner, run [`abwise srm`](methods.md#standalone-srm-check) on all exposed units.
+- **The final read comes one window after enrolment ends.** `abwise duration` [does not add this wait](duration.md#outcome-windows).
+- **The baseline for `abwise duration` must use the same window.** A 7-day conversion rate is lower than the eventual one, so the same relative lift needs more users.
+- **You give up some data.** On the same day, an open-ended read counts every unit and order that the fixed window leaves out. If the lift is the same at every delay, the open-ended read usually has more power on that day.
+
+Further reading: Spotify Engineering (2023), "Bringing sequential testing to experiments with longitudinal data (part 1): the peeking problem 2.0".
 
 ### Cohorts for a novelty check
 
