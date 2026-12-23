@@ -4707,6 +4707,15 @@ def build_duration_input_schema() -> dict[str, Any]:
                 "default": 60,
                 "description": "Maximum search horizon in days, at most 36500 (bayesian method only).",
             },
+            "primary_direction": {
+                "type": "string",
+                "enum": ["increase", "decrease"],
+                "default": "increase",
+                "description": (
+                    "Which way the metric improves (bayesian method only). 'decrease' plans to "
+                    "ship a drop, so the MDE must be negative."
+                ),
+            },
         },
         "additionalProperties": False,
     }
@@ -4718,7 +4727,7 @@ _PLANNING_CONFIG_SOURCE = {
     "type": ["string", "null"],
     "description": (
         "Absolute path of the pyproject.toml whose [tool.abwise] table was loaded (it can set "
-        "method and cuped_r_squared), or null when none was found or --no-config was given."
+        "method, cuped_r_squared and, for a Bayesian duration plan, primary_direction), or null when none was found or --no-config was given."
     ),
 }
 
@@ -4727,7 +4736,8 @@ _PLANNING_CONFIG_UNUSED = {
     "items": {"enum": ["alpha", "expected_split"]},
     "description": (
         "Keys set in [tool.abwise] whose value would change this plan but which the plan did "
-        "not apply (duration and power read only method and cuped_r_squared; pass the flag to "
+        "not apply (duration and power read method and cuped_r_squared, and a Bayesian duration "
+        "plan reads primary_direction; pass the flag to "
         "use alpha or expected_split). Empty when none, or when no config was loaded."
     ),
 }
@@ -4828,6 +4838,13 @@ def build_duration_output_schema() -> dict[str, Any]:
                         "description": (
                             "Expected CUPED variance-reduction R^2 used to scale variance by "
                             "(1 - R^2); omitted when 0."
+                        ),
+                    },
+                    "primary_direction": {
+                        "const": "decrease",
+                        "description": (
+                            "A Bayesian plan to ship a drop, for a metric where lower is better; "
+                            "omitted when higher is better."
                         ),
                     },
                 },

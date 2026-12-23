@@ -1747,6 +1747,9 @@ def _recommend(
 
     if inp.method == "bayesian":
         assert inp.decision_policy.thresholds is not None
+        plan_command = "abwise duration --method bayesian"
+        if inp.lower_is_better:
+            plan_command += " --primary-direction decrease"
         prob_threshold = inp.decision_policy.thresholds.bayes_prob_beats_control
         loss_threshold = expected_loss_cutoff(inp, control_arm)
         # An arm whose posterior mean has no expected value (2 ARPU visitors under the reference
@@ -1991,8 +1994,8 @@ def _recommend(
                     ),
                     evidence=DecisionEvidence("probability_beats_control", float(leading_prob)),
                     next_best_action=(
-                        "Decide once at a sample size planned in advance (abwise duration "
-                        "--method bayesian); for repeated looks use --method sequential --state."
+                        f"Decide once at a sample size planned in advance ({plan_command}); "
+                        "for repeated looks use --method sequential --state."
                     ),
                     risk_flags=risk_flags,
                 )
@@ -2012,11 +2015,9 @@ def _recommend(
             )
         # Stopping at the first look that meets the thresholds ships null changes far more
         # often than deciding once (#176), so the advice names a single planned look.
-        # A Bayesian plan refuses a negative effect (planning._reject_harmful_bayesian_mde).
-        plan = "fixed with a negative MDE" if inp.lower_is_better else "bayesian"
         next_best_action = (
-            f"Decide once at a sample size planned in advance (abwise duration --method {plan}"
-            "); for repeated looks use --method sequential --state."
+            f"Decide once at a sample size planned in advance ({plan_command}); "
+            "for repeated looks use --method sequential --state."
         )
         if pairwise_winners and not stat_winners:
             hold_rationale = (

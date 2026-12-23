@@ -204,6 +204,7 @@ _BAYESIAN_ONLY = (
     "max_relative_expected_loss",
     "assurance_target",
     "max_days",
+    "primary_direction",
 )
 _GROUP_SEQUENTIAL_ONLY = ("looks", "spending")
 # A group-sequential ratio analysis counts clusters, not members, toward --max-n-total, so a
@@ -419,6 +420,17 @@ def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
     help="Bayesian search horizon in days, from 1 to 36500. [default: 60]",
 )
 @_option(
+    BAYES,
+    "--primary-direction",
+    type=click.Choice(["increase", "decrease"]),
+    default=None,
+    help=(
+        "Which way the metric improves: 'decrease' plans to ship a drop, so the MDE is negative. "
+        "The other methods plan two-sided tests and take an MDE of either sign. "
+        "[default: increase]"
+    ),
+)
+@_option(
     IO,
     "--input",
     "input_opt",
@@ -447,7 +459,8 @@ def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
     "--no-config",
     "no_config",
     is_flag=True,
-    help="Ignore [tool.abwise] in ./pyproject.toml (its method and cuped_r_squared).",
+    help="Ignore [tool.abwise] in ./pyproject.toml (its method, cuped_r_squared and "
+    "primary_direction).",
 )
 @_option(
     IO,
@@ -484,6 +497,7 @@ def duration(
     max_relative_expected_loss: float | None,
     assurance_target: float | None,
     max_days: int | None,
+    primary_direction: str | None,
     output_path: str | None,
     input_opt: str | None,
     input_format: str | None,
@@ -542,6 +556,7 @@ def duration(
         "max_relative_expected_loss": max_relative_expected_loss,
         "assurance_target": assurance_target,
         "max_days": max_days,
+        "primary_direction": primary_direction,
     }
     if max_expected_loss is not None and max_relative_expected_loss is not None:
         raise click.UsageError(
@@ -558,6 +573,7 @@ def duration(
         "prob_threshold": 0.95,
         "assurance_target": 0.8,
         "max_days": 60,
+        "primary_direction": "increase",
         "looks": 5,
         "spending": "obrien-fleming",
     }
@@ -610,6 +626,14 @@ def duration(
             and configured_r2 is not None
         ):
             req["cuped_r_squared"] = float(configured_r2)
+        configured_direction = config.get("primary_direction")
+        if (
+            req.get("method") == "bayesian"
+            and primary_direction is None
+            and "primary_direction" not in file_keys
+            and configured_direction is not None
+        ):
+            req["primary_direction"] = configured_direction
         if baseline_sd is not None and baseline_cv is None:
             req.pop("baseline_cv", None)
         elif baseline_cv is not None and baseline_sd is None:
@@ -757,6 +781,7 @@ def duration(
                     max_relative_expected_loss=req.get("max_relative_expected_loss"),
                     assurance_target=req["assurance_target"],
                     max_days=req["max_days"],
+                    primary_direction=req["primary_direction"],
                 )
         else:
             arpu_common = {
@@ -794,6 +819,7 @@ def duration(
                     max_relative_expected_loss=req.get("max_relative_expected_loss"),
                     assurance_target=req["assurance_target"],
                     max_days=req["max_days"],
+                    primary_direction=req["primary_direction"],
                 )
         if req["method"] == "group-sequential":
             plan = group_sequential_duration(
@@ -811,7 +837,7 @@ def duration(
             flags=flags,
             config_source=config_source,
             merged_input=req,
-            keys=("method", "cuped_r_squared") if config_method else ("cuped_r_squared",),
+            keys=(*(("method",) if config_method else ()), "cuped_r_squared", "primary_direction"),
         )
         raise click.ClickException(blamed or str(exc)) from exc
     except MemoryError as exc:

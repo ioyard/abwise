@@ -13,7 +13,7 @@ import numpy as np
 
 from .bayesian import sample_mean_posterior_from_moments
 from .frequentist import noncentral_t_two_sided_power, student_t_ppf
-from .models import DEFAULT_MAX_EXPECTED_LOSS, DEFAULT_MAX_RELATIVE_EXPECTED_LOSS
+from .models import DEFAULT_MAX_EXPECTED_LOSS, DEFAULT_MAX_RELATIVE_EXPECTED_LOSS, DIRECTIONS
 from .parsing import MAX_POSTERIOR_DRAWS
 from .stats import check_alpha_floor, default_sequential_tau, normal_sf
 
@@ -527,9 +527,18 @@ def _validate_bayesian_targets(
 
 
 def _reject_harmful_bayesian_mde(
-    control: float, treatment: float, relative_mde: float | None, absolute_mde: float | None
+    control: float,
+    treatment: float,
+    relative_mde: float | None,
+    absolute_mde: float | None,
+    primary_direction: str,
 ) -> None:
-    if treatment > control:
+    if primary_direction not in DIRECTIONS:
+        raise ValueError(
+            f"primary_direction must be 'increase' or 'decrease', got {primary_direction!r}."
+        )
+    lower_is_better = primary_direction == "decrease"
+    if treatment != control and (treatment < control) == lower_is_better:
         return
     name, mde = (
         ("relative_mde", relative_mde) if absolute_mde is None else ("absolute_mde", absolute_mde)
@@ -539,10 +548,15 @@ def _reject_harmful_bayesian_mde(
             f"{name} {mde:+g} is too small to change the control {control:g} in floating "
             "point. Use a larger MDE, or rescale the values."
         )
+    verb, advice = (
+        ("raises", "Give a negative change, or leave out --primary-direction decrease")
+        if lower_is_better
+        else ("lowers", "Give a positive change, or pass --primary-direction decrease")
+    )
     raise ValueError(
-        f"A Bayesian plan sizes the test to ship the treatment; {name} {mde:+g} lowers the "
+        f"A Bayesian plan sizes the test to ship the treatment; {name} {mde:+g} {verb} the "
         f"treatment ({treatment:g} against control {control:g}), so it would ship only "
-        "by chance. Give a positive change, or use --method fixed for a metric where lower "
+        f"by chance. {advice} for a metric where {'higher' if lower_is_better else 'lower'} "
         "is better."
     )
 
@@ -765,6 +779,7 @@ def _sequential_stopping_diagnostics(
     daily_total_traffic: int,
     proportions: Sequence[float] | None,
     absolute_mde: float | None,
+    drop: bool,
 ) -> dict[str, Any]:
     """The plan's note on when the test stops, and the 50% point when ``power`` is above it."""
 
@@ -780,14 +795,25 @@ def _sequential_stopping_diagnostics(
         fields["estimated_days_at_50_power"] = days_at_half
         half = f", and at least half by n_per_variant_at_50_power (day {day(days_at_half)})"
     rope_flag = "--relative-rope" if absolute_mde is None else "--rope"
+    if drop:
+        flat, direction = (
+            "a flat test of a metric where lower is better",
+            "--primary-direction decrease ",
+        )
+        move, beyond = "drop", "a drop larger than BOUND"
+        at_least, planned = "an estimated drop of at least BOUND", "the size of the MDE"
+    else:
+        flat, direction = "a flat test", ""
+        move, beyond = "lift", "a lift above BOUND"
+        at_least, planned = "an estimate of at least BOUND", "the MDE"
     fields["note"] = (
         f"At least {100 * power:.10g}% (--power) of tests whose true effect is the MDE have "
         f"crossed the mSPRT threshold (sequential_tau {tau:g}) by n_per_variant "
         f"(day {day(estimated_days)}){half}. This is not a limit: smaller effects take longer, "
-        "and with no effect the test usually never crosses. To end a flat test, run analyze with "
-        f"--recommend {rope_flag} BOUND, where BOUND is the smallest lift worth shipping. It returns "
-        "do_not_ship once the interval rules out a lift above BOUND, and a ship then also needs an "
-        "estimate of at least BOUND. Set BOUND below the MDE: at the MDE, a true lift of that size "
+        f"and with no effect the test usually never crosses. To end {flat}, run analyze with "
+        f"{direction}--recommend {rope_flag} BOUND, where BOUND is the smallest {move} worth "
+        f"shipping. It returns do_not_ship once the interval rules out {beyond}, and a ship then "
+        f"also needs {at_least}. Set BOUND below {planned}: at {planned}, a true {move} of that size "
         "ships at most about 50% of the time at any one look. A flat test can take longer than this "
         "plan, so also fix a last day in advance."
     )
@@ -929,6 +955,7 @@ def sequential_duration_conversion(
                 daily_total_traffic,
                 proportions,
                 absolute_mde,
+                p2 < p1,
             ),
         },
     )
@@ -1035,16 +1062,23 @@ def _first_day_reaching(
 def _ships(
     c_draws: np.ndarray,
     t_draws: np.ndarray,
-    t_beats_c: np.ndarray,
+    lead: np.ndarray,
     prob_threshold: float,
     max_expected_loss: float,
+    *,
+    lower_is_better: bool,
 ) -> int:
-    """Number of simulated experiments (rows) that meet the Bayesian ship thresholds."""
+    """Number of simulated experiments (rows) that meet the Bayesian ship thresholds.
+
+    ``lead`` is each row's observed lift, up to a positive factor.
+    """
+    if lower_is_better:
+        c_draws, t_draws, lead = -c_draws, -t_draws, -lead
     p_win = (t_draws > c_draws).mean(axis=1)
     expected_loss = np.maximum(c_draws - t_draws, 0.0).mean(axis=1)
     return int(
         np.count_nonzero(
-            (p_win >= prob_threshold) & (expected_loss <= max_expected_loss) & t_beats_c
+            (p_win >= prob_threshold) & (expected_loss <= max_expected_loss) & (lead[:, 0] > 0)
         )
     )
 
@@ -1123,13 +1157,17 @@ def bayesian_duration_conversion(
     cuped_r_squared: float = 0.0,
     absolute_mde: float | None = None,
     cluster_design: ClusterDesign | None = None,
+    primary_direction: str = "increase",
 ) -> DurationPlan:
     _validate_bayesian_targets(prob_threshold, assurance_target, max_days, sims, posterior_draws)
     rng = np.random.default_rng(seed)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
     vf, scaled = _variance_factor(r2, cluster_design)
     p_control, p_treatment, _ = _effect(baseline_rate, relative_mde, absolute_mde)
-    _reject_harmful_bayesian_mde(p_control, p_treatment, relative_mde, absolute_mde)
+    _reject_harmful_bayesian_mde(
+        p_control, p_treatment, relative_mde, absolute_mde, primary_direction
+    )
+    lower_is_better = primary_direction == "decrease"
     loss_cutoff, loss_assumptions = _expected_loss_cutoff(
         p_control,
         max_expected_loss,
@@ -1162,8 +1200,10 @@ def bayesian_duration_conversion(
             t = rng.binomial(n_t, p_treatment, size=(sims, 1))
             c_draws = rng.beta(1 + c, 1 + (n_c - c), size=(sims, posterior_draws))
             t_draws = rng.beta(1 + t, 1 + (n_t - t), size=(sims, posterior_draws))
-            t_beats_c = (t > c)[:, 0] if n_c == n_t else ((t / n_t) > (c / n_c))[:, 0]
-            ships = _ships(c_draws, t_draws, t_beats_c, prob_threshold, loss_cutoff)
+            lead = t - c if n_c == n_t else t / n_t - c / n_c
+            ships = _ships(
+                c_draws, t_draws, lead, prob_threshold, loss_cutoff, lower_is_better=lower_is_better
+            )
             # Like the other planners, a day with under 2 per arm cannot be the plan. The draws
             # above still run so the random stream, and every plan of 2 or more, is unchanged.
             return 0 if n_c < 2 or n_t < 2 else ships
@@ -1186,7 +1226,14 @@ def bayesian_duration_conversion(
             shape = (sims, posterior_draws)
             c_draws = sample_mean_posterior_from_moments(n_c, c_mean, c_ss, shape, rng)
             t_draws = sample_mean_posterior_from_moments(n_t, t_mean, t_ss, shape, rng)
-            return _ships(c_draws, t_draws, (t_mean > c_mean)[:, 0], prob_threshold, loss_cutoff)
+            return _ships(
+                c_draws,
+                t_draws,
+                t_mean - c_mean,
+                prob_threshold,
+                loss_cutoff,
+                lower_is_better=lower_is_better,
+            )
 
     found = _first_day_reaching(assurance_target, candidates, ships_on, sims)
     selected_day = float(found[0]) if found else None
@@ -1209,6 +1256,8 @@ def bayesian_duration_conversion(
         "sims": sims,
         "posterior_draws": posterior_draws,
     }
+    if lower_is_better:
+        assumptions["primary_direction"] = primary_direction
     if proportions is not None:
         assumptions["expected_split"] = proportions
     if r2 > 0.0:
@@ -1479,6 +1528,7 @@ def sequential_duration_arpu(
                 daily_total_traffic,
                 proportions,
                 absolute_mde,
+                mu2 < mu1,
             ),
         },
     )
@@ -1504,6 +1554,7 @@ def bayesian_duration_arpu(
     cuped_r_squared: float = 0.0,
     absolute_mde: float | None = None,
     cluster_design: ClusterDesign | None = None,
+    primary_direction: str = "increase",
 ) -> DurationPlan:
     """Simulation-based Bayesian assurance for ARPU using the Normal-Inverse-Gamma posterior."""
     _validate_bayesian_targets(prob_threshold, assurance_target, max_days, sims, posterior_draws)
@@ -1512,7 +1563,10 @@ def bayesian_duration_arpu(
     mu_control, mu_treatment, _, sd = _arpu_effect(
         baseline_mean, relative_mde, baseline_sd, baseline_cv, absolute_mde
     )
-    _reject_harmful_bayesian_mde(mu_control, mu_treatment, relative_mde, absolute_mde)
+    _reject_harmful_bayesian_mde(
+        mu_control, mu_treatment, relative_mde, absolute_mde, primary_direction
+    )
+    lower_is_better = primary_direction == "decrease"
     loss_cutoff, loss_assumptions = _expected_loss_cutoff(
         mu_control,
         max_expected_loss,
@@ -1563,7 +1617,14 @@ def bayesian_duration_arpu(
         shape = (sims, posterior_draws)
         c_draws = sample_mean_posterior_from_moments(n_c, c_mean, c_ss, shape, rng)
         t_draws = sample_mean_posterior_from_moments(n_t, t_mean, t_ss, shape, rng)
-        return _ships(c_draws, t_draws, (t_mean > c_mean)[:, 0], prob_threshold, z_loss_cutoff)
+        return _ships(
+            c_draws,
+            t_draws,
+            t_mean - c_mean,
+            prob_threshold,
+            z_loss_cutoff,
+            lower_is_better=lower_is_better,
+        )
 
     found = _first_day_reaching(assurance_target, candidates, ships_on, sims)
     selected_day = float(found[0]) if found else None
@@ -1587,6 +1648,8 @@ def bayesian_duration_arpu(
         "sims": sims,
         "posterior_draws": posterior_draws,
     }
+    if lower_is_better:
+        assumptions["primary_direction"] = primary_direction
     if baseline_cv is not None:
         assumptions["baseline_cv"] = baseline_cv
     if proportions is not None:

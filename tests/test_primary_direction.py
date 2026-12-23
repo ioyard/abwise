@@ -121,6 +121,7 @@ def test_near_tie_probability_is_the_chance_of_a_lower_rate(tmp_path: Path) -> N
     out = invoke_ok("analyze", path, *args)
     advice = out["recommendation"]["next_best_action"]
     assert "set --rope to the smallest drop worth shipping" in advice
+    assert "duration --method bayesian --primary-direction decrease" in advice
 
     def mean_var(x: int) -> tuple[float, float]:
         mean = (1 + x) / 50002
@@ -296,6 +297,36 @@ def test_a_lower_p90_is_reported_as_an_improvement(tmp_path: Path) -> None:
     assert "Statistically significant improvement (a drop) for `fast`" in report
     failed = run_cli(*args, "--primary-direction", "decrease", "--recommend")
     invoke_fails(failed, 2, "no recommendation for a quantile")
+
+
+def test_a_bayesian_plan_for_a_drop_takes_the_time_of_its_mirror(tmp_path: Path) -> None:
+    def plan(rate: float, mde: float, *args: str) -> dict:
+        plan = ("--absolute-mde", mde, "--daily-traffic", 4000)
+        return invoke_ok("duration", "--method", "bayesian", "--baseline-rate", rate, *plan, *args)
+
+    lower = plan(0.3, -0.02, "--primary-direction", "decrease")
+    assert validate_json_schema(lower, get_schema("duration-output")) == []
+    assert lower["assumptions"]["primary_direction"] == "decrease"
+    assert lower["estimated_days"] == pytest.approx(plan(0.7, 0.02)["estimated_days"], abs=1)
+
+    base = ("duration", "--method", "bayesian", "--baseline-rate", "0.3", "--daily-traffic", "4000")
+    invoke_fails(run_cli(*base, "--absolute-mde=-0.02"), 1, "--primary-direction decrease")
+    rise = run_cli(*base, "--absolute-mde=0.02", "--primary-direction", "decrease")
+    invoke_fails(rise, 1, "raises the treatment")
+
+
+def test_the_sequential_note_for_a_drop_gives_a_command_that_ends_a_flat_test(
+    tmp_path: Path,
+) -> None:
+    plan = ("--baseline-rate", "0.06", "--relative-mde=-0.05", "--daily-traffic", "50000")
+    note = invoke_ok("duration", "--method", "sequential", *plan)["diagnostics"]["note"]
+    advice = "--primary-direction decrease --recommend --relative-rope BOUND"
+    assert advice in note
+    path = _csv(tmp_path / "churn.csv", control=3000, treatment=3010)
+    path.write_text(path.read_text().replace("50000", "5000000").replace("30", "3000"))
+    flags = advice.replace("BOUND", "0.04").split()
+    out = invoke_ok("analyze", path, "--method", "sequential", *flags)
+    assert out["recommendation"]["action"] == "do_not_ship"
 
 
 def test_validate_only_prints_the_direction(tmp_path: Path) -> None:
