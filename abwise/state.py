@@ -406,6 +406,16 @@ class LookHistory:
             f"An older file was probably passed: pass the latest cumulative data.{advice}"
         )
 
+    def _stopped_arm_advice(self, inp: AnalysisInput) -> str:
+        """Where to read how to go on, when this look leaves out a recorded treatment."""
+        assert self._data is not None
+        if not {v.name for v in inp.variants if not v.is_control} < set(self._data["treatments"]):
+            return ""
+        return (
+            ' If you stopped an arm, follow "Stopping one arm" in docs/methods.md to keep testing '
+            "the others."
+        )
+
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
         """Compare this look with the recorded ones; raise ``StateError`` on a mismatch.
 
@@ -430,12 +440,13 @@ class LookHistory:
         mismatches = find_mismatches()
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
-            only_renamed = all(m.startswith("experiment_name:") for m in mismatches)
+            never_forced = ("experiment_name:", "treatments:")
             force_advice = (
                 ""
-                if only_renamed
+                if all(m.startswith(never_forced) for m in mismatches)
                 else " Pass --force to record the look anyway (flagged state_mismatch)."
             )
+            force_advice += self._stopped_arm_advice(inp)
             if self._count_mismatches(inp):
                 force_advice += (
                     " If bot filtering or deduplication lowered the counts, start a new state file "

@@ -283,6 +283,22 @@ class TestLaterLooks:
         arms = {"control": (20000, 800), "B": (20000, 900), "C": (20000, 850)}
         invoke_fails(run_look(tmp_path, arms), 1, "treatments")
 
+    @pytest.mark.parametrize(
+        "method", [["sequential"], ["group-sequential", "--max-n-total", "90000"]]
+    )
+    def test_a_stopped_arm_points_to_the_docs_not_to_force(self, tmp_path, method):
+        """#627: --force on a look without the stopped arm blocks every later recommendation."""
+        state = tmp_path / "s.json"
+        looks = [
+            {"control": (10000, 400), "A": (10000, 430), "B": (10000, 300)},
+            {"control": (20000, 800), "A": (20000, 870)},
+        ]
+        for arms in looks:
+            path = write_input(tmp_path / "look.json", arms)
+            result = run_cli("analyze", path, "--no-config", "--state", state, "--method", *method)
+        invoke_fails(result, 1, "treatments", "Stopping one arm")
+        assert "--force" not in result.output
+
     def test_csv_name_mismatch_hints_at_experiment_name(self, tmp_path):
         state = str(tmp_path / "s.json")
         for day, rows in (("day1", LOOK_1), ("day2", LOOK_2)):
