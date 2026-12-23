@@ -13,7 +13,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from .bayesian import _custom_nig_prior_dict, _reference_nig_prior_dict, expected_loss_undefined
+from .bayesian import (
+    _custom_nig_prior_dict,
+    _reference_nig_prior_dict,
+    expected_loss_undefined,
+    prior_outweighs_data,
+)
 from .bayesian import sample_mean_posterior_from_moments as sample_mean_posterior_from_moments
 from .bayesian_looks import BayesianLookHistory
 from .comparison import attach_non_inferiority, attach_rope_status
@@ -359,6 +364,8 @@ def _collect_data_risk_flags(
         flags.append("insufficient_arpu_variance")
     if inp.primary_metric == "ratio" and has_few_clusters(inp.variants):
         flags.append("few_clusters")
+    if prior_outweighs_data(inp.priors, inp.variants):
+        flags.append("prior_outweighs_data")
     if inp.method == "fixed" and inp.look_id is not None:
         flags.append("fixed_horizon_peeking")
     if _is_repeated_bayesian_look(inp, history):

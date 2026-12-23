@@ -18,6 +18,7 @@ from .comparison import (
 from .models import (
     AnalysisInput,
     BayesianArmSummary,
+    BayesianPriors,
     ComparisonResult,
     NigPrior,
     SecondaryMetricResult,
@@ -352,6 +353,26 @@ def _arpu_mean_and_ss(variant: VariantInput) -> tuple[float, float]:
     n = variant.visitors
     mean, var = arpu_mean_and_var(variant)
     return mean, var * (n - 1) if n > 1 else 0.0
+
+
+def prior_outweighs_data(priors: BayesianPriors | None, arms: list[VariantInput]) -> bool:
+    """Whether a custom prior counts as more visitors than some arm has.
+
+    An arm's posterior mean gives the prior a weight of ``m / (m + n)`` for pseudo-count ``m``
+    and ``n`` visitors, so past ``n`` the prior sets more of it than the data does.
+    """
+    if priors is None:
+        return False
+    if priors.beta is not None:
+        a, b = priors.beta.alpha_prior, priors.beta.beta_prior
+        if (a, b) == (1.0, 1.0):
+            return False
+        pseudo_count = a + b
+    elif priors.nig is not None:
+        pseudo_count = priors.nig.kappa0
+    else:
+        return False
+    return any(pseudo_count > v.visitors for v in arms)
 
 
 def _reference_nig_prior_dict(family: str) -> dict[str, Any]:
