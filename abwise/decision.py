@@ -1296,11 +1296,14 @@ def _recommend_non_inferior(
         assert bound is not None
         # Superiority is the two-sided test's verdict, not the interval's: on a sparse table
         # Fisher's exact test decides `significant` and no reported interval inverts it.
-        superior = (
-            " Its test against 0 is also significant, so it beats the control too."
-            if winner.significant and winner.absolute_lift > 0
-            else ""
-        )
+        against_zero = ""
+        if winner.significant and winner.absolute_lift > 0:
+            against_zero = " Its test against 0 is also significant, so it beats the control too."
+        elif winner.significant and winner.absolute_lift < 0:
+            against_zero = (
+                f" {winner.treatment} is also significantly worse than the control "
+                f"({winner.relative_lift:+.2%}), within the margin."
+            )
         held_note = (
             f" Excluded from shipping because their non-inferiority guardrail(s) are "
             f"inconclusive: {', '.join(held)}."
@@ -1318,7 +1321,7 @@ def _recommend_non_inferior(
             action=f"ship_{winner.treatment}",
             rationale=(
                 f"{winner.treatment} is non-inferior: the lower bound of its {level_text} "
-                f"relative interval{at_look}, {bound:+.2%}, is above {against}{stands}.{superior}"
+                f"relative interval{at_look}, {bound:+.2%}, is above {against}{stands}.{against_zero}"
                 f"{once}{held_note}{excluded_note}"
             ),
             evidence=DecisionEvidence("relative_ci_low", float(bound)),
