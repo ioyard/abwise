@@ -431,6 +431,7 @@ _ALLOWED_PAYLOAD_KEYS = frozenset(
         "rope",
         "relative_rope",
         "non_inferiority_margin",
+        "planned_n_total",
         "input_interpretation",
         "look_id",
         "covariate_names",
@@ -1375,6 +1376,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         rope=rope,
         relative_rope=relative_rope,
         non_inferiority_margin=payload.get("non_inferiority_margin"),
+        planned_n_total=_as_int_if_integral(payload.get("planned_n_total")),
         strata=strata,
         covariate_names=payload.get("covariate_names"),
         cross_fit_cuped=cross_fit_cuped,
@@ -1735,6 +1737,19 @@ def _validate_non_inferiority(inp: AnalysisInput) -> None:
         raise ValueError(conflict)
 
 
+def _validate_planned_n_total(inp: AnalysisInput) -> None:
+    planned = inp.planned_n_total
+    if planned is None:
+        return
+    if not _is_integer(planned) or planned < 2:
+        raise ValueError(f"planned_n_total must be a whole number >= 2, got {planned!r}.")
+    if inp.method not in {"fixed", "bayesian"}:
+        raise ValueError(
+            "planned_n_total only applies when method is 'fixed' or 'bayesian', which decide "
+            f"once at a planned sample size, not method '{inp.method}'. Remove it."
+        )
+
+
 def _ordered_stratum_variants(
     primary_variants: list[VariantInput],
     stratum: StratumInput,
@@ -1950,6 +1965,7 @@ def validate_input(inp: AnalysisInput) -> None:
     _validate_priors(inp)
     _validate_rope(inp)
     _validate_non_inferiority(inp)
+    _validate_planned_n_total(inp)
 
     if inp.method == "bayesian" and inp.decision_policy.enabled:
         if inp.decision_policy.thresholds is None:
@@ -2135,6 +2151,8 @@ def compute_input_hash(inp: AnalysisInput) -> str:
     if inp.non_inferiority_margin is not None:
         # Opt-in only, like secondary_correction, so runs without a margin keep their hashes.
         canonical_payload["non_inferiority_margin"] = inp.non_inferiority_margin
+    if inp.planned_n_total is not None:
+        canonical_payload["planned_n_total"] = inp.planned_n_total
     if inp.strata:
         canonical_payload["strata"] = [_hashed(s) for s in inp.strata]
     if inp.covariate_names is not None:

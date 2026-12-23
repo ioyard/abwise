@@ -30,6 +30,7 @@ from .decision import (
     evaluate_secondary_metrics,
     expected_loss_cutoff,
     guardrail_is_inconclusive,
+    planned_sample_flag,
     recommend,
 )
 from .frequentist import _apply_correction as _apply_correction
@@ -366,7 +367,16 @@ def _collect_data_risk_flags(
         flags.append("few_clusters")
     if prior_outweighs_data(inp.priors, inp.variants):
         flags.append("prior_outweighs_data")
-    if inp.method == "fixed" and inp.look_id is not None:
+    planned_flag = planned_sample_flag(inp)
+    if planned_flag is not None:
+        flags.append(planned_flag)
+    # A known plan says whether this is an early look; without one, a look label suggests it.
+    early = (
+        inp.look_id is not None
+        if inp.planned_n_total is None
+        else planned_flag == "before_planned_sample"
+    )
+    if inp.method == "fixed" and early:
         flags.append("fixed_horizon_peeking")
     if _is_repeated_bayesian_look(inp, history):
         flags.append("bayesian_repeated_looks")
@@ -785,4 +795,5 @@ def build_analysis_settings(
             # its alpha.
             "one_sided_alpha": multiple_comparisons["alpha_per_comparison"] / 2.0,
         },
+        planned_n_total=inp.planned_n_total,
     )

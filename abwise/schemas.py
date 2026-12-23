@@ -54,6 +54,8 @@ ANALYZE_RISK_FLAGS: tuple[str, ...] = (
     "bayesian_repeated_looks",
     "alpha_spent_before_final_look",
     "fixed_horizon_peeking",
+    "before_planned_sample",
+    "past_planned_sample",
     "sparse_conversions",
     "stale_sequential_tau",
     "blank_outcomes",
@@ -1489,7 +1491,8 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "description": (
                     "Optional caller-supplied identifier for this analysis look (e.g. 'day-2'). "
                     "Echoed in analysis_settings.look_id and excluded from input_hash. With "
-                    "method='fixed', adds 'fixed_horizon_peeking' to risk_flags."
+                    "method='fixed', adds 'fixed_horizon_peeking' to risk_flags unless "
+                    "planned_n_total is set."
                 ),
             },
             "method": {
@@ -1695,6 +1698,19 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "recommendation on, ships the non-inferior treatment with the largest "
                     "relative lift, otherwise do_not_ship. Not with strata, correction "
                     "'holm' or 'bh', rope or relative_rope."
+                ),
+            },
+            "planned_n_total": {
+                "type": ["integer", "null"],
+                "minimum": 2,
+                "default": None,
+                "description": (
+                    "Optional planned total of 'visitors' across all arms (n_total from "
+                    "'abwise duration'). method='fixed' or 'bayesian' only. Below it, adds "
+                    "'before_planned_sample' to risk_flags and holds an opted-in "
+                    "recommendation at continue_collecting_data; more than 10% past it, adds "
+                    "'past_planned_sample'. 'fixed_horizon_peeking' then marks reads below it, "
+                    "whatever look_id says. Estimates and intervals never change."
                 ),
             },
             "covariate_names": {
@@ -2207,6 +2223,13 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "no non_inferiority_margin is set."
                         ),
                     },
+                    "planned_n_total": {
+                        "type": ["integer", "null"],
+                        "minimum": 2,
+                        "description": (
+                            "The configured planned total visitors across arms, or null when unset."
+                        ),
+                    },
                 },
                 "required": [
                     "primary_metric",
@@ -2227,6 +2250,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "rope",
                     "relative_rope",
                     "non_inferiority",
+                    "planned_n_total",
                 ],
                 "additionalProperties": False,
             },
@@ -2319,9 +2343,9 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "probability that the effect is real. 'relative_ci_low' (fixed with "
                     "non_inferiority_margin) is the deciding bound of a non-inferiority "
                     "decision: the shipped treatment's relative_ci_low, or the highest one "
-                    "when none clears -margin. 'rule' means a failed guardrail, unit "
-                    "check, balance check (stratum SRM, covariate imbalance/leakage, differential "
-                    "blank outcomes), or compromised --state history decided the action, not one "
+                    "when none clears -margin. 'rule' means a read below planned_n_total, a "
+                    "failed guardrail, unit check, balance check (stratum SRM, covariate "
+                    "imbalance/leakage, differential blank outcomes), or compromised --state history decided the action, not one "
                     "statistic; its value is null and the details are in 'rationale', 'guardrails' "
                     "and 'risk_flags'."
                 ),

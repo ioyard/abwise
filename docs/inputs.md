@@ -93,7 +93,7 @@ Sequential defaults:
 
 Fixed-horizon defaults (`--method fixed`):
 - `alpha` defaults to `0.05` (Bonferroni-adjusted across `n_variants - 1` comparisons, matching `abwise duration --method fixed`; pick another [correction](methods.md#multiple-comparisons) with `--correction`).
-- **Single-look assumption:** fixed-horizon p-values and confidence intervals are only valid when evaluated **once** at the planned end of the test. Do not peek repeatedly with `--method fixed`; supplying `--look-id` (or JSON `look_id`) with `--method fixed` adds `fixed_horizon_peeking` to `risk_flags`. Use `--method sequential --state` for ongoing monitoring.
+- **Single-look assumption:** fixed-horizon p-values and confidence intervals are only valid when evaluated **once** at the planned end of the test. Do not peek repeatedly with `--method fixed`; supplying `--look-id` (or JSON `look_id`) with `--method fixed` adds `fixed_horizon_peeking` to `risk_flags`. Pass `--planned-n-total` to have early reads held instead (see [Planned sample size](methods.md#planned-sample-size)). Use `--method sequential --state` for ongoing monitoring.
 
 Method-scoped CLI flag validation:
 - `--sequential-tau` is rejected with exit code 2 unless `--method sequential` is active.
@@ -112,7 +112,7 @@ Each key may appear only once in an object. A repeated key at any depth exits `1
 
 Top-level fields:
 - `experiment_name` (str; CLI `--experiment-name` overrides it): the flag strips surrounding whitespace, and an empty or whitespace-only value exits `1`
-- `look_id` (optional non-empty str; CLI `--look-id`): caller-supplied identifier for this look, echoed in `analysis_settings.look_id` and excluded from `analysis_settings.input_hash`. With `method: "fixed"`, adds `fixed_horizon_peeking` to `risk_flags`. With `method: "bayesian"` it adds no flag: `bayesian_repeated_looks` comes from the looks recorded in `--state` (see [Repeated Bayesian looks](methods.md#repeated-bayesian-looks))
+- `look_id` (optional non-empty str; CLI `--look-id`): caller-supplied identifier for this look, echoed in `analysis_settings.look_id` and excluded from `analysis_settings.input_hash`. With `method: "fixed"`, adds `fixed_horizon_peeking` to `risk_flags`, unless `planned_n_total` is set. With `method: "bayesian"` it adds no flag: `bayesian_repeated_looks` comes from the looks recorded in `--state` (see [Repeated Bayesian looks](methods.md#repeated-bayesian-looks))
 - `method` (`"bayesian"`, `"sequential"`, `"fixed"`, or `"group-sequential"`)
 - `primary_metric` (`"conversion_rate"`, `"arpu"`, `"ratio"`, or `"quantile"`)
 - `quantile` (float in `(0, 1)`; CLI `--quantile`): the quantile level, required when `primary_metric` is `"quantile"` and rejected otherwise
@@ -141,6 +141,7 @@ Top-level fields:
 - `rope` (optional 2-element list `[low, high]` with `low <= 0 < high`, every method): Region of Practical Equivalence on the **absolute lift** scale (CLI `--rope HALF` for `[-HALF, HALF]`, or `--rope=LOW,HIGH` for explicit bounds). Applies only to the primary metric, adds `rope_status` to each comparison and gates the recommendation (see [Minimum meaningful lift](methods.md#minimum-meaningful-lift-rope-gating)).
 - `relative_rope` (optional `[low, high]` with `low <= 0 < high`, `bayesian`, `fixed`, or `sequential`; not with `rope` or `group-sequential`, where `--relative-rope` exits `2` and the JSON field exits `1`): the same on the **relative lift**, as a fraction of the control (CLI `--relative-rope 0.02` or `--relative-rope=-0.01,0.02`). With strata it needs `method: "bayesian"`.
 - `non_inferiority_margin` (optional number strictly between 0 and 1, `fixed` only; not with `strata`, `rope`, `relative_rope`, or `correction` `holm` or `bh`): a relative non-inferiority margin for the primary metric, as a fraction of the control (CLI `--non-inferiority-margin 0.02` for 2%). Adds `non_inferiority` to each comparison and, with the recommendation on, ships the non-inferior treatment with the largest relative lift (see [Non-inferiority margin](methods.md#non-inferiority-margin)).
+- `planned_n_total` (optional whole number >= 2, `fixed` and `bayesian` only; CLI `--planned-n-total`): the visitors across all arms the single read was planned for. Below it an opted-in recommendation is held at `continue_collecting_data`. It enters `input_hash` when set (see [Planned sample size](methods.md#planned-sample-size)). Under `sequential` and `group-sequential` the JSON field exits `1`, even when `--method` overrides the file's `method`, and the flag exits `2`.
 
 These method-scoped fields mirror the CLI, which rejects `--samples`, `--random-seed`, `--prior-beta`, `--prior-nig`, and `--sequential-tau` for methods that ignore them. When `--method` overrides the file's `method`, the file's settings for its own method are dropped instead of rejected.
 
