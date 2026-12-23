@@ -481,7 +481,9 @@ The full contract is `abwise schema did-output`, or `abwise schema did-validate-
 
 ### One market randomized over time
 
-`abwise did` rejects a panel with one market, or with several markets on one shared schedule, because no market is untreated while another is treated. If each time window was randomized, the window is the unit. Pool markets that share a schedule into one, then use one of these routes:
+`abwise did` rejects a panel with one market, or with several markets on one shared schedule, because no market is untreated while another is treated. If time windows were randomized, analyse the windows instead.
+
+**Use one row per randomized window.** If several markets share the schedule, combine them into one row per window first. If you randomized 4-hour blocks, a row is a 4-hour block, not an hour. Then use one of these routes:
 
 <!-- docs-test: skip -->
 ```bash
@@ -500,7 +502,7 @@ These routes are valid under the following conditions:
 - **Independent random windows.** Each window's arm was drawn independently with one fixed probability. Do not analyse a strict on/off alternation this way, because any pattern in the outcome with the same period biases it. With 12-hour windows, alternation always treats the same half of the day, and all 200 simulated tests with no effect were significant.
 - **Windows longer than the carryover.** If a window's treatment also affects later windows, the estimate is close to the direct effect of treating one window, not the effect of launching. If the carryover ends within the next window, remove the start of every window in SQL before you aggregate.
 - **No dropped windows.** Do not keep only the windows that follow a window of the same arm. The windows that remain are no longer independently randomized.
-- **Windows as rows.** Do not analyse orders or users as units, because they were not randomized.
+- **No rows smaller than a window.** Do not analyse orders, users, hours within a block, or each market's copy of a window as units, because they were not randomized separately. The exception is `did` with days as units, which also accepts hourly rows inside longer blocks if no block crosses midnight, because it clusters by day.
 - **Clock covariates only.** Hour of day and day of week are valid [CUPED covariates](#cuped-and-cupac-variance-reduction), because the clock sets them and the treatment cannot. Add them as 0/1 columns with `--covariate-column`. Orders in the window are not a valid covariate, because the treatment can change them.
 
 The false-positive rates below come from simulated tests in one market with no true effect, each read once at `--alpha 0.05`. Each test ran for 14 days, with a fair coin per window, an hour-of-day pattern, about 30 orders an hour, and demand and supply shocks whose hourly autocorrelation was 0, 0.5 or 0.9. Each range covers those three settings, with 2,000 to 4,000 tests in each (Monte Carlo SE at most 0.5 points at 5%).
@@ -516,7 +518,16 @@ The false-positive rates below come from simulated tests in one market with no t
 
 The error rate for orders as units depends on how strongly orders in a window resemble each other, so yours can be higher or lower.
 
-Carryover does not raise a flag. In the hourly setting (1,000 tests per case), each treated window also moved the next one by half of the direct effect. The 95% interval then covered the launch effect in 79% to 82% of tests for the two window-level routes and in 58% to 72% for `did`. When the carryover lasted two windows, coverage fell to 37% to 42% and 10% to 19%. The more precise route covers less often because its narrower interval has the same bias. When the previous window's arm still applied for the first quarter of each window, removing that quarter raised coverage from 80% to 95% for window means and from 71% to 96% for `did`.
+The wrong row does similar harm. These rates come from the same 14-day setting with autocorrelation 0.9 and no true effect (1,000 tests per row, Monte Carlo SE at most 1.5 points). The five markets had shared demand shocks and separate supply shocks.
+
+| Randomized | Rows | Window means | `did` |
+|---|---|---|---|
+| 4-hour blocks, one market | **Not valid for window means:** one per hour | 28% | 4.4% (days as units) |
+| 4-hour blocks, one market | One per block | 5.2% | not run |
+| Hourly windows, five markets on one schedule | **Not valid:** one per market and window | 31% | 13% (market-days as units) |
+| Hourly windows, five markets on one schedule | One per window, markets combined | 5.5% | 4.3% (days as units) |
+
+Carryover does not raise a flag. In the hourly setting (1,000 tests per case), each treated window also moved the next one by half of the direct effect. The 95% interval then covered the launch effect in 79% to 82% of tests for the two window-level routes and in 58% to 72% for `did`. When the carryover lasted two windows, coverage fell to 37% to 42% and 10% to 19%. When the next window received the full direct effect instead of half, coverage was 41% for window means and 9% for `did`. The more precise route covers less often because its narrower interval has the same bias. When the previous window's arm still applied for the first quarter of each window, removing that quarter raised coverage from 80% to 95% for window means and from 71% to 96% for `did`.
 
 Reference: Bojinov, I., Simchi-Levi, D., & Zhao, J. (2023). [*Design and analysis of switchback experiments*](https://arxiv.org/abs/2009.00148). Management Science.
 
