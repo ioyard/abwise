@@ -2089,12 +2089,13 @@ def _did_detectable_trend_lines(pre_trend: dict[str, Any]) -> list[str]:
     if pre_trend["minimum_detectable_slope"] is None:
         return []
     return [
-        f"The pre-trend slope test would miss a linear trend of "
+        f"The pre-trend slope test is estimated to miss a linear trend of "
         f"{_fmt_did(pre_trend['minimum_detectable_slope'])} per average pre-period step "
         f"{1.0 - pre_trend['minimum_detectable_slope_power']:.0%} of the time (at level "
         f"{pre_trend['minimum_detectable_slope_alpha']:g}), and a trend of that size that "
         "continued after launch would bias this estimate by "
-        f"{_fmt_did(pre_trend['effect_bias_at_minimum_detectable_slope'])}, up or down.",
+        f"{_fmt_did(pre_trend['effect_bias_at_minimum_detectable_slope'])}, up or down. "
+        "With few units the real miss rate is higher.",
         "",
     ]
 

@@ -275,7 +275,7 @@ def test_detectable_trend_is_null_when_the_slope_test_cannot_say():
         assert [result["pre_trend"][name] for name in names] == [None] * 4
         assert result["pre_trend"]["slope_standard_error"] == se
         assert validate_json_schema(result, get_schema("did-output")) == []
-        assert "would miss a linear trend" not in render_did_report(result)
+        assert "estimated to miss a linear trend" not in render_did_report(result)
 
 
 def _days(first: str, n: int, fmt: str) -> list[str]:
@@ -317,6 +317,18 @@ def test_numeric_labels_that_are_not_all_yyyymmdd_dates_stay_numbers(spell):
     assert (
         analyze_panel(_relabel(panel, numbers))["pre_trend"]
         != (analyze_panel(_relabel(panel, days))["pre_trend"])
+    )
+
+
+def test_an_invalid_post_period_date_makes_the_pre_periods_plain_numbers():
+    """#633: one label that is not a date makes every label a number, wherever it falls."""
+    panel = _geo(np.random.default_rng(2), trend=1.0)
+    days = _days("2026-01-29", 9, "%Y%m%d")  # the pre-periods cross a month end
+    labels = [*days, "20260230"]
+    numbers = [str(int(label) - 20_000_000) for label in labels]
+    assert (
+        analyze_panel(_relabel(panel, labels))["pre_trend"]
+        == analyze_panel(_relabel(panel, numbers))["pre_trend"]
     )
 
 
@@ -1061,7 +1073,7 @@ def test_cli_report_beside_json_on_disk_and_stdout(tmp_path):
     assert validate_json_schema(result, get_schema("did-output")) == []
     assert report.read_text() == render_did_report(result)
     effect_section = report.read_text().split("## Treatment Effect")[1].split("## ")[0]
-    assert "would miss a linear trend of 1.98" in effect_section
+    assert "is estimated to miss a linear trend of 1.98" in effect_section
     assert "bias this estimate by 9.9" in effect_section
 
     to_stdout = run_cli(*GEO_ARGS, "--output", str(out), "--report", "-")
