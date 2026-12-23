@@ -337,6 +337,36 @@ def test_the_report_names_the_crossing_not_the_latest_lift(tmp_path: Path) -> No
     assert "|z| = 0.04 vs boundary 1.97 at look 2" in result.output
 
 
+@pytest.mark.parametrize(
+    ("rope", "interim", "final"),
+    [
+        ((), "Keep the test running", "report that as inconclusive, not as no effect."),
+        (
+            ("--rope", "0.005"),
+            "Keep the test running",
+            "not as no effect: a lift above +0.5 pp is not ruled out.",
+        ),
+        (
+            ("--rope", "0.05"),
+            "The test can stop. Report that the interval rules out a lift outside -5 pp to +5 pp.",
+            "The test is over. Report that the interval rules out a lift outside -5 pp to +5 pp.",
+        ),
+    ],
+)
+def test_the_report_says_what_an_uncrossed_test_showed(
+    tmp_path: Path, rope: tuple[str, ...], interim: str, final: str
+) -> None:
+    first = write_arms(tmp_path / "a.json", {"control": (5000, 500), "t": (5000, 510)})
+    last = write_arms(tmp_path / "b.json", {"control": (10000, 1000), "t": (10000, 1015)})
+    args = ("--max-n-total", "20000", *rope, "--text")
+    report = run_look(tmp_path, first, *args).output
+    assert interim in report
+    assert ("continue to the next planned look" in report) == ("Keep the test running" in report)
+    report = run_look(tmp_path, last, *args).output
+    assert final in report
+    assert "reached a verdict" not in report
+
+
 def test_a_test_that_overruns_spends_the_rest_at_its_last_look(tmp_path: Path) -> None:
     first = write_arms(tmp_path / "a.json", {"control": (20000, 800), "B": (20000, 830)})
     last = write_arms(tmp_path / "b.json", {"control": (60000, 2400), "B": (60000, 2480)})
@@ -396,6 +426,30 @@ def test_a_ramp_that_spends_alpha_early_is_flagged(tmp_path: Path) -> None:
     assert "all alpha already spent at look 2" in reports[3]
     assert "no alpha to spend yet" not in reports[3]
     assert "random chance" not in reports[3]
+
+
+def test_a_test_that_spent_its_alpha_early_gives_the_rope_reading(tmp_path: Path) -> None:
+    # The ramp above, with a flat treatment: look 2 spends the last of alpha and has an interval.
+    looks = [
+        ((9000, 360), (1000, 40)),
+        ((24000, 960), (16000, 640)),
+        ((34000, 1360), (26000, 1040)),
+    ]
+    reports = []
+    for k, (control, treatment) in enumerate(looks):
+        data = write_arms(
+            tmp_path / f"{k}.json",
+            {"control": control, "t": treatment},
+            expected_split=[control[0], treatment[0]],
+        )
+        args = ("--max-n-total", "100000", "--rope", "0.01", "--text")
+        reports.append(run_look(tmp_path, data, *args).output)
+    reading = "the interval rules out a lift outside -1 pp to +1 pp"
+    assert f"without crossing a boundary. Report that {reading}." in reports[1]
+    assert f"no later look can reject for `t`, but {reading}." in reports[1]
+    assert "inconclusive" not in reports[1].lower()
+    # Look 3 has no boundary, so no interval to read.
+    assert "report that as inconclusive, not as no effect." in reports[2]
 
 
 def test_treatments_share_a_bonferroni_boundary(tmp_path: Path) -> None:

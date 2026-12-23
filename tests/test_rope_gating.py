@@ -285,3 +285,93 @@ def test_stratified_frequentist_populates_overall_rope_status(method: str) -> No
     for stratum in strat["strata"]:
         assert stratum["comparisons"][0]["rope_status"] is not None
     assert strat["overall"][0]["rope_status"] is not None
+
+
+# 3.0% vs 3.15% on 8k per arm, relative interval -11.8% to +24.9%.
+UNDERPOWERED = "variant,visitors,conversions\ncontrol,8000,240\ntreatment,8000,252\n"
+# 3.0% vs 3.0075% on 400k per arm, fixed relative interval -2.2% to +2.8%.
+FLAT = "variant,visitors,conversions\ncontrol,400000,12000\ntreatment,400000,12030\n"
+COULD_NOT_TELL = "a relative lift above +5% is not ruled out"
+NO_EFFECT = "the interval rules out a relative lift outside -5% to +5%"
+
+
+@pytest.mark.parametrize(
+    ("method", "csv", "decision", "status"),
+    [
+        ("fixed", UNDERPOWERED, "Do not ship (could not tell)", "Could not tell"),
+        ("sequential", UNDERPOWERED, "Keep running", "Could not tell so far"),
+        ("bayesian", UNDERPOWERED, "Keep running", "Could not tell"),
+        ("fixed", FLAT, "Do not ship (no meaningful effect)", "No meaningful effect"),
+        ("sequential", FLAT, "Do not ship (no meaningful effect)", "No meaningful effect"),
+        ("bayesian", FLAT, "Do not ship (no meaningful effect)", "No meaningful effect"),
+    ],
+)
+def test_report_headline_follows_the_rope_reading(
+    method: str, csv: str, decision: str, status: str
+) -> None:
+    args = ("--method", method, "--relative-rope", "0.05", "--text")
+    reason = COULD_NOT_TELL if csv is UNDERPOWERED else NO_EFFECT
+    assert f"- **Decision**: {decision} — {reason}" in run(csv, *args).output
+    plain = run_cli("analyze", "-", "--no-config", *args, stdin=csv)
+    assert f"- **Status**: {status} — {reason}" in plain.output
+
+
+def test_report_names_the_arm_whose_lift_is_not_ruled_out() -> None:
+    csv = "variant,visitors,conversions\ncontrol,400000,12000\nsmall,8000,252\nflat,400000,12030\n"
+    split = ("--expected-split", "400000,8000,400000")
+    report = run(csv, "--method", "fixed", "--rope", "0.0015", *split, "--text").output
+    assert "(could not tell) — a lift above +0.15 pp is not ruled out for `small`." in report
+
+
+def test_fixed_recommendation_says_an_underpowered_test_could_not_tell() -> None:
+    rec = payload(run(UNDERPOWERED, "--method", "fixed", "--relative-rope", "0.05"))[
+        "recommendation"
+    ]
+    assert rec["action"] == "do_not_ship"
+    assert "could not tell" in rec["rationale"]
+    assert "larger run" in rec["next_best_action"]
+
+
+@pytest.mark.parametrize("method", ["bayesian", "sequential"])
+def test_flat_test_without_a_rope_is_told_how_it_can_end(method: str) -> None:
+    rec = payload(run(FLAT, "--method", method))["recommendation"]
+    assert rec["action"] == "continue_collecting_data"
+    assert "--rope" in rec["next_best_action"]
+
+
+# A is flat on 4M per arm; B has one visitor, so it has no interval under fixed and sequential.
+ONE_ARM_WITHOUT_INTERVAL = (
+    "variant,visitors,revenue_sum,revenue_sum_squares\n"
+    "control,4000000,4000000,8000000\nA,4000000,4000100,8000000\nB,1,1,1\n"
+)
+
+
+@pytest.mark.parametrize("method", ["fixed", "sequential", "group-sequential"])
+def test_an_arm_without_an_interval_keeps_the_test_from_being_ruled_out(
+    method: str, tmp_path: Path
+) -> None:
+    args = ["analyze", "-", "--no-config", "--primary-metric", "arpu", "--method", method]
+    args += ["--rope", "0.05", "--expected-split", "control=4000000,A=4000000,B=1", "--text"]
+    plans = [[]]
+    if method == "group-sequential":
+        plans = [
+            ["--state", str(tmp_path / f"{n}.json"), "--max-n-total", n]
+            for n in ("24000000", "8000001")  # an interim look, then a final one
+        ]
+    reports = [run_cli(*args, *plan, stdin=ONE_ARM_WITHOUT_INTERVAL).output for plan in plans]
+    if method != "group-sequential":
+        reports.append(run_cli(*args, "--recommend", stdin=ONE_ARM_WITHOUT_INTERVAL).output)
+    for report in reports:
+        headline = next(x for x in report.splitlines() if x.startswith(("- **D", "- **S")))
+        assert "could not tell" in headline.lower()
+        assert "`B` has no interval to compare with the ROPE" in headline
+        assert "The test can stop" not in report
+        assert "no meaningful effect" not in report.lower()
+
+
+def test_a_read_below_the_planned_sample_gives_no_rope_verdict() -> None:
+    args = ("--method", "fixed", "--rope", "0.005", "--planned-n-total", "1000000", "--text")
+    for extra in ((), ("--recommend",)):
+        report = run_cli("analyze", "-", "--no-config", *args, *extra, stdin=FLAT).output
+        assert "no meaningful effect" not in report.lower()
+        assert "Keep the test running and decide once, at 1,000,000 visitors" in report

@@ -1578,6 +1578,11 @@ def _recommend(
             f"(futile).{excluded_note}"
         )
 
+    flat_test_advice = (
+        " If the lift stays near zero, set --rope to the smallest lift worth shipping so that "
+        "the test can end."
+    )
+
     if inp.method == "bayesian":
         assert inp.decision_policy.thresholds is not None
         prob_threshold = inp.decision_policy.thresholds.bayes_prob_beats_control
@@ -1843,6 +1848,12 @@ def _recommend(
                 ),
                 risk_flags=[*risk_flags, "relative_expected_loss_undefined"],
             )
+        # Stopping at the first look that meets the thresholds ships null changes far more
+        # often than deciding once (#176), so the advice names a single planned look.
+        next_best_action = (
+            "Decide once at a sample size planned in advance (abwise duration --method "
+            "bayesian); for repeated looks use --method sequential --state."
+        )
         if pairwise_winners and not stat_winners:
             hold_rationale = (
                 "Pairwise Bayesian thresholds against control were met, but no treatment "
@@ -1854,16 +1865,13 @@ def _recommend(
                 f"Bayesian confidence or expected loss thresholds were not met.{excluded_note}"
                 f"{undefined_loss_note}"
             )
+            if rope_ctx is None:
+                next_best_action += flat_test_advice
         return Recommendation(
             action="continue_collecting_data",
             rationale=hold_rationale,
             evidence=DecisionEvidence("probability_beats_control", float(leading_prob)),
-            # Stopping at the first look that meets the thresholds ships null changes far more
-            # often than deciding once (#176), so the advice names a single planned look.
-            next_best_action=(
-                "Decide once at a sample size planned in advance (abwise duration --method "
-                "bayesian); for repeated looks use --method sequential --state."
-            ),
+            next_best_action=next_best_action,
             risk_flags=risk_flags,
         )
 
@@ -2085,23 +2093,37 @@ def _recommend(
                 risk_flags=base_flags,
             )
 
+    possible = (
+        []
+        if rope_ctx is None
+        else [c.treatment for c in not_losing if c.rope_status in {"inconclusive", "above_rope"}]
+    )
+    could_not_tell = (
+        f" The test could not tell whether the lift is meaningful: a lift above the upper bound of "
+        f"{_rope_label()} is not ruled out for {', '.join(possible)}."
+        if possible
+        else ""
+    )
     return Recommendation(
         action="do_not_ship" if fixed else "continue_collecting_data",
         rationale=(
             f"No treatment reached fixed-horizon significance at the planned look "
             f"(min adjusted p={best_p:.6g} > alpha={inp.alpha:g}). "
-            "Fixed-horizon results are only valid for a single planned evaluation."
+            f"Fixed-horizon results are only valid for a single planned evaluation.{could_not_tell}"
             if fixed
             else "mSPRT significance threshold not reached yet; it is safe to keep looking."
         )
         + excluded_note,
         evidence=DecisionEvidence(p_kind, float(best_p)),
         next_best_action=(
-            "Keep the control rather than peeking repeatedly; use --method sequential "
+            "Keep the control, and do not report this as no effect. To find out, plan a new, larger "
+            "run with abwise duration instead of adding data to this one."
+            if fixed and possible
+            else "Keep the control rather than peeking repeatedly; use --method sequential "
             "for continuous monitoring or plan a new fixed-horizon run."
             if fixed
             else "Collect more data and re-run; the always-valid test controls the error rate "
-            "no matter how often you look."
+            "no matter how often you look." + (flat_test_advice if rope_ctx is None else "")
         ),
         risk_flags=base_flags,
     )

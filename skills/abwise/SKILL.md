@@ -55,7 +55,7 @@ For sizing (`abwise duration --method <sequential|fixed|bayesian|group-sequentia
 
 - **Exit codes:** `1` is a value, data or state error; `2` is a command-line invocation error (flags, paths, or `analyze` with no method). A failed SRM or A/A check exits `0`.
 - **Method-scoped flags exit 2 on mismatch:** a flag outside its method, or a combination abwise rejects, exits `2` with a message naming it. Read [`references/flag-combinations.md`](references/flag-combinations.md) instead of retrying variations.
-- **Thresholds, guardrails and sparse data:** before reporting a passed guardrail, a ROPE or expected-loss verdict, or an interval under `sparse_conversions`, read [`references/metrics-and-cuped.md`](references/metrics-and-cuped.md).
+- **Thresholds, guardrails and sparse data:** before reporting a passed guardrail, non-significant result, ROPE or expected-loss verdict, or `sparse_conversions` interval, read [`references/metrics-and-cuped.md`](references/metrics-and-cuped.md).
 - **Stdout report pairing:** `--report -` requires `--output FILE` (otherwise exit 2) so Markdown and JSON never collide on stdout; `--text` prints the report alone in place of the JSON.
 - **Output paths must be distinct files:** an `--output`, `--report` or `--state` that is the input, another of those, or the `./pyproject.toml` being read exits 2 with nothing written. Name outputs differently from inputs.
 - **Which arm is control:** without an `is_control` column, the variant named `control` is the control, otherwise the first row. If `control_inferred` is in `risk_flags`, the control was guessed from row order: confirm `control_variant` before reading any lift.
