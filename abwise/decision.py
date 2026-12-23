@@ -1213,10 +1213,7 @@ def _recommend_non_inferior(
         if bound != winner.relative_ci_low:
             own = winner.relative_ci_low
             own_text = "has no finite bound" if own is None else f"has a bound of {own:+.2%}"
-            stands = (
-                f", which stands while the estimate stays within the margin. This look alone "
-                f"{own_text}"
-            )
+            stands = f", which still stands. This look alone {own_text}"
         rec = Recommendation(
             action=f"ship_{winner.treatment}",
             rationale=(

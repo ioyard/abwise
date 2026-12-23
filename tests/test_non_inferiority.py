@@ -556,6 +556,45 @@ def test_non_inferiority_stands_unless_the_estimate_is_beyond_the_margin(tmp_pat
     assert comp["non_inferiority"]["deciding_bound"] == comp["relative_ci_low"]
     assert third["recommendation"]["action"] == "stop_and_rollback"
 
+    # That interval still reached inside the margin, so the verdict can return.
+    assert comp["relative_ci_high"] > -0.10
+    within_again = look_ok(tmp_path, two_arms((160_000, 8000), (160_000, 7500)))
+    assert within_again["comparisons"][0]["non_inferiority"] == first
+
+    # A whole interval beyond the margin ends it: later looks are decided on their own bound.
+    worse = look_ok(tmp_path, two_arms((400_000, 20_000), (400_000, 16_800)))
+    assert worse["comparisons"][0]["relative_ci_high"] < -0.10
+    assert worse["recommendation"]["action"] == "stop_and_rollback"
+    worse_state = state.read_text(encoding="utf-8")
+    fixed = two_arms((800_000, 40_000), (800_000, 36_800))
+    after = look_ok(tmp_path, fixed)
+    (comp,) = after["comparisons"]
+    assert comp["relative_lift"] > -0.10 > comp["relative_ci_low"]
+    assert comp["non_inferiority"]["non_inferior"] is False
+    assert comp["non_inferiority"]["non_inferior_look"] is None
+    assert after["recommendation"]["action"] == "stop_and_rollback"
+    recovered = look_ok(tmp_path, two_arms((3_200_000, 160_000), (3_200_000, 152_000)))
+    (comp,) = recovered["comparisons"]
+    assert comp["non_inferiority"]["non_inferior_look"] == 7
+    assert comp["non_inferiority"]["deciding_bound"] == comp["relative_ci_low"] > -0.10
+
+    # Without an upper bound that look did not show a loss beyond the margin.
+    unbounded = json.loads(worse_state)
+    unbounded["looks"][-1]["comparisons"]["treatment"]["relative_ci_high"] = None
+    state.write_text(json.dumps(unbounded), encoding="utf-8")
+    assert look_ok(tmp_path, fixed)["comparisons"][0]["non_inferiority"] == first
+
+
+@pytest.mark.parametrize("bound", ["relative_ci_low", "relative_ci_high"])
+def test_a_recorded_relative_bound_must_be_a_number_or_null(tmp_path: Path, bound: str) -> None:
+    look_ok(tmp_path, SHOWN)
+    state = tmp_path / "ni.state.json"
+    data = json.loads(state.read_text(encoding="utf-8"))
+    data["looks"][0]["comparisons"]["treatment"][bound] = "0.1"
+    assert validate_json_schema(data, get_schema("sequential-state")) != []
+    state.write_text(json.dumps(data), encoding="utf-8")
+    invoke_fails(look(tmp_path, WITHIN), 1, "relative_ci_high")
+
 
 @pytest.mark.parametrize(("first", "then"), [("0.10", "0.11"), ("0.10", None), (None, "0.10")])
 def test_a_margin_changed_between_looks_is_a_mismatch(
@@ -580,6 +619,7 @@ def test_a_state_file_from_before_margins_were_recorded_starts_tracking_one(
     old = json.loads(state.read_text(encoding="utf-8"))
     del old["non_inferiority_margin"]
     del old["looks"][0]["comparisons"]["treatment"]["relative_ci_low"]
+    del old["looks"][0]["comparisons"]["treatment"]["relative_ci_high"]
     state.write_text(json.dumps(old), encoding="utf-8")
 
     data = look_ok(tmp_path, two_arms((120_000, 6000), (120_000, 6000)))

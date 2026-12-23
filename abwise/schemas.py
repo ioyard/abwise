@@ -300,6 +300,14 @@ def _sequential_look_schema() -> dict[str, Any]:
                                 "written before abwise recorded it."
                             ),
                         },
+                        "relative_ci_high": {
+                            "type": ["number", "null"],
+                            "description": (
+                                "This look's relative_ci_high. Below -margin, it ends the "
+                                "non_inferiority verdicts of earlier looks. Absent in looks "
+                                "written before abwise recorded it."
+                            ),
+                        },
                     },
                     "required": [
                         "e_value",
@@ -1121,7 +1129,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                                 "description": (
                                     "With a sequential --state, the first look non-inferiority "
                                     "was shown at, if it stands: unless this look's estimate "
-                                    "is beyond the margin. null otherwise."
+                                    "is beyond the margin, or an earlier look's whole relative "
+                                    "interval was. null otherwise."
                                 ),
                             },
                         },

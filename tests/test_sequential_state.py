@@ -91,6 +91,7 @@ class TestFirstLook:
             "running_ci_low": comp["ci_low"],
             "running_ci_high": comp["ci_high"],
             "relative_ci_low": comp["relative_ci_low"],
+            "relative_ci_high": comp["relative_ci_high"],
         }
         assert look["recommendation_action"] is None
 

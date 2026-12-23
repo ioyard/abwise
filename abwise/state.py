@@ -108,8 +108,8 @@ _COMPARISON_NUMBERS = {
 _COMPARISON_INTERVAL = {"ci_low", "ci_high", "running_ci_low", "running_ci_high"}  # or null
 # p_value and significant are both null for an ARPU arm with fewer than 2 visitors (#243).
 _COMPARISON_FIELDS = {*_COMPARISON_NUMBERS, *_COMPARISON_INTERVAL, "p_value", "significant"}
-# A number or null; absent in looks written before it was recorded (issue #494).
-_RELATIVE_BOUND = "relative_ci_low"
+# Numbers or null; absent in looks written before they were recorded (issue #494).
+_RELATIVE_INTERVAL = {"relative_ci_low", "relative_ci_high"}
 
 # What defines a statistical guardrail's test: a look that changes any of these, or adds or
 # drops a guardrail, does not continue the recorded one (issue #484).
@@ -671,17 +671,24 @@ class LookHistory:
         """Let the primary metric's non-inferiority stand across looks, as a guardrail's does
         (``decide_guardrail``), over the looks ``_counted_looks`` counts (issue #494).
 
-        A verdict that stands from an earlier look is reported with that look's bound. A look
+        A verdict that stands from an earlier look is reported with that look's bound. Once a
+        counted look's whole relative interval was beyond the margin, no earlier verdict
+        stands and each look is decided on its own bound: unlike a guardrail's regression,
+        that loss does not block a later look that shows non-inferiority itself. A look
         forced to another margin continues no earlier verdict.
         """
         continues = self._data is not None and self._data.get("non_inferiority_margin") == margin
         for comp in comparisons:
             verdict = comp.non_inferiority
             assert verdict is not None
+            counted = self._counted_looks(comp.treatment) if continues else []
+            highs = [record.get("relative_ci_high") for _, record in counted]
+            if any(high is not None and high < -margin for high in highs):
+                counted = []
             bounds = {
-                number: record[_RELATIVE_BOUND]
-                for number, record in (self._counted_looks(comp.treatment) if continues else [])
-                if record.get(_RELATIVE_BOUND) is not None
+                number: record["relative_ci_low"]
+                for number, record in counted
+                if record.get("relative_ci_low") is not None
             }
             look = self._non_inferior_look(
                 [number for number, bound in bounds.items() if bound > -margin],
@@ -943,7 +950,8 @@ class LookHistory:
                         "ci_high": c.ci_high,
                         "running_ci_low": intervals[c.treatment]["ci_low"],
                         "running_ci_high": intervals[c.treatment]["ci_high"],
-                        _RELATIVE_BOUND: c.relative_ci_low,
+                        "relative_ci_low": c.relative_ci_low,
+                        "relative_ci_high": c.relative_ci_high,
                     }
                     for c in result.comparisons
                 },
@@ -1445,7 +1453,7 @@ def _look_problem(look: Any, number: int) -> str | None:
     for name, comp in comparisons.items():
         if (
             not isinstance(comp, dict)
-            or set(comp) - {_RELATIVE_BOUND} != _COMPARISON_FIELDS
+            or set(comp) - _RELATIVE_INTERVAL != _COMPARISON_FIELDS
             or not (
                 (comp["p_value"] is None and comp["significant"] is None)
                 or (
@@ -1456,7 +1464,7 @@ def _look_problem(look: Any, number: int) -> str | None:
             )
             or not all(_is_number(comp[k]) for k in _COMPARISON_NUMBERS)
             or not all(comp[k] is None or _is_number(comp[k]) for k in _COMPARISON_INTERVAL)
-            or not (comp.get(_RELATIVE_BOUND) is None or _is_number(comp[_RELATIVE_BOUND]))
+            or not all(comp.get(k) is None or _is_number(comp[k]) for k in _RELATIVE_INTERVAL)
             or comp["sequential_tau"] < 0
             or comp["e_value"] < 0
             or comp["running_max_e_value"] < 0
@@ -1464,8 +1472,8 @@ def _look_problem(look: Any, number: int) -> str | None:
             return (
                 f".comparisons.{name} must hold numeric {', '.join(sorted(_COMPARISON_NUMBERS))} "
                 "(e-values and sequential_tau >= 0), "
-                f"{', '.join(sorted(_COMPARISON_INTERVAL))} (and any {_RELATIVE_BOUND}) as "
-                "numbers or null, and p_value in "
+                f"{', '.join(sorted(_COMPARISON_INTERVAL))} (and any "
+                f"{', '.join(sorted(_RELATIVE_INTERVAL))}) as numbers or null, and p_value in "
                 "[0, 1] with significant true or false, or both null."
             )
         if comp["running_max_e_value"] < comp["e_value"]:
