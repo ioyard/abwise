@@ -95,7 +95,7 @@ Pick by how you'll look at results: continuously, at a few planned points, once,
 - **Non-inferiority on the primary metric:** `--non-inferiority-margin 0.02` with `--method fixed` or `sequential` tests, one-sided, that a treatment is no more than 2% worse than control, and `--recommend` ships the non-inferior arm citing the deciding bound ([details](https://github.com/ioyard/abwise/blob/main/docs/methods.md#non-inferiority-margin)).
 - **Variance reduction:** Univariate and multivariate CUPED/CUPAC with cross-fitting and external ML predictions ([details](https://github.com/ioyard/abwise/blob/main/docs/methods.md#cuped-and-cupac-variance-reduction)).
 - **Messy metrics & clusters:** Winsorization, bootstrap intervals, ratio components, cluster-robust SEs, and quantiles ([details](https://github.com/ioyard/abwise/blob/main/docs/methods.md#cluster-randomized-tests)).
-- **Planning:** Sample size, whole-week schedules, power, and MDE with unequal splits, CUPED, and clusters ([details](https://github.com/ioyard/abwise/blob/main/docs/duration.md)).
+- **Planning:** Sample size, whole-week schedules, power, and MDE with unequal splits, CUPED, and clusters ([details](https://github.com/ioyard/docs/blob/main/abwise/duration.md)).
 - **Difference-in-differences (`abwise did`):** Balanced-panel geo and switchback designs with CR2 SEs, pre-trend checks, and leave-one-out refits ([details](https://github.com/ioyard/abwise/blob/main/docs/methods.md#difference-in-differences-for-geo-and-switchback-panels)).
 
 ## For AI agents and pipelines
@@ -123,7 +123,7 @@ done
 
 ## How the math is verified
 
-Runtime stays lean (`click` + `numpy`), while CI cross-checks estimators against `scipy` and `statsmodels` ([`test_stats_reference.py`](https://github.com/ioyard/abwise/blob/main/tests/test_stats_reference.py), [`test_fixed_horizon.py`](https://github.com/ioyard/abwise/blob/main/tests/test_fixed_horizon.py), [`test_did.py`](https://github.com/ioyard/abwise/blob/main/tests/test_did.py)), calibrates Type-I error and coverage via Monte Carlo ([`test_sequential_tau.py`](https://github.com/ioyard/abwise/blob/main/tests/test_sequential_tau.py), [`test_group_sequential.py`](https://github.com/ioyard/abwise/blob/main/tests/test_group_sequential.py), [`test_quantile_metrics.py`](https://github.com/ioyard/abwise/blob/main/tests/test_quantile_metrics.py)), and runs property-based tests ([`test_properties.py`](https://github.com/ioyard/abwise/blob/main/tests/test_properties.py), [`test_scale_invariance.py`](https://github.com/ioyard/abwise/blob/main/tests/test_scale_invariance.py)). Full derivations and citations are in [`docs/methods.md`](https://github.com/ioyard/abwise/blob/main/docs/methods.md). [`docs/validation.md`](https://github.com/ioyard/abwise/blob/main/docs/validation.md) publishes the simulated false-positive rate and interval coverage of each method, including what checking a `fixed` test at every look does to them.
+Runtime stays lean (`click` + `numpy`), while CI cross-checks estimators against `scipy` and `statsmodels` ([`test_stats_reference.py`](https://github.com/ioyard/abwise/blob/main/tests/test_stats_reference.py), [`test_fixed_horizon.py`](https://github.com/ioyard/abwise/blob/main/tests/test_fixed_horizon.py), [`test_did.py`](https://github.com/ioyard/abwise/blob/main/tests/test_did.py)), calibrates Type-I error and coverage via Monte Carlo ([`test_sequential_tau.py`](https://github.com/ioyard/abwise/blob/main/tests/test_sequential_tau.py), [`test_group_sequential.py`](https://github.com/ioyard/abwise/blob/main/tests/test_group_sequential.py), [`test_quantile_metrics.py`](https://github.com/ioyard/abwise/blob/main/tests/test_quantile_metrics.py)), and runs property-based tests ([`test_properties.py`](https://github.com/ioyard/abwise/blob/main/tests/test_properties.py), [`test_scale_invariance.py`](https://github.com/ioyard/abwise/blob/main/tests/test_scale_invariance.py)). Formulas and citations are in [`docs/methods.md`](https://github.com/ioyard/abwise/blob/main/docs/methods.md). [`docs/validation.md`](https://github.com/ioyard/abwise/blob/main/docs/validation.md) publishes the simulated false-positive rate and interval coverage of each method, including what checking a `fixed` test at every look does to them.
 
 ## Commands
 
@@ -140,12 +140,11 @@ Runtime stays lean (`click` + `numpy`), while CI cross-checks estimators against
 
 ## Documentation
 
-- [Inputs](https://github.com/ioyard/abwise/blob/main/docs/inputs.md): metric models, formats, `--columns`, and config
-- [Reference SQL](https://github.com/ioyard/abwise/blob/main/docs/sql.md): ANSI SQL for aggregated CSV and CUPED JSON
 - [Statistical methods](https://github.com/ioyard/abwise/blob/main/docs/methods.md): estimators, guardrails, CUPED, and DiD
-- [Duration and power](https://github.com/ioyard/abwise/blob/main/docs/duration.md): sample size, schedules, power, MDE, and bounds
+- [Validation](https://github.com/ioyard/abwise/blob/main/docs/validation.md): simulated false-positive rate, coverage, and power
 - [Stability](https://github.com/ioyard/abwise/blob/main/docs/stability.md): what 1.x keeps stable and what waits for 2.0
 - [Agent skill (`SKILL.md`)](https://github.com/ioyard/abwise/blob/main/skills/abwise/SKILL.md): operational guide for AI agents
+- Guides in [ioyard/docs](https://github.com/ioyard/docs): [inputs and config](https://github.com/ioyard/docs/blob/main/abwise/inputs.md), [warehouse SQL](https://github.com/ioyard/docs/blob/main/abwise/sql.md), and [duration and power](https://github.com/ioyard/docs/blob/main/abwise/duration.md)
 - [Changelog](https://github.com/ioyard/abwise/blob/main/CHANGELOG.md)
 
 ## Limitations

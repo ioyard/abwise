@@ -1383,7 +1383,7 @@ def render(data: dict[str, Any]) -> str:
         "",
         "At 10,000 per arm no method detects a 5% lift reliably, so the tables above do not show "
         "power. These rows use the same rates as the `conv-5` effect set, 5% against 5.25%, at "
-        "the sample sizes [`abwise duration`](duration.md) plans for 80% power. A run is "
+        "the sample sizes `abwise duration` plans for 80% power. A run is "
         "detected when the method flags the treatment, by the false-positive rule above.",
         "",
         f"The first four rows analyse the same 2,000 experiments of {planned_n('fixed'):,} per "
@@ -1454,10 +1454,8 @@ def render(data: dict[str, Any]) -> str:
         "prior or the model, not from the computation.",
         "- **With the default prior and small lifts, a reported probability is overconfident.** "
         f"On realistic revenue lifts, a reported {top_reported:.2f} truly wins about "
-        f"{top_observed:.0%} of the time. The default prior is flat, so it does not pull a noisy "
-        "estimate toward zero. Plan for power, set a ROPE or use a stricter "
-        "`bayes_prob_beats_control` (see [How often a reported probability wins]"
-        "(methods.md#how-often-a-reported-probability-wins)).",
+        f"{top_observed:.0%} of the time. [How often a reported probability wins]"
+        "(methods.md#how-often-a-reported-probability-wins) gives the formula and what to do.",
         "- **On skewed revenue at 5,000 per arm, the model's error is small but not ruled "
         f"out.** With an additive lift, the revenue row {additive_verdict}, and the observed "
         f"win rate is at most {additive_gap:.3f} from the corrected baseline. That is just "
@@ -1466,12 +1464,7 @@ def render(data: dict[str, Any]) -> str:
         f"{MODEL_ERROR_FLOOR} there. On the same experiments with a multiplicative lift the "
         f"gap reaches {wide_gap:.3f}, mostly because scaling the treatment also scales its "
         "SD. Smaller arms were not checked, and there the model's "
-        "approximation on heavy-tailed revenue is expected to be weaker. The flat prior's overconfidence "
-        "remains, so do not read a probability a few points past the threshold as a clear "
-        "win.",
-        "",
-        "A reliable probability means what it says. Of the runs reported at about 0.9, about "
-        "90% should have a treatment that truly beats control.",
+        "approximation on heavy-tailed revenue is expected to be weaker.",
         "",
         "Each run draws its own true parameters, simulates both arms, and is analysed once with "
         f"`--method bayesian` and `samples={BAYES_SAMPLES}`. Each row runs 20,000 experiments. "
@@ -1492,12 +1485,8 @@ def render(data: dict[str, Any]) -> str:
         "- **`conv-5`, default prior Beta(1, 1):** the same 20,000 experiments, with the same "
         "posterior seeds, analysed with no prior given. It is an illustration with no pass "
         "claim, so its bins are not judged. It shows that the flat prior's overconfidence hits "
-        "conversion metrics too, not only revenue. The flat prior applies no shrinkage. Here "
-        "the true differences average about 1.6 standard errors, and the matched prior pulls "
-        "each estimate about 29% toward zero, so a flat-prior probability still overstates the "
-        "chance that the treatment truly wins. The gap grows as true lifts shrink compared "
-        "with the noise. The runs that cross 0.95 are partly the lucky ones, which is the "
-        "winner's curse.",
+        "conversion metrics too, not only revenue. Here the true differences average about 1.6 "
+        "standard errors, and the matched prior pulls each estimate about 29% toward zero.",
         "- **`revenue-heavy`, multiplicative lifts ~ N(0, 5%):** each run draws a true relative lift `r` "
         "from N(0, 0.05²) and multiplies every treatment revenue value by `1 + r`, with 5,000 "
         "visitors per arm. The treatment truly wins when `r` is above 0. The analysis uses the "
@@ -1573,43 +1562,33 @@ def render(data: dict[str, Any]) -> str:
         "that the assumptions held well enough in that scenario, not that they always do:",
         "",
         "- **fixed** claims a false-positive rate of at most 5% and 95% coverage at one planned "
-        "look. The z- and Welch tests behind it are large-sample approximations: with "
-        "heavy-tailed revenue and a small arm a single fixed-horizon look can reject about 10% "
-        "of the time ([Group-sequential tests](methods.md#group-sequential-tests)). It claims "
+        "look. The z- and Welch tests behind it are large-sample approximations. It claims "
         "nothing when checked repeatedly, and its misuse rows show a rate well above 5%: "
         "Armitage, McPherson and Rowe (1969) give 24.8% for 20 looks at normal data.",
         "- **sequential** (mSPRT) claims at most 5% false positives and at least 95% coverage "
-        "over every look at once, however often you check. That is exact for a normal statistic "
-        "with known variance and a `sequential_tau` fixed before the data; here the variance is "
-        "estimated, and tau is the default, set from the data (from the first look's data in "
-        "the repeated-look table), so the guarantee holds approximately (the **Units** note in [Statistical methods](methods.md) on the "
-        "default tau, [Sequential looks](methods.md#sequential-looks---state) on pinning it).",
+        "over every look at once, however often you check. Here the variance is estimated and "
+        "tau is the default, set from the data (from the first look's data in the repeated-look "
+        "table), so the guarantee [holds approximately](methods.md#sequential-test-msprt).",
         f"- **group-sequential** claims the same over its planned looks, here {LOOKS}, when the "
-        "looks happen as planned. Its boundaries assume each look's z-statistic is normal, so "
-        "the guarantee is asymptotic: with heavy-tailed revenue and a small arm it can reject "
-        "up to about 17% of the time at alpha 0.05 "
-        "([Group-sequential tests](methods.md#group-sequential-tests)).",
+        "looks happen as planned. The guarantee is "
+        "[asymptotic](methods.md#group-sequential-tests).",
         "- **bayesian** reports posterior probabilities and credible intervals. It makes no "
         "frequentist claim, so its rows are reported only. The false-positive rule is the A/A "
-        "check's: P(treatment beats control) at or beyond 97.5% or 2.5%. Repeated looks inflate "
-        "it like they inflate the fixed test, and abwise flags them with "
-        "`bayesian_repeated_looks` when it can see them through `--state`.",
+        "check's: P(treatment beats control) at or beyond 97.5% or 2.5%.",
         "- **fixed with a non-inferiority margin** claims that a treatment exactly `M` worse "
         "is called non-inferior at most 2.5% of the time (`alpha / 2`, one treatment). It "
         "rests on the same large-sample interval as the fixed rows above.",
         "- **sequential with a non-inferiority margin** claims the same over every look at once. "
-        "The exact bound for a normal statistic with known variance is `(alpha / 2) / (1 - "
-        "alpha / 2)`, 2.56% ([Statistical guardrails](methods.md#statistical-guardrails)).",
+        "The exact bound for a normal statistic with known variance is "
+        "[2.56%](methods.md#non-inferiority-margin).",
         "- **`abwise duration`** claims the planned figures in [Does the planner agree?]"
         "(#does-the-planner-agree). A detection row at a method's own planned size meets its "
         "claim when each of that method's figures is within three Monte Carlo SEs. The other "
         "detection rows are reported only.",
         "",
-        "`abwise did` is not simulated on this page, but its p-value and interval hold for one "
-        "analysis at an end date fixed in advance, so decide that date before launch and treat "
-        "interim runs as descriptive. In a separate one-off simulation of 1,000 geo tests with "
-        "no true effect ([#607](https://github.com/ioyard/abwise/issues/607)), which this page "
-        "does not regenerate, one planned analysis gave 4.7% false positives at alpha 0.05 "
+        "`abwise did` is not simulated on this page. In a separate one-off simulation of 1,000 "
+        "geo tests with no true effect ([#607](https://github.com/ioyard/abwise/issues/607)), "
+        "one planned analysis gave 4.7% false positives at alpha 0.05 "
         "(Monte Carlo SE 0.7%) and stopping at the first significant of 6 weekly runs gave "
         "12.7% (SE 1.1%).",
         "",
