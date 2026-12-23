@@ -91,10 +91,11 @@ class BayesianLookHistory(LookHistory):
         """
         if self._data is None:
             return
-        replay = self._rewind_if_replay(inp)
-        if replay is not None:  # the hash covers everything checked below
-            self.mismatches = list(replay.get("mismatches", []))
-            self.forced = replay.get("forced", False)
+        recorded = self._recorded_look(inp)
+        if recorded is not None:  # the hash covers all checks below but lower visitors, exempt here
+            self.replayed = True
+            self.mismatches = list(recorded.get("mismatches", []))
+            self.forced = recorded.get("forced", False)
             return
         before = self._data["experiment_name"]
         if inp.experiment_name != before:
@@ -111,12 +112,6 @@ class BayesianLookHistory(LookHistory):
             )
         header = self._header_changes(inp)
         decreases = self._visitor_decreases(inp)
-        if not force:
-            advice = (
-                " If the data was restated (deduplication, bot filtering), pass --force to analyze "
-                "it anyway (flagged state_mismatch)."
-            )
-            self._reject_stale(inp, decreases, advice=advice)
         if header or (decreases and not force):
             listed = "\n".join(f"  - {c}" for c in [*header.values(), *decreases])
             advice = [
@@ -143,10 +138,6 @@ class BayesianLookHistory(LookHistory):
             )
         self.mismatches = decreases
         self.forced = bool(decreases)
-        recorded = self._recorded_look(inp)
-        if recorded is not None:  # each payload is in the ledger once
-            self.replayed = True
-            self.forced = self.forced or recorded.get("forced", False)
 
     def _header_changes(self, inp: AnalysisInput) -> dict[str, str]:
         """How this look's metric and control differ from the ledger's, where it records them."""
