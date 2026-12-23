@@ -229,6 +229,8 @@ class AnalysisInput:
     relative_rope: tuple[float, float] | None = None
     # Relative non-inferiority margin, a fraction of the control (fixed only, issue #372).
     non_inferiority_margin: float | None = None
+    # Visitors across all arms the single read was planned for (fixed and bayesian only).
+    planned_n_total: int | None = None
     strata: list[StratumInput] = field(default_factory=list)
     covariate_names: list[str] | None = None
     cross_fit_cuped: CrossFitCupedPayload | None = None
@@ -265,6 +267,8 @@ class AnalysisSettings:
     relative_rope: list[float] | None = None
     # The non-inferiority test (fixed only): margin, scale and one-sided level; None unset.
     non_inferiority: dict[str, Any] | None = None
+    # The planned total visitors behind before_/past_planned_sample; None unset.
+    planned_n_total: int | None = None
 
 
 @dataclass
@@ -398,8 +402,8 @@ class DecisionEvidence:
     ``p_value`` (fixed-horizon, adjusted), ``always_valid_p_value`` (sequential, adjusted),
     ``repeated_p_value`` (group-sequential, adjusted), ``srm_p_value`` (the SRM check's
     p-value, from the test ``srm.test`` names), ``relative_ci_low`` (the deciding bound of a fixed non-inferiority decision, not a
-    probability), or ``rule`` (a failed guardrail, unit check or balance check decided the
-    action, not one statistic; ``value`` is ``None``). A p-value is never the probability that
+    probability), or ``rule`` (a read below the planned sample, or a failed guardrail, unit
+    check or balance check, decided the action, not one statistic; ``value`` is ``None``). A p-value is never the probability that
     the effect is real.
     """
 

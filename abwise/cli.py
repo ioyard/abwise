@@ -544,7 +544,7 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     default=None,
     help=(
         "Caller-supplied look label (e.g. 'day-2'); flags 'fixed_horizon_peeking' with "
-        "--method fixed."
+        "--method fixed unless --planned-n-total is set."
     ),
 )
 @_option(
@@ -574,6 +574,16 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     type=float,
     default=None,
     help="Quantile in (0, 1) for --primary-metric quantile (e.g. 0.95 for p95).",
+)
+@_option(
+    METHOD,
+    "--planned-n-total",
+    type=click.IntRange(min=2),
+    default=None,
+    help=(
+        "Fixed and bayesian only: planned total visitors across arms (n_total from 'abwise "
+        "duration'). Below it, --recommend keeps collecting; more than 10% past it is flagged."
+    ),
 )
 @_option(
     METHOD,
@@ -878,6 +888,7 @@ def analyze(
     alpha: float | None,
     correction: str | None,
     non_inferiority_margin: float | None,
+    planned_n_total: int | None,
     sequential_tau: float | None,
     state_path: str | None,
     max_n_total: int | None,
@@ -1082,6 +1093,7 @@ def analyze(
         "rope": parsed_rope,
         "relative_rope": parsed_relative_rope,
         "non_inferiority_margin": non_inferiority_margin,
+        "planned_n_total": planned_n_total,
         "expected_split": parsed_expected_split,
     }
 
@@ -1123,6 +1135,7 @@ def analyze(
             rope=rope,
             relative_rope=relative_rope,
             non_inferiority_margin=non_inferiority_margin,
+            planned_n_total=planned_n_total,
             primary_metric=primary_metric,
             strata_source=strata_source,
         )

@@ -1200,6 +1200,7 @@ def _validate_analyze_method_flags(
     rope: str | None = None,
     relative_rope: str | None = None,
     non_inferiority_margin: float | None = None,
+    planned_n_total: int | None = None,
     primary_metric: str | None = None,
     strata_source: str | None = None,
     method_source: str,
@@ -1210,6 +1211,16 @@ def _validate_analyze_method_flags(
     if sequential_tau is not None and effective_method != "sequential":
         raise click.UsageError(
             f"--sequential-tau only applies to --method sequential, not --method {effective_method}."
+        )
+    if planned_n_total is not None and effective_method not in {"fixed", "bayesian"}:
+        instead = (
+            "whose planned maximum is --max-n-total"
+            if effective_method == "group-sequential"
+            else "which is valid at any look"
+        )
+        raise click.UsageError(
+            "--planned-n-total only applies to --method fixed or bayesian, not --method "
+            f"{effective_method}, {instead}."
         )
     if state_path is not None and effective_method == "fixed":
         raise click.UsageError(

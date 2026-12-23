@@ -2302,6 +2302,7 @@ def _build_final_payload(
         "rope": defaults.get("rope"),
         "relative_rope": defaults.get("relative_rope"),
         "non_inferiority_margin": defaults.get("non_inferiority_margin"),
+        "planned_n_total": defaults.get("planned_n_total"),
         "expected_split": (
             _control_first_split(defaults.get("expected_split"), variants)
             if source_type == "row_level"

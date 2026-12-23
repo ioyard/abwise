@@ -359,6 +359,8 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 f"- **Decision**: {held} — the leading treatment's non-inferiority "
                 "guardrail is inconclusive."
             )
+        if action == "continue_collecting_data" and "before_planned_sample" in rec.risk_flags:
+            return "- **Decision**: Keep running — the planned sample size is not reached yet."
         if action == "continue_collecting_data":
             return "- **Decision**: Keep running — not enough evidence yet to call a winner."
         if action == "do_not_ship":
@@ -805,9 +807,10 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             f"`{focal.treatment}` ({p_expr} vs alpha = {alpha_str}); valid for a "
             f"single planned look only.{loser_note}"
         )
+    look = "early" if "before_planned_sample" in result.risk_flags else "planned"
     return (
         f"- **Evidence**: Not statistically significant ({p_expr} vs alpha = "
-        f"{alpha_str}); difference is consistent with random chance at this planned look."
+        f"{alpha_str}); difference is consistent with random chance at this {look} look."
         f"{loser_note}"
     )
 
@@ -836,6 +839,7 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
         if (
             rec.action == "continue_collecting_data"
             and "abwise duration" not in rec.next_best_action
+            and "before_planned_sample" not in rec.risk_flags
         ):
             return (
                 f"- **Next step**: {rec.next_best_action} "
@@ -855,6 +859,11 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
         return (
             "- **Next step**: Investigate the failing guardrail metric(s) before making a "
             "rollout decision."
+        )
+    if "before_planned_sample" in result.risk_flags:
+        return (
+            "- **Next step**: Keep the test running and decide once, at "
+            f"{result.analysis_settings.planned_n_total:,} visitors."
         )
     if result.method == "sequential":
         if any(c.significant for c in result.comparisons):
@@ -1496,6 +1505,11 @@ def build_markdown_report(result: AnalysisResult) -> str:
     settings = result.analysis_settings
     if settings.look_id is not None:
         lines.append(f"- Look ID: `{settings.look_id}`")
+    if settings.planned_n_total is not None:
+        lines.append(
+            f"- Planned sample: `{sum(result.srm.observed):,}` of "
+            f"`{settings.planned_n_total:,}` visitors reached"
+        )
     if settings.config_source is not None:
         lines.append(f"- Project config: `{settings.config_source}`")
     if settings.rope is not None:

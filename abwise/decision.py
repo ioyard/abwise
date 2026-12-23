@@ -1245,6 +1245,20 @@ def recommend(
     return rec
 
 
+def planned_sample_flag(inp: AnalysisInput) -> str | None:
+    """Where this read falls against ``planned_n_total``: early, late, or None for on plan.
+
+    Late means more than 10% past the plan. Whole numbers keep a read at exactly 1.1 times
+    the plan unflagged.
+    """
+    if inp.planned_n_total is None:
+        return None
+    n_total = sum(v.visitors for v in inp.variants)
+    if n_total < inp.planned_n_total:
+        return "before_planned_sample"
+    return "past_planned_sample" if 10 * n_total > 11 * inp.planned_n_total else None
+
+
 def _recommend(
     inp: AnalysisInput,
     comparisons: list[ComparisonResult],
@@ -1413,6 +1427,24 @@ def _recommend(
     excluded_note = (
         f" Excluded due to guardrail failure: {', '.join(excluded)}." if excluded else ""
     ) + broke_note
+
+    if planned_sample_flag(inp) == "before_planned_sample":
+        n_total = sum(v.visitors for v in inp.variants)
+        return Recommendation(
+            action="continue_collecting_data",
+            rationale=(
+                f"Only {n_total:,} of the {inp.planned_n_total:,} planned visitors are in, and "
+                f"{inp.method} thresholds hold for one decision at the planned sample size."
+                f"{excluded_note}"
+            ),
+            evidence=DecisionEvidence("rule", None),
+            next_best_action=(
+                f"Keep the test running and decide once, at {inp.planned_n_total:,} visitors; "
+                "for repeated looks use --method sequential --state."
+            ),
+            risk_flags=["before_planned_sample"]
+            + (["some_variants_guardrail_failure"] if excluded else []),
+        )
 
     # An ARPU arm with fewer than 2 visitors (or facing such a control) has no variance
     # estimate, so it neither decides nor blocks a decision in any method (issue #243).
