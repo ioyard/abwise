@@ -51,16 +51,17 @@ Each interval's level is its `ci_level`. A verdict in one direction reads one en
 
 | Verdict | One-sided level | At `alpha` 0.05, one treatment |
 | --- | --- | --- |
-| `significant`, read as a gain or as a loss | `alpha_per_comparison / 2` | 2.5% |
+| `significant`, read as a gain or as a loss, under `bonferroni` or `none` | `alpha_per_comparison / 2` | 2.5% |
 | `rope_status`: `above_rope`, `below_rope` or `futile` | `alpha_per_comparison / 2` | 2.5% |
 | `rope_status`: `equivalent` | `alpha_per_comparison / 2` at each end | 2.5% at each end |
 | `non_inferiority.non_inferior` (`--non-inferiority-margin`, primary metric) | `alpha_per_comparison / 2` | 2.5% |
 | Statistical guardrail `outcome`: `regressed` or `non_inferior` | `alpha`, never corrected | 5% |
-| `stratified.regressions`, with `S` strata | `alpha / (2 * S)`, after the correction across treatments | 1.25% with 2 strata |
+| `stratified.regressions`, with `S` strata, under `bonferroni` or `none` | `alpha_per_comparison / (2 * S)` | 1.25% with 2 strata |
 
+- **Other corrections:** `holm`, `bh` and `ebh` (and `secondary_correction: "bh"`) decide `significant` and `stratified.regressions` on adjusted p-values or e-values, so they can call an arm significant at a looser level than its interval's (see [Multiple comparisons](#multiple-comparisons)).
 - **The same data can get two answers:** a primary metric under `--non-inferiority-margin` and a `non_inferiority` guardrail on the same metric and margin can disagree, because the primary is tested at half the guardrail's level.
 - **Equivalence at the conventional 5%:** two one-sided tests at 5% read the 90% interval (Schuirmann 1987; Lakens 2017), so pass `--alpha 0.10` with `--rope`. That also moves the run's other tests to 10%.
-- **Bayesian:** the levels are posterior probabilities, not error rates, with `alpha` in place of `alpha_per_comparison`.
+- **Bayesian:** the levels are posterior probabilities, not error rates, with `alpha` in place of `alpha_per_comparison`, except that `stratified.regressions` still divides `alpha` by the number of treatments.
 - **Sparse `fixed` tables:** `significant` follows Fisher's exact test, which does not split `alpha` evenly between the two directions.
 
 ## Statistical guardrails
