@@ -586,6 +586,20 @@ class TestAaValidationMode:
         assert res_20.aa_check["passed"] is False
         assert res_20.aa_check["flagged_variants"] == ["treatment"]
 
+    def test_aa_bayesian_primary_is_corrected_for_the_number_of_treatments(self):
+        # Exact P(b beats control) is 0.982: past 1 - alpha / 2, short of 1 - alpha / 4 (#831).
+        arms = [("control", 500), ("b", 566), ("c", 505)]
+        payload = _base_conversion_payload(
+            method="bayesian",
+            variants=[
+                {"name": n, "visitors": 10_000, "conversions": x, "is_control": n == "control"}
+                for n, x in arms
+            ],
+        )
+        result = analyze(parse_payload(payload), aa_mode=True)
+        assert result.aa_check is not None
+        assert result.aa_check["flagged_variants"] == []
+
     def test_aa_disables_decision_policy_from_json_and_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):

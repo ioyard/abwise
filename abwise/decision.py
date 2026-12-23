@@ -172,8 +172,10 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
     if inp.method in {"fixed", "sequential", "group-sequential"}:
         flagged_variants = [c.treatment for c in result.comparisons if c.significant]
     elif inp.method == "bayesian":
+        # Bonferroni over treatments, as fixed and sequential correct by default.
+        level = inp.alpha / max(len(result.comparisons), 1)
         flagged_variants = [
-            c.treatment for c in result.comparisons if _is_bayesian_aa_flagged(c, inp.alpha)
+            c.treatment for c in result.comparisons if _is_bayesian_aa_flagged(c, level)
         ]
     else:
         raise ValueError(f"No A/A check is defined for method {inp.method!r}.")
