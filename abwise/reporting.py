@@ -807,9 +807,10 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             f"`{focal.treatment}` ({p_expr} vs alpha = {alpha_str}); valid for a "
             f"single planned look only.{loser_note}"
         )
+    look = "early" if "before_planned_sample" in result.risk_flags else "planned"
     return (
         f"- **Evidence**: Not statistically significant ({p_expr} vs alpha = "
-        f"{alpha_str}); difference is consistent with random chance at this planned look."
+        f"{alpha_str}); difference is consistent with random chance at this {look} look."
         f"{loser_note}"
     )
 

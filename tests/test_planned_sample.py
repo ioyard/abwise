@@ -115,5 +115,5 @@ def test_report_says_the_test_is_still_running() -> None:
         report = run_cli(*args, *extra, stdin=json.dumps(_payload(FLAT))).stdout
         assert "`1,600` of `300,000` visitors" in report
         assert "decide once, at 300,000 visitors" in report
-        assert "for this planned look" not in report
+        assert "this planned look" not in report
         assert "abwise duration" not in report
