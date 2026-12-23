@@ -782,6 +782,16 @@ class SchemaValidationAgainstRealPayloadsTests(unittest.TestCase):
                     list(untyped(interpretation, settings["input_interpretation"], "")), []
                 )
 
+    def test_input_interpretation_from_a_json_input_can_hold_null_blocks(self):
+        payload = json.loads(self.runner.invoke(cli, ["example-input"]).stdout)
+        settings = self.schemas["analyze-output"]["$defs"]["AnalysisSettings"]["properties"]
+        blocks = settings["input_interpretation"]["properties"].keys()
+        # A JSON input cannot supply bootstrap_ci.
+        payload["input_interpretation"] = dict.fromkeys(blocks - {"bootstrap_ci"})
+        run = self.runner.invoke(cli, ["analyze", "-", "--no-config"], input=json.dumps(payload))
+        self.assertEqual(run.exit_code, 0, run.output)
+        self._assert_valid(json.loads(run.stdout), "analyze-output")
+
 
 def _properties(node: Any, path: str = "") -> Iterator[tuple[str, dict[str, Any]]]:
     """Every property a schema declares, at any depth, with its path."""

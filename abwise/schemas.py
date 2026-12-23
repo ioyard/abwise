@@ -2406,7 +2406,10 @@ def _winsorization_schema() -> dict[str, Any]:
             "quantile": _reported("number", "The --winsorize quantile."),
             **cap,
             "cap_look": _reported(
-                "integer", "The --state look whose cap this look reuses; null when it set its own."
+                "integer",
+                "The --state look that set the cap: this look's own number on that look, an "
+                "earlier one when the cap is reused. Null when the cap comes from this run's data "
+                "and is not kept for later looks, as without --state or for Bayesian.",
             ),
             "covariates": _reported(
                 "object",
@@ -2661,8 +2664,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                         ],
                                         "description": (
                                             "The default reference prior on each arm's mean and "
-                                            "variance; the cuped_ name when the means are CUPED- "
-                                            "adjusted."
+                                            "variance; the cuped_ name when the means are "
+                                            "CUPED-adjusted."
                                         ),
                                     },
                                     "mu0": {
@@ -2717,8 +2720,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                         ],
                                         "description": (
                                             "The custom priors.nig on each arm's mean and "
-                                            "variance; the cuped_ name when the means are CUPED- "
-                                            "adjusted."
+                                            "variance; the cuped_ name when the means are "
+                                            "CUPED-adjusted."
                                         ),
                                     },
                                     "mu0": {
@@ -2885,8 +2888,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "cuped_missing": _cuped_missing_schema(),
                             "bootstrap_ci": _bootstrap_ci_schema(),
                             "primary_metric_source": {
-                                "type": "string",
-                                "enum": ["requested", "inferred"],
+                                "type": ["string", "null"],
+                                "enum": ["requested", "inferred", None],
                                 "description": (
                                     "CSV and XLSX inputs only. 'requested' when --primary-metric "
                                     "or [tool.abwise] primary_metric set the metric; 'inferred' "
@@ -2894,7 +2897,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 ),
                             },
                             "unit_checks": {
-                                "type": "object",
+                                "type": ["object", "null"],
                                 "description": (
                                     "Present when --columns maps a unit= column. Counts units, "
                                     "duplicate_rows (rows repeating a unit within an arm), "
@@ -2939,7 +2942,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 },
                             },
                             "blank_outcomes": {
-                                "type": "object",
+                                "type": ["object", "null"],
                                 "description": (
                                     "Present when row-level rows were skipped because their "
                                     "outcome (or ratio numerator or denominator) was blank: "
@@ -2951,7 +2954,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 "additionalProperties": {"type": "integer", "minimum": 0},
                             },
                             "blank_outcome_check": {
-                                "type": "object",
+                                "type": ["object", "null"],
                                 "description": (
                                     "Present alongside blank_outcomes when at least two arms "
                                     "exist: a 2xK Pearson chi-square test (no Yates correction) "
