@@ -346,7 +346,8 @@ def _design(panel: Panel) -> str:
             f"at different times ({', '.join(repr(panel.periods[j]) for j in times[:5])}"
             f"{', or before the first period' if before else ''}), "
             f"where two-way fixed effects can be badly biased. {glitch}Analyse one cohort at a "
-            "time against units whose treatment never changes."
+            "time against never-treated units. To combine cohorts, or if every unit is treated in "
+            "the end or a cohort has one unit, see 'Staggered rollouts' in docs/methods.md."
         )
     return "switchback"
 
