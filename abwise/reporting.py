@@ -208,12 +208,27 @@ def _first_crossing(result: AnalysisResult, comp: ComparisonResult) -> _Crossing
     return _Crossing(first, look["z"], look["critical_value"])
 
 
+def _lower_is_better(result: AnalysisResult) -> bool:
+    return result.analysis_settings.primary_direction == "decrease"
+
+
+def _gain(result: AnalysisResult, comp: ComparisonResult) -> float:
+    """The primary metric's absolute lift, signed so that above 0 is better than control."""
+    return -comp.absolute_lift if _lower_is_better(result) else comp.absolute_lift
+
+
+def _improvement(result: AnalysisResult) -> str:
+    return "improvement (a drop)" if _lower_is_better(result) else "positive lift"
+
+
 def _decided_direction(result: AnalysisResult, comp: ComparisonResult) -> int:
+    """1 when ``comp`` is significantly better than control, -1 when worse, 0 when undecided."""
     if not comp.significant:
         return 0
     crossing = _first_crossing(result, comp)
     value = comp.absolute_lift if crossing is None else crossing.z
-    return (value > 0) - (value < 0)
+    sign = (value > 0) - (value < 0)
+    return -sign if _lower_is_better(result) else sign
 
 
 class _RopeReading(NamedTuple):
@@ -322,18 +337,18 @@ def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult |
             key=lambda c: (
                 c.probability_best if c.probability_best is not None else -1.0,
                 c.probability_beats_control if c.probability_beats_control is not None else -1.0,
-                c.absolute_lift,
+                _gain(result, c),
             ),
         )
         return focal, False
 
     sig_pos = [c for c in pool if _decided_direction(result, c) > 0]
     if sig_pos:
-        return max(sig_pos, key=lambda c: c.absolute_lift), False
+        return max(sig_pos, key=lambda c: _gain(result, c)), False
 
     focal = max(
         pool,
-        key=lambda c: (c.absolute_lift, -(c.p_value if c.p_value is not None else 1.0)),
+        key=lambda c: (_gain(result, c), -(c.p_value if c.p_value is not None else 1.0)),
     )
     return focal, False
 
@@ -483,7 +498,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 return "- **Decision**: Do not ship — guardrail check failed."
             if (
                 eligible
-                and all(c.absolute_lift < 0 for c in eligible)
+                and all(_gain(result, c) < 0 for c in eligible)
                 and (
                     (result.method == "fixed" and all(c.significant for c in eligible))
                     or (
@@ -514,7 +529,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             held = [
                 c
                 for c in eligible
-                if c.significant and c.absolute_lift > 0 and c.rope_status is not None
+                if c.significant and _gain(result, c) > 0 and c.rope_status is not None
             ]
             if result.method == "fixed" and held:
                 names = ", ".join(f"`{c.treatment}`" for c in held)
@@ -569,16 +584,17 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
     if result.method in ("sequential", "fixed", "group-sequential"):
         sig_pos = [c for c in result.comparisons if _decided_direction(result, c) > 0]
         sig_neg = [c for c in result.comparisons if _decided_direction(result, c) < 0]
+        harm = "harmful rise" if _lower_is_better(result) else "negative lift"
         if sig_pos:
             names = ", ".join(f"`{c.treatment}`" for c in sig_pos)
             return (
-                f"- **Status**: Statistically significant positive lift for {names} "
+                f"- **Status**: Statistically significant {_improvement(result)} for {names} "
                 "(no decision policy enabled)."
             )
         if sig_neg and len(sig_neg) == len(result.comparisons):
             target = f"`{sig_neg[0].treatment}`" if len(sig_neg) == 1 else "all treatments"
             return (
-                f"- **Status**: Statistically significant negative lift for {target} "
+                f"- **Status**: Statistically significant {harm} for {target} "
                 "(no decision policy enabled)."
             )
         reading = _rope_reading(result, [c for c in result.comparisons if c not in sig_neg])
@@ -586,7 +602,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             names = ", ".join(f"`{c.treatment}`" for c in sig_neg)
             others = "other arms inconclusive" if reading is None else reading.reason
             return (
-                f"- **Status**: Mixed results — statistically significant negative lift for "
+                f"- **Status**: Mixed results — statistically significant {harm} for "
                 f"{names}; {others} (no decision policy enabled)."
             )
         gs = result.analysis_settings.group_sequential
@@ -747,6 +763,8 @@ def _exec_lift_bullet(
     cuped = _arm_means_cuped_adjusted(result)
     if cuped:
         metric_name += " (CUPED-adjusted)"
+    if _lower_is_better(result):
+        metric_name += " (lower is better)"
     trt_disp = _fmt_exec_rate(focal.treatment_rate, metric)
     ctrl_disp = _fmt_exec_rate(focal.control_rate, metric)
     abs_disp = _fmt_exec_delta(focal.absolute_lift, metric)
@@ -886,6 +904,8 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
         names = ", ".join(f"`{name}`" for name in other_losers)
         loser_note = f" Note: {names} performed significantly worse than `{focal.control}`."
 
+    drop = "harmful rise" if _lower_is_better(result) else "drop"
+
     if focal.significant is None:
         reason = focal.null_reason or "its test statistics are unavailable"
         return f"- **Evidence**: No statistical test for `{focal.treatment}`: {reason}.{loser_note}"
@@ -916,16 +936,16 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
         else:
             stats_detail = p_expr
         if focal.significant:
-            if focal.absolute_lift > 0:
+            if _gain(result, focal) > 0:
                 return (
                     f"- **Evidence**: Sequential test {crossed} for "
                     f"`{focal.treatment}` ({stats_detail}), indicating a statistically "
-                    f"significant positive lift.{loser_note}"
+                    f"significant {_improvement(result)}.{loser_note}"
                 )
             return (
                 f"- **Evidence**: Sequential test {crossed} against "
                 f"`{focal.treatment}` ({stats_detail}), indicating a statistically significant "
-                f"drop vs `{focal.control}`.{loser_note}"
+                f"{drop} vs `{focal.control}`.{loser_note}"
             )
         return (
             f"- **Evidence**: Sequential test has not reached the significance boundary yet "
@@ -950,7 +970,8 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
         crossing = _first_crossing(result, focal)
         if crossing is not None and crossing.look < gs["look_number"]:
             upper = crossing.z > 0
-            side, direction = ("upper", "positive lift") if upper else ("lower", "drop")
+            side = "upper" if upper else "lower"
+            direction = _improvement(result) if _decided_direction(result, focal) > 0 else drop
             bound = crossing.critical_value if upper else -crossing.critical_value
             return (
                 f"- **Evidence**: Group-sequential test crossed the {side} boundary at look "
@@ -959,7 +980,7 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
                 f"stop. Later looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
             )
         if focal.significant:
-            direction = "positive lift" if focal.absolute_lift > 0 else "drop"
+            direction = _improvement(result) if _gain(result, focal) > 0 else drop
             return (
                 f"- **Evidence**: Group-sequential test crossed the boundary at look {first} for "
                 f"`{focal.treatment}` ({boundary}; {p_expr}), indicating a statistically "
@@ -997,9 +1018,12 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
     p_expr = _fmt_exec_p_expr(p_label, focal.p_value)
     alpha_str = f"{result.analysis_settings.alpha:g}"
     if focal.significant:
-        direction = "positive" if focal.absolute_lift > 0 else "negative"
+        if _lower_is_better(result):
+            direction = _improvement(result) if _gain(result, focal) > 0 else drop
+        else:
+            direction = "positive difference" if focal.absolute_lift > 0 else "negative difference"
         return (
-            f"- **Evidence**: Statistically significant {direction} difference for "
+            f"- **Evidence**: Statistically significant {direction} for "
             f"`{focal.treatment}` ({p_expr} vs alpha = {alpha_str}); valid for a "
             f"single planned look only.{loser_note}"
         )
@@ -1242,6 +1266,7 @@ def _comparison_lines(
     *,
     cuped: bool = False,
     custom_prior: bool = False,
+    lower_is_better: bool = False,
 ) -> list[str]:
     """One comparison's report lines.
 
@@ -1335,7 +1360,8 @@ def _comparison_lines(
     if method == "bayesian":
         lines.extend(
             [
-                f"  - P(treatment > control): {_fmt_float(comp.probability_beats_control, 4)}",
+                f"  - P(treatment {'<' if lower_is_better else '>'} control): "
+                f"{_fmt_float(comp.probability_beats_control, 4)}",
                 f"  - Expected loss: {_fmt_float(comp.expected_loss, 6)}",
             ]
         )
@@ -1767,6 +1793,8 @@ def build_markdown_report(result: AnalysisResult) -> str:
         f"- Primary metric: `{result.analysis_settings.primary_metric}`",
     ]
     settings = result.analysis_settings
+    if _lower_is_better(result):
+        lines.append("- Primary direction: `decrease` (lower is better)")
     if settings.look_id is not None:
         lines.append(f"- Look ID: `{settings.look_id}`")
     if settings.planned_n_total is not None:
@@ -2034,6 +2062,7 @@ def build_markdown_report(result: AnalysisResult) -> str:
                 result.method,
                 cuped=adjusted,
                 custom_prior=_custom_prior_name(result) is not None,
+                lower_is_better=_lower_is_better(result),
             )
         )
         lines.extend(_sequential_comparison_lines(result, comp))

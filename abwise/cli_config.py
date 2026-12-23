@@ -292,6 +292,7 @@ _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
     "experiment_name": ("str",),
     "method": ("str",),
     "primary_metric": ("str",),
+    "primary_direction": ("str",),
     "quantile": _NUMBER,
     "alpha": _NUMBER,
     "correction": ("str",),
@@ -320,6 +321,7 @@ _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
 
 
 _ANALYZE_FLAG_KEYS = (
+    "primary_direction",
     "alpha",
     "quantile",
     "correction",

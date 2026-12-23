@@ -43,6 +43,7 @@ from .state import (
     _LOOK_OPTIONAL,
     _OPTIONAL,
     COUNT_FIELDS,
+    PRIMARY_DIRECTION,
     STATE_SCHEMA_VERSION,
     LookHistory,
     StateError,
@@ -57,6 +58,7 @@ from .state import (
     _uses_cuped,
     _winsorization,
     _winsorization_problem,
+    direction_problem,
     intersect_intervals,
     require_ledger,
 )
@@ -912,6 +914,7 @@ class GroupSequentialHistory(LookHistory):
                 "method": GROUP_SEQUENTIAL,
                 "experiment_name": inp.experiment_name,
                 "primary_metric": inp.primary_metric,
+                PRIMARY_DIRECTION: inp.primary_direction,
                 "alpha": inp.alpha,
                 "correction": correction,
                 "control_variant": result.control_variant,
@@ -1023,6 +1026,9 @@ def _validate(data: Any, path: str) -> None:
     winsorization = _winsorization_problem(data)
     if winsorization:
         raise fail(winsorization)
+    direction = direction_problem(data)
+    if direction:
+        raise fail(direction)
     if not _is_str_list(data["treatments"]) or not data["treatments"]:
         raise fail("treatments must be a non-empty list of variant names.")
     if data["spending"] not in SPENDING_FUNCTIONS:

@@ -2304,6 +2304,7 @@ def _build_final_payload(
         "experiment_name": defaults.get("experiment_name", "table_input_experiment"),
         "method": defaults.get("method"),
         "primary_metric": primary_metric,
+        "primary_direction": defaults.get("primary_direction"),
         "alpha": defaults.get("alpha", 0.05),
         "correction": defaults.get("correction"),
         "secondary_correction": defaults.get("secondary_correction"),

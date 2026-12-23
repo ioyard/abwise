@@ -39,6 +39,10 @@ if TYPE_CHECKING:
 
 STATE_SCHEMA_VERSION = "1"
 
+PRIMARY_DIRECTION = "primary_direction"
+# A file written before the direction was recorded (issue #618) read a higher metric as better.
+UNRECORDED_DIRECTION = "increase"
+
 # Corrections whose error guarantee covers rejections accumulated across looks, so a crossed
 # threshold may stay crossed. bh and ebh control the FDR of one look's rejections only, unless
 # there is one treatment: they then reject exactly when bonferroni does (see stopping_rule).
@@ -79,7 +83,7 @@ _REQUIRED = (
     "created_at",
     "looks",
 )
-_OPTIONAL = ("cuped_settings", "winsorization", "non_inferiority_margin")
+_OPTIONAL = ("cuped_settings", "winsorization", "non_inferiority_margin", PRIMARY_DIRECTION)
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
 _WINSORIZATION_FIELDS = ("quantile", "covariates")
 # Absent in files written before the cap was recorded (issue #501); null until a look sets it.
@@ -271,6 +275,21 @@ def treatments_mismatch(recorded: Iterable[str], inp: AnalysisInput) -> str | No
     if now == before:
         return None
     return f"treatments: {sorted(before)} in the state file, {sorted(now)} now"
+
+
+def direction_mismatch(data: dict[str, Any], inp: AnalysisInput) -> str | None:
+    """How this look's primary direction differs from the state file's, or None."""
+    before = data.get(PRIMARY_DIRECTION, UNRECORDED_DIRECTION)
+    if inp.primary_direction == before:
+        return None
+    return f"{PRIMARY_DIRECTION}: {before!r} in the state file, {inp.primary_direction!r} now"
+
+
+def direction_problem(data: dict[str, Any]) -> str | None:
+    """What is wrong with a state file's primary direction, or None (or absent)."""
+    if data.get(PRIMARY_DIRECTION, UNRECORDED_DIRECTION) in ("increase", "decrease"):
+        return None
+    return f"{PRIMARY_DIRECTION} must be 'increase' or 'decrease'."
 
 
 class LookHistory:
@@ -543,6 +562,9 @@ class LookHistory:
             recorded, now_used = _describe_winsorization(before), _describe_winsorization(current)
             if recorded != now_used:
                 out.append(f"winsorization: {recorded} in the state file, {now_used} now")
+        turned = direction_mismatch(self._data, inp)
+        if turned:
+            out.append(turned)
         # Absent in files written before it was recorded: the next look records it.
         if "non_inferiority_margin" in self._data:
             before, current = self._data["non_inferiority_margin"], inp.non_inferiority_margin
@@ -948,6 +970,7 @@ class LookHistory:
                 "state_schema_version": STATE_SCHEMA_VERSION,
                 "experiment_name": inp.experiment_name,
                 "primary_metric": inp.primary_metric,
+                PRIMARY_DIRECTION: inp.primary_direction,
                 "alpha": inp.alpha,
                 "correction": correction,
                 "control_variant": result.control_variant,
@@ -1347,6 +1370,9 @@ def _validate(data: Any, path: str) -> None:
     winsorization = _winsorization_problem(data)
     if winsorization:
         raise fail(winsorization)
+    direction = direction_problem(data)
+    if direction:
+        raise fail(direction)
     margin = data.get("non_inferiority_margin")
     if margin is not None and not (_is_number(margin) and 0 < margin < 1):
         raise fail("non_inferiority_margin must be null or a number between 0 and 1.")

@@ -1955,6 +1955,20 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "values, and method 'fixed'."
                 ),
             },
+            "primary_direction": {
+                "type": ["string", "null"],
+                "enum": ["increase", "decrease", None],
+                "default": "increase",
+                "description": (
+                    "Which way the primary metric improves; never guessed from its name. "
+                    "'decrease' (churn, refund rate, delivery time) makes lower better in the "
+                    "recommendation, probability_beats_control, expected_loss, probability_best, "
+                    "multi_arm_expected_loss and stratified.regressions. Lifts, intervals, "
+                    "p-values and e-values keep their sign, and guardrails and secondary metrics "
+                    "are not affected. 'decrease' is not allowed with rope, relative_rope, "
+                    "non_inferiority_margin or primary_metric 'quantile'."
+                ),
+            },
             "quantile": _QUANTILE_LEVEL_INPUT,
             "alpha": {
                 "type": ["number", "null"],
@@ -2499,6 +2513,16 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "type": "string",
                         "enum": ["conversion_rate", "arpu", "ratio", "quantile"],
                         "description": "The metric that the top-level comparisons compare.",
+                    },
+                    "primary_direction": {
+                        "type": "string",
+                        "enum": ["increase", "decrease"],
+                        "description": (
+                            "Which way the primary metric improves. Under 'decrease' lower is "
+                            "better in the recommendation, the Bayesian probabilities and "
+                            "expected losses of the primary comparisons, and "
+                            "stratified.regressions; lifts and intervals keep their sign."
+                        ),
                     },
                     "alpha": {
                         "type": "number",
@@ -3181,6 +3205,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "relative_rope",
                     "non_inferiority",
                     "planned_n_total",
+                    "primary_direction",
                 ],
                 "additionalProperties": False,
             },
@@ -4107,7 +4132,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "regressions": {
                         "type": "array",
                         "description": (
-                            "Per-stratum comparisons with a negative lift significant at "
+                            "Per-stratum comparisons with a negative lift (a positive one when "
+                            "primary_direction is 'decrease') significant at "
                             "regression_test_level: adjusted p_value <= the level, or, in "
                             "Bayesian mode, probability_beats_control <= regression_test_level / "
                             "(2 * number of treatments). "
@@ -5061,6 +5087,15 @@ def build_sequential_state_schema() -> dict[str, Any]:
             "state_schema_version": {"type": "string", "const": STATE_SCHEMA_VERSION},
             "experiment_name": {"type": "string"},
             "primary_metric": {"type": "string", "enum": ["conversion_rate", "arpu", "ratio"]},
+            "primary_direction": {
+                "type": "string",
+                "enum": ["increase", "decrease"],
+                "description": (
+                    "Which way the primary metric improves, from the first look; a look with "
+                    "the other direction is a mismatch. Absent in files written before abwise "
+                    "recorded it, which means 'increase'."
+                ),
+            },
             "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
             "correction": {
                 "type": "string",
@@ -5237,6 +5272,7 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
             "method": {"type": "string", "const": "group-sequential"},
             "experiment_name": sequential["experiment_name"],
             "primary_metric": sequential["primary_metric"],
+            "primary_direction": sequential["primary_direction"],
             "alpha": sequential["alpha"],
             "correction": {"type": "string", "enum": ["none", "bonferroni"]},
             "control_variant": sequential["control_variant"],
@@ -5356,6 +5392,7 @@ def build_bayesian_state_schema() -> dict[str, Any]:
                     "Absent in files written before abwise recorded it, which are not checked."
                 ),
             },
+            "primary_direction": sequential["primary_direction"],
             "control_variant": {
                 "type": "string",
                 "description": (

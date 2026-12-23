@@ -794,4 +794,5 @@ def build_analysis_settings(
             "one_sided_alpha": multiple_comparisons["alpha_per_comparison"] / 2.0,
         },
         planned_n_total=inp.planned_n_total,
+        primary_direction=inp.primary_direction,
     )

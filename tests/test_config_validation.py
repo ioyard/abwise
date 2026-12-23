@@ -45,6 +45,7 @@ DOCUMENTED_KEYS = {
     "experiment_name": ("str",),
     "method": ("str",),
     "primary_metric": ("str",),
+    "primary_direction": ("str",),
     "quantile": NUMBER,
     "alpha": NUMBER,
     "correction": ("str",),

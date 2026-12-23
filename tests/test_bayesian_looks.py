@@ -495,7 +495,10 @@ class TestForce:
         assert result.exit_code == 1, result.output
         assert needle in result.output
         assert state.read_text(encoding="utf-8") == before
-        assert "--force cannot record a look with another metric or control." in result.output
+        assert (
+            "--force cannot record a look with another metric, direction or control."
+            in result.output
+        )
 
 
 class TestOldLedgers:

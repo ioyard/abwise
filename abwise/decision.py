@@ -303,6 +303,7 @@ def _run_metric_comparisons(
             relative_rope=inp.relative_rope,
             snapped_draws_out=bayesian_draws_out,
             undefined_mean=undefined_mean,
+            lower_is_better=inp.lower_is_better,
         )
     return (
         _frequentist_comparisons(
@@ -1418,6 +1419,8 @@ def recommend(
         state_compromised=state_compromised,
         bayesian_draws=bayesian_draws,
     )
+    if rec is not None and inp.lower_is_better and rec.action != "investigate_data_quality":
+        rec.rationale += " A lower primary metric is better here (primary_direction is decrease)."
     if rec is not None and stratified is not None and stratified.regressions:
         rec.rationale += _stratum_regression_note(stratified)
         if "stratum_regression_detected" not in rec.risk_flags:
@@ -1461,6 +1464,11 @@ def _recommend(
 ) -> Recommendation | None:
     if not inp.decision_policy.enabled:
         return None
+
+    def gain(c: ComparisonResult) -> float:
+        """The absolute lift, signed so that above 0 is better than control."""
+        return -c.absolute_lift if inp.lower_is_better else c.absolute_lift
+
     if inp.method == "bayesian" and inp.decision_policy.thresholds is None:
         return None
 
@@ -1710,8 +1718,11 @@ def _recommend(
             f"(futile).{excluded_note}"
         )
 
+    # A ROPE cannot be set for a lower-is-better metric yet (parsing.primary_direction_conflict).
     flat_test_advice = (
-        " If the lift stays near zero, set --rope to the smallest lift worth shipping so that "
+        ""
+        if inp.lower_is_better
+        else " If the lift stays near zero, set --rope to the smallest lift worth shipping so that "
         "the test can end."
     )
 
@@ -1768,6 +1779,7 @@ def _recommend(
                         bayesian_draws,
                         control_arm.name,
                         [c.treatment for c in pairwise_winners],
+                        lower_is_better=inp.lower_is_better,
                     )
                 )
             else:
@@ -1802,7 +1814,7 @@ def _recommend(
                         else (x.expected_loss if x.expected_loss is not None else float("inf"))
                     ),
                     -(x.probability_beats_control or 0.0),
-                    -x.absolute_lift,
+                    -gain(x),
                 ),
             )
             winner = ordered_winners[0]
@@ -2021,8 +2033,8 @@ def _recommend(
             )
         return f"e-value={c.e_value:.3f} >= threshold={c.e_threshold:.1f}"
 
-    stat_winners = [c for c in eligible if c.significant and c.absolute_lift > 0]
-    losers = [c for c in eligible if c.significant and c.absolute_lift < 0]
+    stat_winners = [c for c in eligible if c.significant and gain(c) > 0]
+    losers = [c for c in eligible if c.significant and gain(c) < 0]
 
     if rope_ctx is None:
         winners = stat_winners
@@ -2047,15 +2059,14 @@ def _recommend(
         if fixed:
             clean_winners = [c for c in winners if c.treatment not in inconclusive_variants]
             if clean_winners:
-                winner = max(clean_winners, key=lambda x: x.absolute_lift)
+                winner = max(clean_winners, key=gain)
                 held_leaders = sorted(
                     [
                         c
                         for c in winners
-                        if c.treatment in inconclusive_variants
-                        and c.absolute_lift >= winner.absolute_lift
+                        if c.treatment in inconclusive_variants and gain(c) >= gain(winner)
                     ],
-                    key=lambda x: -x.absolute_lift,
+                    key=lambda x: -gain(x),
                 )
                 if held_leaders and guardrails is not None:
                     if len(held_leaders) == 1:
@@ -2086,9 +2097,9 @@ def _recommend(
                         )
                     held_flags = ["guardrail_inconclusive"]
             else:
-                winner = max(winners, key=lambda x: x.absolute_lift)
+                winner = max(winners, key=gain)
         else:
-            ordered_winners = sorted(winners, key=lambda x: -x.absolute_lift)
+            ordered_winners = sorted(winners, key=lambda x: -gain(x))
             winner = ordered_winners[0]
             clean_runners_up = [
                 c.treatment for c in ordered_winners[1:] if c.treatment not in inconclusive_variants
@@ -2128,19 +2139,20 @@ def _recommend(
         return _hold_inconclusive_winner(inp, rec, guardrails, clean_runners_up=clean_runners_up)
 
     if losers and len(losers) == len(eligible):
-        worst = min(losers, key=lambda x: x.absolute_lift)
+        worst = min(losers, key=gain)
+        harm = "harmful rise" if inp.lower_is_better else "negative lift"
         subject = (
             "every treatment"
             if len(losers) == len(comparisons)
             else ", ".join(c.treatment for c in losers)
         )
         evidence = (
-            f"Fixed-horizon significant negative lift detected for {subject} "
+            f"Fixed-horizon significant {harm} detected for {subject} "
             f"(worst: {worst.treatment}, adjusted p={worst.p_value:.6g} "
             f"<= alpha={inp.alpha:g}). "
             "Valid only when evaluated once at the planned experiment end."
             if fixed
-            else f"Significant negative lift detected for {subject} "
+            else f"Significant {harm} detected for {subject} "
             f"(worst: {worst.treatment}, {e_evidence(worst)})."
         )
         return Recommendation(
@@ -2159,7 +2171,7 @@ def _recommend(
     # winners here, so its p-value stays above alpha unless a ROPE gate held a statistically
     # significant arm. A significant loser's p-value would sit below alpha on an action that
     # did not act on it.
-    not_losing = [c for c in eligible if not (c.significant and c.absolute_lift < 0)]
+    not_losing = [c for c in eligible if not (c.significant and gain(c) < 0)]
     best_p = min((c.p_value for c in not_losing if c.p_value is not None), default=1.0)
     base_flags = (
         (["some_variants_significantly_worse"] if losers else [])
