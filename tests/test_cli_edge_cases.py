@@ -52,6 +52,8 @@ class OutputFileTests(TmpDirCase):
         both = run_cli("analyze", src, "--output", "-", "--report", "-", "--samples", 2000)
         invoke_fails(both, 2, "Error", "--output")
 
+    # The report footer names the run time, so both runs must read the same clock.
+    @patch("abwise.cli._utc_now_iso", lambda: "2026-01-02T03:04:05Z")
     def test_text_prints_the_report_in_place_of_json(self):
         src = self.write("in.csv", CSV_BASIC)
         out, report = self.dir / "out.json", self.dir / "report.md"
