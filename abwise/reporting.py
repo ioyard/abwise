@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any, NamedTuple
 
+from .group_sequential import alpha_spent_early_look
 from .models import (
     GUARDRAIL_HOLD_NOTE,
     AnalysisResult,
@@ -178,6 +179,15 @@ class _Crossing(NamedTuple):
     look: int
     z: float
     critical_value: float
+
+
+def _alpha_spent_early_look(gs: dict[str, Any], treatment: str) -> int | None:
+    """The look before the planned final one at which ``treatment`` spent the last of its alpha."""
+    fractions = [
+        *(look["comparisons"][treatment]["information_fraction"] for look in gs["previous_looks"]),
+        gs["information_fractions"][treatment],
+    ]
+    return alpha_spent_early_look(fractions, final=gs["final_look"])
 
 
 def _first_crossing(result: AnalysisResult, comp: ComparisonResult) -> _Crossing | None:
@@ -453,7 +463,11 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 f"{names}; other arms inconclusive (no decision policy enabled)."
             )
         gs = result.analysis_settings.group_sequential
-        if result.method == "sequential" or (gs is not None and not gs["final_look"]):
+        if result.method == "sequential" or (
+            gs is not None
+            and not gs["final_look"]
+            and any(_alpha_spent_early_look(gs, c.treatment) is None for c in result.comparisons)
+        ):
             return (
                 "- **Status**: Inconclusive so far — significance boundary not yet reached "
                 "(no decision policy enabled)."
@@ -739,12 +753,14 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
         p_expr = _fmt_exec_p_expr(p_label, focal.p_value)
         first = gs["first_crossing_look"][focal.treatment]
         critical = gs["critical_values"][focal.treatment]
-        boundary = (
-            f"|z| = {abs(focal.test_statistic or 0.0):.2f} vs boundary {critical:.2f} at look "
-            f"{gs['look_number']}"
-            if critical is not None
-            else f"no alpha to spend at look {gs['look_number']}"
-        )
+        spent_look = _alpha_spent_early_look(gs, focal.treatment)
+        z_expr = f"|z| = {abs(focal.test_statistic or 0.0):.2f}"
+        if critical is not None:
+            boundary = f"{z_expr} vs boundary {critical:.2f} at look {gs['look_number']}"
+        elif spent_look is not None:
+            boundary = f"{z_expr} at look {gs['look_number']}, with no alpha left"
+        else:
+            boundary = f"no alpha to spend at look {gs['look_number']}"
         crossing = _first_crossing(result, focal)
         if crossing is not None and crossing.look < gs["look_number"]:
             upper = crossing.z > 0
@@ -762,6 +778,12 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
                 f"- **Evidence**: Group-sequential test crossed the boundary at look {first} for "
                 f"`{focal.treatment}` ({boundary}; {p_expr}), indicating a statistically "
                 f"significant {direction}; the test can stop.{loser_note}"
+            )
+        if spent_look is not None:
+            return (
+                f"- **Evidence**: No boundary crossed ({boundary}; {p_expr}). All alpha was spent "
+                f"at look {spent_look}, before the planned maximum, so no later look can reject "
+                f"for `{focal.treatment}` and its result is inconclusive.{loser_note}"
             )
         if gs["final_look"]:
             return (
@@ -847,7 +869,16 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
     gs = result.analysis_settings.group_sequential
     if gs is not None:
         crossed = [c.treatment for c in result.comparisons if c.significant]
-        if len(crossed) == len(result.comparisons) or gs["final_look"]:
+        uncrossed = [c.treatment for c in result.comparisons if not c.significant]
+        spent = [name for name in uncrossed if _alpha_spent_early_look(gs, name) is not None]
+        if spent and (len(spent) == len(uncrossed) or gs["final_look"]):
+            return (
+                "- **Next step**: The test is over. "
+                f"{', '.join(f'`{name}`' for name in spent)} spent all alpha before the planned "
+                "maximum without crossing a boundary, so report that as inconclusive, not as no "
+                "effect."
+            )
+        if not uncrossed or gs["final_look"]:
             return (
                 "- **Next step**: The test has reached a verdict; review the detailed metrics "
                 "below."
@@ -1298,7 +1329,13 @@ def _group_sequential_lines(gs: dict | None) -> list[str]:
     ]
     for name, fraction in gs["information_fractions"].items():
         critical = gs["critical_values"][name]
-        boundary = f"`{critical:.4f}`" if critical is not None else "none (no alpha to spend yet)"
+        spent_look = _alpha_spent_early_look(gs, name)
+        if critical is not None:
+            boundary = f"`{critical:.4f}`"
+        elif spent_look is not None:
+            boundary = f"none (all alpha already spent at look {spent_look})"
+        else:
+            boundary = "none (no alpha to spend yet)"
         lines.append(
             f"- `{name}`: information fraction `{fraction:.4f}`, boundary on |z| {boundary}, "
             f"alpha spent so far `{_fmt_float(gs['alpha_spent'][name], 6)}`"

@@ -52,6 +52,7 @@ ANALYZE_RISK_FLAGS: tuple[str, ...] = (
     "stratum_regression_detected",
     "prior_outweighs_data",
     "bayesian_repeated_looks",
+    "alpha_spent_before_final_look",
     "fixed_horizon_peeking",
     "sparse_conversions",
     "stale_sequential_tau",

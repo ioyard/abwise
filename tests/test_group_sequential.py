@@ -339,7 +339,9 @@ def test_a_test_that_overruns_spends_the_rest_at_its_last_look(tmp_path: Path) -
     first = write_arms(tmp_path / "a.json", {"control": (20000, 800), "B": (20000, 830)})
     last = write_arms(tmp_path / "b.json", {"control": (60000, 2400), "B": (60000, 2480)})
     run_look_ok(tmp_path, first, "--max-n-total", "100000")
-    settings = run_look_ok(tmp_path, last)["analysis_settings"]["group_sequential"]
+    out = run_look_ok(tmp_path, last)
+    assert out["risk_flags"] == []
+    settings = out["analysis_settings"]["group_sequential"]
     assert settings["information_fractions"]["B"] == pytest.approx(1.2)
     assert settings["final_look"] is True
     assert settings["alpha_spent"]["B"] == 0.05
@@ -360,6 +362,38 @@ def test_information_follows_a_changed_traffic_split(tmp_path: Path) -> None:
         boundaries([0.25, 1500 / 1800], 0.05, "pocock")[0][1]
     )
     assert settings["final_look"] is False
+
+
+def test_a_ramp_that_spends_alpha_early_is_flagged(tmp_path: Path) -> None:
+    # A 10% to 50% ramp reaches the 90/10 plan's information at look 2 of 4 (#558).
+    ramp = [
+        ((9000, 360), (1000, 44)),
+        ((24000, 960), (16000, 700)),
+        ((34000, 1360), (26000, 1140)),
+        ((50000, 2000), (50000, 2200)),
+    ]
+    flags, reports = [], []
+    for k, (control, treatment) in enumerate(ramp):
+        data = write_arms(
+            tmp_path / f"{k}.json",
+            {"control": control, "t": treatment},
+            expected_split=[control[0], treatment[0]],
+        )
+        plan_args = ("--max-n-total", "100000", "--report", str(tmp_path / "r.md"))
+        checked = run_look_ok(tmp_path, data, *plan_args[:2], "--validate-only")
+        out = run_look_ok(tmp_path, data, *plan_args)
+        assert checked["risk_flags"] == out["risk_flags"]
+        assert validate_json_schema(out, get_schema("analyze-output")) == []
+        flags.append(out["risk_flags"])
+        reports.append((tmp_path / "r.md").read_text(encoding="utf-8"))
+    assert flags == [[], *[["alpha_spent_before_final_look"]] * 3]
+    for report in reports[1:]:
+        assert "no later look can reject" in report
+        assert "next planned look" not in report
+    assert "|z| = 3.15 at look 4" in reports[3]
+    assert "all alpha already spent at look 2" in reports[3]
+    assert "no alpha to spend yet" not in reports[3]
+    assert "random chance" not in reports[3]
 
 
 def test_treatments_share_a_bonferroni_boundary(tmp_path: Path) -> None:
