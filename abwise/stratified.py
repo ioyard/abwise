@@ -468,11 +468,14 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     for c, st in zip(stratum_controls, stratum_treatments_list, strict=True)
                 ]
                 if is_sparse_strata(tables):
+                    test = "stratified_fisher_exact"
                     raw_p, stat = stratified_exact_p_value(tables), None
                 else:
+                    test = "stratified_pooled_z"
                     raw_p, stat = stratified_score_test(weights, tables)
                 ci = stratified_newcombe_ci(weights, tables, z_crit)
             elif metric == "ratio":
+                test = "stratified_delta_z"
                 if v_strat <= 0.0:
                     rounding_bound = _mean_rounding_error(
                         control.visitors, overall_control_rate, treatment.visitors, t_rate
@@ -487,6 +490,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     stat = z_stat
                     ci = (diff - z_crit * se_strat, diff + z_crit * se_strat)
             else:
+                test = "stratified_welch_t"
                 has_insufficient_n = any(
                     c_moments[s][2] < 2 or t_moments[s][t_idx][2] < 2 for s in range(n_strata)
                 )
@@ -547,6 +551,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     relative_lift=rel_lift,
                     # Pooled per-unit means would not match the stratum-weighted rates.
                     ratio_components=None,
+                    test=test if raw_p is not None else None,
                     raw_p_value=float(raw_p) if raw_p is not None else None,
                     test_statistic=float(stat) if stat is not None else None,
                     degrees_of_freedom=float(df) if df is not None else None,
@@ -660,6 +665,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     relative_lift=rel_lift,
                     # Pooled per-unit means would not match the stratum-weighted rates.
                     ratio_components=None,
+                    test="stratified_msprt",
                     raw_p_value=min(1.0, 1.0 / e_val) if e_val > 0 else 1.0,
                     e_value=float(e_val),
                     ci_low=seq_ci[0],

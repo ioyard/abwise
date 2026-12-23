@@ -442,6 +442,7 @@ def _frequentist_comparisons(
                     metric,
                     c_mean,
                     t_mean,
+                    test=None if no_variance else "msprt",
                     # Always-valid p-value; _apply_correction adjusts it and sets the verdict.
                     raw_p_value=None
                     if no_variance
@@ -463,17 +464,20 @@ def _frequentist_comparisons(
             counts = (control.conversions, c_n, treatment.conversions, t_n)
             stat: float | None
             if _is_sparse_table(control, treatment):
-                raw_p, stat = fisher_exact_p_value(*counts), None
+                test, raw_p, stat = "fisher_exact", fisher_exact_p_value(*counts), None
             else:
+                test = "pooled_z"
                 raw_p, stat, _ = two_proportion_test(*counts)
             ci = newcombe_diff_ci(*counts, z_crit)
             t_part = _agresti_caffo_var(treatment.conversions, t_n)
         elif cuped_arms is None and metric in {"ratio", "quantile"}:
             # Both are asymptotically normal estimators with a variance per estimate.
+            test = "delta_z" if metric == "ratio" else "quantile_z"
             raw_p, stat, se = delta_ratio_z_test(c_mean, c_var, t_mean, t_var)
             ci = (diff, diff) if se <= 0.0 else (diff - z_crit * se, diff + z_crit * se)
             t_part = t_var
         else:
+            test = "welch_t"
             raw_p, stat, df, se = welch_t_test_from_moments(c_n, c_mean, c_var, t_n, t_mean, t_var)
             t_part = t_var / t_n
             if df is None:
@@ -514,6 +518,7 @@ def _frequentist_comparisons(
                 metric,
                 c_mean,
                 t_mean,
+                test=test if raw_p is not None else None,
                 raw_p_value=float(raw_p) if raw_p is not None else None,
                 test_statistic=float(stat) if stat is not None else None,
                 degrees_of_freedom=float(df) if df is not None else None,
@@ -580,6 +585,7 @@ def _group_sequential_comparison(
         metric,
         c_mean,
         t_mean,
+        test=None if no_variance else "group_sequential_z",
         test_statistic=None if no_variance else float(z),
         ci_low=ci_low,
         ci_high=ci_high,
