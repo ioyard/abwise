@@ -58,7 +58,7 @@ Each interval's level is its `ci_level`. A verdict in one direction reads one en
 | Statistical guardrail `outcome`: `regressed` or `non_inferior` | `alpha`, never corrected | 5% |
 | `stratified.regressions`, with `S` strata, under `bonferroni` or `none` | `alpha_per_comparison / (2 * S)` | 1.25% with 2 strata |
 
-- **Other corrections:** `holm`, `bh` and `ebh` (and `secondary_correction: "bh"`) decide `significant` and `stratified.regressions` on adjusted p-values or e-values, so they can call an arm significant at a looser level than its interval's (see [Multiple comparisons](#multiple-comparisons)).
+- **Other corrections:** `holm`, `bh` and `ebh` can call an arm significant, or a stratum regressed, at a looser level than its interval's, and `secondary_correction: "bh"` can do so for a secondary metric (see [Multiple comparisons](#multiple-comparisons)).
 - **The same data can get two answers:** a primary metric under `--non-inferiority-margin` and a `non_inferiority` guardrail on the same metric and margin can disagree, because the primary is tested at half the guardrail's level.
 - **Equivalence at the conventional 5%:** two one-sided tests at 5% read the 90% interval (Schuirmann 1987; Lakens 2017), so pass `--alpha 0.10` with `--rope`. That also moves the run's other tests to 10%.
 - **Bayesian:** the levels are posterior probabilities, not error rates, with `alpha` in place of `alpha_per_comparison`, except that `stratified.regressions` still divides `alpha` by the number of treatments.
