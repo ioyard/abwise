@@ -7,7 +7,7 @@ from statistics import NormalDist
 
 import numpy as np
 
-from .bayesian import _draw_bayesian_samples, _summarize_bayesian_draws
+from .bayesian import _draw_bayesian_samples, _summarize_bayesian_draws, prior_outweighs_data
 from .comparison import (
     _CONTROL_ZERO_ULPS,
     _EPS,
@@ -238,6 +238,8 @@ def stratum_data_risk_flags(inp: AnalysisInput) -> list[str]:
         flags.append("stratum_srm_detected")
     if metric == "ratio" and any(has_few_clusters(s_vars) for s_vars in strata):
         flags.append("few_clusters")
+    if any(prior_outweighs_data(inp.priors, s_vars) for s_vars in strata):
+        flags.append("prior_outweighs_data")
     if inp.method != "bayesian" and metric == "conversion_rate":
         arms = [_split_arms(s_vars) for s_vars in strata]
         n_treatments = len(arms[0][1])

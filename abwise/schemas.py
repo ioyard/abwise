@@ -50,6 +50,7 @@ ANALYZE_RISK_FLAGS: tuple[str, ...] = (
     "heavy_tailed_revenue",
     "subgroup_interaction_detected",
     "stratum_regression_detected",
+    "prior_outweighs_data",
     "bayesian_repeated_looks",
     "fixed_horizon_peeking",
     "sparse_conversions",

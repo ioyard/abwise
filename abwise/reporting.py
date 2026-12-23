@@ -1395,6 +1395,30 @@ def _prior_line(priors: dict[str, Any]) -> str:
     return f"- Prior: {family}"
 
 
+def _prior_outweighs_data_line(result: AnalysisResult) -> str:
+    """The arms, pooled and within strata, with fewer visitors than the prior's pseudo-count."""
+    priors = result.analysis_settings.priors
+    if priors["family"] == "beta_binomial":
+        pseudo_count = priors["alpha_prior"] + priors["beta_prior"]
+    else:
+        pseudo_count = priors["kappa0"]
+    groups = [("", result.srm)]
+    if result.stratified is not None:
+        groups += [(f" in stratum `{s.name}`", s.srm) for s in result.stratified.strata]
+    arms = ", ".join(
+        f"`{name}`{where} ({n:,})"
+        for where, srm in groups
+        for name, n in zip(srm.variants or [], srm.observed, strict=True)
+        if pseudo_count > n
+    )
+    return (
+        f"- Prior outweighs data (`prior_outweighs_data`): {_custom_prior_name(result)} counts as "
+        f"{pseudo_count:,.10g} visitors in each arm, more than the visitors in {arms}. Those "
+        "posterior means rest more on the prior than on the data. Rerun without the custom prior "
+        "to see what the data say alone."
+    )
+
+
 def _decision_policy_line(policy: dict[str, Any]) -> str:
     """The ship rule in words, naming the relative expected-loss threshold when one applied."""
     if not policy.get("enabled"):
@@ -1461,6 +1485,8 @@ def build_markdown_report(result: AnalysisResult) -> str:
                 _prior_line(settings.priors),
             ]
         )
+        if "prior_outweighs_data" in result.risk_flags:
+            lines.append(_prior_outweighs_data_line(result))
         lines.append(_decision_policy_line(settings.decision_policy))
     elif result.method == "fixed":
         mc = settings.multiple_comparisons
