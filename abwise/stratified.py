@@ -359,7 +359,12 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             overall_undefined_mean = [
                 a or b for a, b in zip(overall_undefined_mean, s_undefined, strict=True)
             ]
-            attach_rope_status(s_comparisons, rope=inp.rope, relative_rope=inp.relative_rope)
+            attach_rope_status(
+                s_comparisons,
+                rope=inp.rope,
+                relative_rope=inp.relative_rope,
+                lower_is_better=inp.lower_is_better,
+            )
             if metric != "ratio":
                 if overall_draws_bayes is None:
                     overall_draws_bayes = [w_s * arr for arr in s_draws]
@@ -374,6 +379,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 _frequentist_comparisons(s_inp, s_control, s_treatments),
                 rope=inp.rope,
                 relative_rope=inp.relative_rope,
+                lower_is_better=inp.lower_is_better,
             )
             s_bayes_arms = None
 
@@ -696,7 +702,12 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             )
         _apply_correction(overall_comparisons, correction, inp.alpha, sequential=True)
 
-    attach_rope_status(overall_comparisons, rope=inp.rope, relative_rope=inp.relative_rope)
+    attach_rope_status(
+        overall_comparisons,
+        rope=inp.rope,
+        relative_rope=inp.relative_rope,
+        lower_is_better=inp.lower_is_better,
+    )
 
     # 3. Interaction tests & pairwise contrasts
     interactions: list[InteractionResult] = []

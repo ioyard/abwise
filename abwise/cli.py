@@ -590,8 +590,7 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     default=None,
     help=(
         "Which way the primary metric improves: 'decrease' for churn, refunds or delivery time. "
-        "Never guessed from the metric. Not with a ROPE, --non-inferiority-margin or a quantile "
-        "primary metric. "
+        "Never guessed from the metric. "
         "[default: increase]"
     ),
 )
@@ -727,7 +726,8 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     help=(
         "Region of Practical Equivalence (ROPE) on absolute lift, in metric units: 'HALF' for "
         "[-HALF, HALF] (e.g. '0.005') or 'LOW,HIGH' (e.g. '--rope=-0.005,0.005'). Reports "
-        "rope_status per comparison; with --recommend a ship also needs the lift to clear HIGH."
+        "rope_status per comparison; with --recommend a ship also needs the lift to clear HIGH "
+        "(LOW with --primary-direction decrease, where LOW must be below 0)."
     ),
 )
 @_option(
@@ -737,7 +737,8 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     default=None,
     help=(
         "ROPE on relative lift, as a fraction of the control (e.g. '0.02' for +/-2%, or "
-        "'--relative-rope=-0.01,0.02'); the minimum meaningful lift is HIGH. Not with --rope."
+        "'--relative-rope=-0.01,0.02'); the minimum meaningful lift is HIGH (LOW with "
+        "--primary-direction decrease). Not with --rope."
     ),
 )
 @_option(
@@ -765,7 +766,8 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     help=(
         "Fixed and sequential: relative non-inferiority margin, a fraction of the control (e.g. 0.02 "
         "for 2%). A treatment passes when its relative interval's lower bound is above "
-        "-MARGIN (one-sided at alpha_per_comparison / 2). Not with holm, bh, ebh, strata or a ROPE."
+        "-MARGIN, or its upper bound below MARGIN with --primary-direction decrease (one-sided at "
+        "alpha_per_comparison / 2). Not with holm, bh, ebh, strata or a ROPE."
     ),
 )
 @_option(
@@ -1063,36 +1065,18 @@ def analyze(
 
     if rope is not None and relative_rope is not None:
         raise click.UsageError("Specify either --rope or --relative-rope, not both.")
-    if primary_direction == "decrease":
-        from .parsing import primary_direction_conflict
-
-        # Before the ROPE is parsed, whose own error would ask for a positive HIGH.
-        conflict = primary_direction_conflict(
-            {
-                "primary_direction": primary_direction,
-                "primary_metric": primary_metric,
-                "rope": rope,
-                "relative_rope": relative_rope,
-                "non_inferiority_margin": non_inferiority_margin,
-            },
-            cli=True,
-        )
-        if conflict is not None:
-            raise click.UsageError(conflict)
-    # A bad ROPE is raised once the merged settings show whether the direction allows one at all.
-    rope_error: ValueError | None = None
     parsed_rope: list[float] | None = None
     if rope is not None:
         try:
             parsed_rope = _parse_rope_option(rope)
         except ValueError as exc:
-            parsed_rope, rope_error = [], exc
+            raise click.ClickException(str(exc)) from exc
     parsed_relative_rope: list[float] | None = None
     if relative_rope is not None:
         try:
             parsed_relative_rope = _parse_rope_option(relative_rope, flag="--relative-rope")
         except ValueError as exc:
-            parsed_relative_rope, rope_error = [], exc
+            raise click.ClickException(str(exc)) from exc
 
     decision_policy = None
     if (
@@ -1184,6 +1168,7 @@ def analyze(
             non_inferiority_margin=non_inferiority_margin,
             planned_n_total=planned_n_total,
             primary_metric=primary_metric,
+            primary_direction=primary_direction,
             strata_source=strata_source,
         )
 
@@ -1316,6 +1301,7 @@ def analyze(
             "--primary-metric quantile needs --quantile, the level in (0, 1) (0.95 for a p95, "
             "0.5 for the median)."
         )
+    direction = input_payload.get("primary_direction")
     if input_payload.get("primary_metric") == "quantile":
         cli_q_flags = [
             flag
@@ -1328,7 +1314,7 @@ def analyze(
             if active
         ]
         if cli_q_flags:
-            raise click.UsageError(_quantile_decision_error(cli_q_flags))
+            raise click.UsageError(_quantile_decision_error(cli_q_flags, direction))
         for key in ("non_inferiority_margin", "rope", "relative_rope"):
             if (
                 key in config_payload
@@ -1336,7 +1322,7 @@ def analyze(
                 and input_payload.get(key) == config_payload[key]
             ):
                 raise click.UsageError(
-                    f"{_quantile_decision_error([key])} "
+                    f"{_quantile_decision_error([key], direction)} "
                     f"This {key} is set in [tool.abwise] in {config_source}: "
                     "remove it there or pass --no-config."
                 )
@@ -1350,22 +1336,18 @@ def analyze(
             and merged_policy.get("enabled", True) is True
         ):
             raise click.UsageError(
-                f"{_quantile_decision_error(['decision_policy.enabled'])} "
+                f"{_quantile_decision_error(['decision_policy.enabled'], direction)} "
                 f"This decision_policy.enabled is set in [tool.abwise] in {config_source}: "
                 "remove it there, pass --no-recommend, or pass --no-config."
             )
-    if input_payload.get("primary_direction") == "decrease":
-        from .parsing import primary_direction_conflict
+    for flag, bounds in (("--rope", parsed_rope), ("--relative-rope", parsed_relative_rope)):
+        if bounds is None:
+            continue
+        from .parsing import rope_bounds_error
 
-        conflict = primary_direction_conflict(input_payload, cli=primary_direction is not None)
-        if conflict is not None:
-            # The message says "quantile", but the metric is at fault, not the level.
-            keys = [key for key in config_payload if key != "quantile"]
-            raise click.UsageError(
-                blame(conflict, merged_input=input_payload, keys=keys) or conflict
-            )
-    if rope_error is not None:
-        raise click.ClickException(str(rope_error)) from rope_error
+        problem = rope_bounds_error(*bounds, name=flag, lower_is_better=direction == "decrease")
+        if problem is not None:
+            raise click.ClickException(problem)
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 

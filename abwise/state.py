@@ -787,7 +787,9 @@ class LookHistory:
             return shown_at[0]
         return self.look_number if shown_now else None
 
-    def decide_non_inferiority(self, comparisons: list[ComparisonResult], margin: float) -> None:
+    def decide_non_inferiority(
+        self, comparisons: list[ComparisonResult], margin: float, *, lower_is_better: bool = False
+    ) -> None:
         """Let the primary metric's non-inferiority stand across looks, as a guardrail's does
         (``decide_guardrail``), over the looks ``_counted_looks`` counts (issue #494).
 
@@ -798,22 +800,26 @@ class LookHistory:
         forced to another margin continues no earlier verdict.
         """
         continues = self._data is not None and self._data.get("non_inferiority_margin") == margin
+        # Times ``sign``, a loss is below 0 and the margin is ``-margin`` in both directions.
+        sign, deciding, far = 1.0, "relative_ci_low", "relative_ci_high"
+        if lower_is_better:
+            sign, deciding, far = -1.0, far, deciding
         for comp in comparisons:
             verdict = comp.non_inferiority
             assert verdict is not None
             counted = self._counted_looks(comp.treatment) if continues else []
-            highs = [record.get("relative_ci_high") for _, record in counted]
-            if any(high is not None and high < -margin for high in highs):
+            ends = [record.get(far) for _, record in counted]
+            if any(end is not None and sign * end < -margin for end in ends):
                 counted = []
             bounds = {
-                number: record["relative_ci_low"]
+                number: record[deciding]
                 for number, record in counted
-                if record.get("relative_ci_low") is not None
+                if record.get(deciding) is not None
             }
             look = self._non_inferior_look(
-                [number for number, bound in bounds.items() if bound > -margin],
+                [number for number, bound in bounds.items() if sign * bound > -margin],
                 verdict.non_inferior is True,
-                comp.relative_lift is None or comp.relative_lift < -margin,
+                comp.relative_lift is None or sign * comp.relative_lift < -margin,
             )
             verdict.non_inferior_look = look
             if look in bounds:

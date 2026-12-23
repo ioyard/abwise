@@ -195,7 +195,10 @@ def _parse_prior_nig_option(raw: str) -> dict[str, dict[str, float]]:
 
 
 def _parse_rope_option(raw: str, *, flag: str = "--rope") -> list[float]:
-    """Parse --rope / --relative-rope 'HALF' -> [-HALF, HALF] or 'LOW,HIGH' -> [LOW, HIGH]."""
+    """Parse --rope / --relative-rope 'HALF' -> [-HALF, HALF] or 'LOW,HIGH' -> [LOW, HIGH].
+
+    The bounds' signs are checked once the primary direction is known (``rope_bounds_error``).
+    """
     text = raw.strip()
     example = "0.02" if flag == "--relative-rope" else "0.005"
     if not text:
@@ -214,11 +217,6 @@ def _parse_rope_option(raw: str, *, flag: str = "--rope") -> list[float]:
     if len(parts) == 2:
         low = _parse_finite_cli_float(parts[0], f"low bound in {flag}")
         high = _parse_finite_cli_float(parts[1], f"high bound in {flag}")
-        if not (low <= 0.0 < high):
-            raise ValueError(
-                f"{flag} requires LOW <= 0 < HIGH (practical equivalence around 0 with a positive "
-                f"minimum meaningful lift), got [{low}, {high}]."
-            )
         return [low, high]
     raise ValueError(f"Malformed {flag} {raw!r}: expected 'HALF' or 'LOW,HIGH'.")
 
@@ -1171,15 +1169,20 @@ def _reject_aa_under_group_sequential(method_source: str) -> NoReturn:
     )
 
 
-def _quantile_decision_error(names: Sequence[str]) -> str:
+def _quantile_decision_error(names: Sequence[str], primary_direction: object = None) -> str:
     """Message for directional decision flags/keys rejected on a quantile primary metric."""
     joined = ", ".join(names)
     verb = "does not" if len(names) == 1 else "do not"
     omit = f"Omit {names[0]}" if len(names) == 1 else "Omit them"
+    reason = (
+        "abwise has no recommendation for a quantile."
+        if primary_direction == "decrease"
+        else "quantile metrics have no direction (e.g. lower-is-better latency vs "
+        "higher-is-better value), so directional decision rules would invert lower-is-better "
+        "metrics."
+    )
     return (
-        f"{joined} {verb} apply to primary_metric 'quantile': quantile metrics have no "
-        "direction (e.g. lower-is-better latency vs higher-is-better value), so directional "
-        f"decision rules would invert lower-is-better metrics. {omit} to get the quantile "
+        f"{joined} {verb} apply to primary_metric 'quantile': {reason} {omit} to get the quantile "
         "estimate and interval, or use a statistical quantile guardrail with direction "
         "'decrease'."
     )
@@ -1211,6 +1214,7 @@ def _validate_analyze_method_flags(
     non_inferiority_margin: float | None = None,
     planned_n_total: int | None = None,
     primary_metric: str | None = None,
+    primary_direction: str | None = None,
     strata_source: str | None = None,
     method_source: str,
     aa: bool,
@@ -1303,7 +1307,9 @@ def _validate_analyze_method_flags(
             if active
         ]
         if quantile_decision_flags:
-            raise click.UsageError(_quantile_decision_error(quantile_decision_flags))
+            raise click.UsageError(
+                _quantile_decision_error(quantile_decision_flags, primary_direction)
+            )
     if correction not in (None, "none") and effective_method == "bayesian":
         raise click.UsageError(
             f"--correction {correction} only applies to --method sequential or fixed, not "

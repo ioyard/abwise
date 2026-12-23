@@ -574,10 +574,19 @@ def _analyze(
             srm_passed=srm_result.passed,
         )
     # After the state history: a sequential or group-sequential look may replace the intervals.
-    attach_rope_status(comparisons, rope=inp.rope, relative_rope=inp.relative_rope)
-    attach_non_inferiority(comparisons, inp.non_inferiority_margin)
+    attach_rope_status(
+        comparisons,
+        rope=inp.rope,
+        relative_rope=inp.relative_rope,
+        lower_is_better=inp.lower_is_better,
+    )
+    attach_non_inferiority(
+        comparisons, inp.non_inferiority_margin, lower_is_better=inp.lower_is_better
+    )
     if sequential_history is not None and inp.non_inferiority_margin is not None:
-        sequential_history.decide_non_inferiority(comparisons, inp.non_inferiority_margin)
+        sequential_history.decide_non_inferiority(
+            comparisons, inp.non_inferiority_margin, lower_is_better=inp.lower_is_better
+        )
     secondary_results = evaluate_secondary_metrics(inp)
     stratified_result = evaluate_stratified(inp) if inp.strata else None
 

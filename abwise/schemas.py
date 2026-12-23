@@ -474,7 +474,10 @@ def _sequential_look_schema() -> dict[str, Any]:
                             "type": ["number", "null"],
                             "description": (
                                 "This look's relative_ci_high. Below -margin, it ends the "
-                                "non_inferiority verdicts of earlier looks. Absent in looks "
+                                "non_inferiority verdicts of earlier looks. When "
+                                "primary_direction is 'decrease' the two bounds swap roles: a "
+                                "later verdict can stand on this one, and relative_ci_low above "
+                                "margin ends earlier ones. Absent in looks "
                                 "written before abwise recorded it."
                             ),
                         },
@@ -1517,7 +1520,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "above_rope (all above high), below_rope (all below low), equivalent (all "
                     "inside), futile (below high but reaching under low), inconclusive (reaches "
                     "above high), undefined (no interval, e.g. a relative ROPE with a control "
-                    "of 0). null when no ROPE is set. Every method."
+                    "of 0). When primary_direction is 'decrease', futile is above low but reaching "
+                    "over high, and inconclusive reaches below low. null when no ROPE is set. Every method."
                 ),
             },
             "non_inferiority": {
@@ -1535,7 +1539,9 @@ def _comparison_result_schema() -> dict[str, Any]:
                                 "type": ["number", "null"],
                                 "description": (
                                     "relative_ci_low, the lower bound of the "
-                                    "(1 - alpha_per_comparison) relative interval; null when "
+                                    "(1 - alpha_per_comparison) relative interval, or "
+                                    "relative_ci_high, its upper bound, when "
+                                    "primary_direction is 'decrease'; null when "
                                     "there is no finite bound. When the verdict stands from an "
                                     "earlier look (non_inferior_look), that look's bound."
                                 ),
@@ -1543,7 +1549,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                             "non_inferior": {
                                 "type": ["boolean", "null"],
                                 "description": (
-                                    "true when deciding_bound > -margin: a one-sided test at "
+                                    "true when deciding_bound > -margin (< margin when "
+                                    "primary_direction is 'decrease'): a one-sided test at "
                                     "alpha_per_comparison / 2. null with null_reason when "
                                     "deciding_bound is null."
                                 ),
@@ -2050,8 +2057,7 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "recommendation, probability_beats_control, expected_loss, probability_best, "
                     "multi_arm_expected_loss and stratified.regressions. Lifts, intervals, "
                     "p-values and e-values keep their sign, and guardrails and secondary metrics "
-                    "are not affected. 'decrease' is not allowed with rope, relative_rope, "
-                    "non_inferiority_margin or primary_metric 'quantile'."
+                    "are not affected."
                 ),
             },
             "quantile": _QUANTILE_LEVEL_INPUT,
@@ -2199,7 +2205,8 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "default": None,
                 "description": (
                     "Optional Region of Practical Equivalence [low, high] (low <= 0 < high) on "
-                    "absolute lift, in metric units. Every method reports rope_status; with "
+                    "absolute lift, in metric units (low < 0 <= high when primary_direction is "
+                    "'decrease', where low takes the place of high below). Every method reports rope_status; with "
                     "the recommendation on, a ship also needs the point estimate >= high "
                     "(or P(above ROPE) >= 0.5 for Bayesian, which can fire when rope_status is "
                     "'inconclusive'), and an interval that rules out lifts above high gives "
@@ -2219,7 +2226,8 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "default": None,
                 "description": (
                     "Optional ROPE [low, high] (low <= 0 < high) on relative lift, as a fraction "
-                    "of the control (e.g. [-0.02, 0.02]); high is the minimum meaningful lift. "
+                    "of the control (e.g. [-0.02, 0.02]); high is the minimum meaningful lift "
+                    "(low < 0 <= high, and low is, when primary_direction is 'decrease'). "
                     "Gates the recommendation like rope. Not with rope, method='group-sequential', "
                     "or strata outside method='bayesian'."
                 ),
@@ -2234,9 +2242,10 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "fraction of the control (e.g. 0.02 for 2%). method='fixed' or 'sequential' "
                     "only. Each "
                     "comparison reports non_inferiority: non-inferior when relative_ci_low "
-                    "> -margin, a one-sided test at alpha_per_comparison / 2. With the "
+                    "> -margin (relative_ci_high < margin when primary_direction is 'decrease'), a "
+                    "one-sided test at alpha_per_comparison / 2. With the "
                     "recommendation on, ships the non-inferior treatment with the largest "
-                    "relative lift, otherwise do_not_ship (for sequential, stop_and_rollback "
+                    "relative lift (the smallest under 'decrease'), otherwise do_not_ship (for sequential, stop_and_rollback "
                     "when every treatment is significantly worse, else "
                     "continue_collecting_data). Not with strata, correction 'holm', 'bh' or "
                     "'ebh', rope or relative_rope."
@@ -3458,7 +3467,9 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "probability that the effect is real. 'relative_ci_low' (with "
                     "non_inferiority_margin) is the deciding bound of a non-inferiority "
                     "decision: the shipped treatment's relative_ci_low, or the highest one "
-                    "when none clears -margin. 'rule' means a read below planned_n_total, a "
+                    "when none clears -margin. 'relative_ci_high' takes its place when "
+                    "primary_direction is 'decrease': the shipped treatment's, or the lowest one "
+                    "when none is below margin. 'rule' means a read below planned_n_total, a "
                     "failed guardrail, unit check, balance check (stratum SRM, covariate "
                     "imbalance/leakage, differential blank outcomes), or compromised --state history decided the action, not one "
                     "statistic; its value is null and the details are in 'rationale', 'guardrails' "
@@ -3492,14 +3503,14 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "properties": {
                             "kind": {
                                 "type": "string",
-                                "const": "relative_ci_low",
+                                "enum": ["relative_ci_low", "relative_ci_high"],
                                 "description": (
                                     "'value' is a bound on the relative lift, not a probability."
                                 ),
                             },
                             "value": {
                                 "type": "number",
-                                "description": "The deciding relative_ci_low.",
+                                "description": "The deciding relative interval bound.",
                             },
                         },
                         "required": ["kind", "value"],
@@ -4780,6 +4791,15 @@ def build_duration_input_schema() -> dict[str, Any]:
                 "default": 60,
                 "description": "Maximum search horizon in days, at most 36500 (bayesian method only).",
             },
+            "primary_direction": {
+                "type": "string",
+                "enum": ["increase", "decrease"],
+                "default": "increase",
+                "description": (
+                    "Which way the metric improves (bayesian method only). 'decrease' plans to "
+                    "ship a drop, so the MDE must be negative."
+                ),
+            },
         },
         "additionalProperties": False,
     }
@@ -4791,7 +4811,7 @@ _PLANNING_CONFIG_SOURCE = {
     "type": ["string", "null"],
     "description": (
         "Absolute path of the pyproject.toml whose [tool.abwise] table was loaded (it can set "
-        "method and cuped_r_squared), or null when none was found or --no-config was given."
+        "method, cuped_r_squared and, for a Bayesian duration plan, primary_direction), or null when none was found or --no-config was given."
     ),
 }
 
@@ -4800,7 +4820,8 @@ _PLANNING_CONFIG_UNUSED = {
     "items": {"enum": ["alpha", "expected_split"]},
     "description": (
         "Keys set in [tool.abwise] whose value would change this plan but which the plan did "
-        "not apply (duration and power read only method and cuped_r_squared; pass the flag to "
+        "not apply (duration and power read method and cuped_r_squared, and a Bayesian duration "
+        "plan reads primary_direction; pass the flag to "
         "use alpha or expected_split). Empty when none, or when no config was loaded."
     ),
 }
@@ -4901,6 +4922,13 @@ def build_duration_output_schema() -> dict[str, Any]:
                         "description": (
                             "Expected CUPED variance-reduction R^2 used to scale variance by "
                             "(1 - R^2); omitted when 0."
+                        ),
+                    },
+                    "primary_direction": {
+                        "const": "decrease",
+                        "description": (
+                            "A Bayesian plan to ship a drop, for a metric where lower is better; "
+                            "omitted when higher is better."
                         ),
                     },
                 },

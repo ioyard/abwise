@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import numbers
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import MISSING, asdict, fields, is_dataclass, replace
 from typing import Any, TypeGuard, cast
 
@@ -556,20 +556,38 @@ def _parse_priors(raw: Any) -> BayesianPriors | None:
     return BayesianPriors(beta=beta, nig=nig)
 
 
-def _parse_rope(raw: object, *, field_name: str = "rope") -> tuple[float, float] | None:
+def rope_bounds_error(low: float, high: float, *, name: str, lower_is_better: bool) -> str | None:
+    """Why ``[low, high]`` is no ROPE in this direction, or None when it is one."""
+    if low < 0.0 <= high if lower_is_better else low <= 0.0 < high:
+        return None
+    rule, sign, move = (
+        ("low < 0 <= high", "negative", "drop, because a lower metric is better")
+        if lower_is_better
+        else ("low <= 0 < high", "positive", "lift")
+    )
+    if name.startswith("--"):
+        rule = rule.replace("low", "LOW").replace("high", "HIGH")
+    else:
+        name = f"'{name}'"
+    return (
+        f"{name} requires {rule} (practical equivalence around 0 with a {sign} minimum meaningful "
+        f"{move}), got [{low}, {high}]."
+    )
+
+
+def _parse_rope(
+    raw: object, *, field_name: str = "rope", lower_is_better: bool = False
+) -> tuple[float, float] | None:
     if raw is None:
         return None
     if not isinstance(raw, (list, tuple)) or len(raw) != 2:
-        raise ValueError(
-            f"'{field_name}' must be a 2-element list [low, high] with low <= 0 < high."
-        )
+        rule = "low < 0 <= high" if lower_is_better else "low <= 0 < high"
+        raise ValueError(f"'{field_name}' must be a 2-element list [low, high] with {rule}.")
     low = _require_finite_float(raw[0], f"{field_name}[0]")
     high = _require_finite_float(raw[1], f"{field_name}[1]")
-    if not (low <= 0.0 < high):
-        raise ValueError(
-            f"'{field_name}' requires low <= 0 < high (practical equivalence around 0 with a "
-            f"positive minimum meaningful lift), got [{low}, {high}]."
-        )
+    error = rope_bounds_error(low, high, name=field_name, lower_is_better=lower_is_better)
+    if error is not None:
+        raise ValueError(error)
     return (low, high)
 
 
@@ -1359,8 +1377,13 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         raise ValueError(f"experiment_name must be a string, got {type(experiment_name).__name__}.")
     look_id = _validate_look_id(payload.get("look_id"))
     priors = _parse_priors(payload.get("priors"))
-    rope = _parse_rope(payload.get("rope"), field_name="rope")
-    relative_rope = _parse_rope(payload.get("relative_rope"), field_name="relative_rope")
+    lower_is_better = payload.get("primary_direction") == "decrease"
+    rope = _parse_rope(payload.get("rope"), field_name="rope", lower_is_better=lower_is_better)
+    relative_rope = _parse_rope(
+        payload.get("relative_rope"),
+        field_name="relative_rope",
+        lower_is_better=lower_is_better,
+    )
     return AnalysisInput(
         experiment_name=experiment_name or "experiment",
         method=method,
@@ -1668,19 +1691,7 @@ def _validate_rope(inp: AnalysisInput) -> None:
     if inp.rope is not None and inp.relative_rope is not None:
         raise ValueError("Specify either 'rope' or 'relative_rope', not both.")
     for field_name, bounds in (("rope", inp.rope), ("relative_rope", inp.relative_rope)):
-        if bounds is None:
-            continue
-        if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
-            raise ValueError(
-                f"'{field_name}' must be a 2-element (low, high) pair with low <= 0 < high."
-            )
-        low = _require_finite_float(bounds[0], f"{field_name}[0]")
-        high = _require_finite_float(bounds[1], f"{field_name}[1]")
-        if not (low <= 0.0 < high):
-            raise ValueError(
-                f"'{field_name}' requires low <= 0 < high (practical equivalence around 0 with a "
-                f"positive minimum meaningful lift), got [{low}, {high}]."
-            )
+        _parse_rope(bounds, field_name=field_name, lower_is_better=inp.lower_is_better)
     if inp.relative_rope is not None and inp.method == "group-sequential":
         raise ValueError(
             "relative_rope requires relative confidence intervals, which 'group-sequential' "
@@ -1747,49 +1758,11 @@ def _validate_non_inferiority(inp: AnalysisInput) -> None:
         raise ValueError(conflict)
 
 
-def primary_direction_conflict(settings: Mapping[str, Any], *, cli: bool) -> str | None:
-    """Why ``primary_direction`` 'decrease' cannot run with these settings, or None when it can.
-
-    ``settings`` maps input fields to their values. The ROPE and the margin still put the
-    meaningful change above 0 and the tolerated one below it, and a quantile has no
-    recommendation to turn round.
-    """
-
-    def named(field: str) -> str:
-        return "--" + field.replace("_", "-") if cli else field
-
-    if settings.get("primary_direction") != "decrease":
-        return None
-    decrease = f"{named('primary_direction')} decrease"
-    if settings.get("primary_metric") == "quantile":
-        return (
-            f"{decrease} does not apply to primary_metric 'quantile', which has no recommendation "
-            "to turn round. Read the sign of its lift, or use a statistical quantile guardrail "
-            "with direction 'decrease'."
-        )
-    given = [
-        named(field)
-        for field in ("rope", "relative_rope", "non_inferiority_margin")
-        if settings.get(field) is not None
-    ]
-    if not given:
-        return None
-    return (
-        f"{decrease} cannot be combined with {', '.join(given)} yet: "
-        f"{'it reads' if len(given) == 1 else 'they read'} a higher metric as better. Leave "
-        f"{'it' if len(given) == 1 else 'them'} out and compare the interval with your limit "
-        "yourself."
-    )
-
-
 def _validate_primary_direction(inp: AnalysisInput) -> None:
     if inp.primary_direction not in DIRECTIONS:
         raise ValueError(
             f"primary_direction must be 'increase' or 'decrease', got {inp.primary_direction!r}."
         )
-    conflict = primary_direction_conflict(vars(inp), cli=False)
-    if conflict is not None:
-        raise ValueError(conflict)
 
 
 def _validate_planned_n_total(inp: AnalysisInput) -> None:
@@ -2078,9 +2051,14 @@ def validate_input(inp: AnalysisInput) -> None:
                 if len(quantile_decision_fields) == 1
                 else "Omit them"
             )
+            reason = (
+                "abwise has no recommendation for a quantile. "
+                if inp.lower_is_better
+                else "quantile metrics have no direction, so directional decision rules would "
+                "invert lower-is-better metrics. "
+            )
             raise ValueError(
-                f"{joined} {verb} apply to primary_metric 'quantile': quantile metrics have no "
-                "direction, so directional decision rules would invert lower-is-better metrics. "
+                f"{joined} {verb} apply to primary_metric 'quantile': {reason}"
                 f"{omit} to get the quantile estimate and interval, or use a statistical "
                 "quantile guardrail with direction 'decrease'."
             )
