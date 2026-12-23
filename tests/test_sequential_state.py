@@ -278,23 +278,30 @@ class TestLaterLooks:
         result = run_cli("analyze", data, "--no-config", "--state", tmp_path / "exp.state.json")
         invoke_fails(result, 1, "primary_metric")
 
-    def test_a_changed_variant_set_is_rejected(self, tmp_path):
-        ok(run_look(tmp_path, LOOK_1))
-        arms = {"control": (20000, 800), "B": (20000, 900), "C": (20000, 850)}
-        invoke_fails(run_look(tmp_path, arms), 1, "treatments")
+    @pytest.mark.parametrize(
+        "arms", [["control", "A", "B", "C"], ["control", "A", "C"], ["A", "B"]]
+    )
+    def test_an_added_swapped_or_control_arm_change_asks_for_a_new_experiment(self, tmp_path, arms):
+        ok(run_look(tmp_path, dict.fromkeys(["control", "A", "B"], (10000, 400))))
+        result = run_look(tmp_path, dict.fromkeys(arms, (20000, 800)))
+        invoke_fails(result, 1, "treatments", "start a new experiment")
+        assert "--force" not in result.output and "Stopping one arm" not in result.output
 
     @pytest.mark.parametrize(
         "method", [["sequential"], ["group-sequential", "--max-n-total", "90000"]]
     )
     def test_a_stopped_arm_points_to_the_docs_not_to_force(self, tmp_path, method):
-        """#627: --force on a look without the stopped arm blocks every later recommendation."""
+        """#627: --force on a look without the stopped arm blocks every later recommendation.
+
+        Not even when another setting differs: here the new --alpha went to the old state file.
+        """
         state = tmp_path / "s.json"
         looks = [
             {"control": (10000, 400), "A": (10000, 430), "B": (10000, 300)},
             {"control": (20000, 800), "A": (20000, 870)},
         ]
-        for arms in looks:
-            path = write_input(tmp_path / "look.json", arms)
+        for arms, alpha in zip(looks, (0.05, 0.025), strict=True):
+            path = write_input(tmp_path / "look.json", arms, alpha=alpha)
             result = run_cli("analyze", path, "--no-config", "--state", state, "--method", *method)
         invoke_fails(result, 1, "treatments", "Stopping one arm")
         assert "--force" not in result.output

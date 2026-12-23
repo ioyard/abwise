@@ -406,14 +406,20 @@ class LookHistory:
             f"An older file was probably passed: pass the latest cumulative data.{advice}"
         )
 
-    def _stopped_arm_advice(self, inp: AnalysisInput) -> str:
-        """Where to read how to go on, when this look leaves out a recorded treatment."""
+    def _changed_arms_advice(self, inp: AnalysisInput) -> str:
+        """How to go on when this look's treatments are not the recorded ones, else ""."""
         assert self._data is not None
-        if not {v.name for v in inp.variants if not v.is_control} < set(self._data["treatments"]):
+        if not treatments_mismatch(self._data["treatments"], inp):
             return ""
+        arms = {v.name for v in inp.variants}
+        if self._data["control_variant"] in arms and arms < set(self.looks[0]["arms"]):
+            return (
+                ' If you stopped an arm, follow "Stopping one arm" in docs/methods.md to keep '
+                "testing the others."
+            )
         return (
-            ' If you stopped an arm, follow "Stopping one arm" in docs/methods.md to keep testing '
-            "the others."
+            " Keep the recorded arms and their names at every look. To test other arms, start a "
+            "new experiment with its own state file."
         )
 
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
@@ -440,13 +446,12 @@ class LookHistory:
         mismatches = find_mismatches()
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
-            never_forced = ("experiment_name:", "treatments:")
-            force_advice = (
+            only_renamed = all(m.startswith("experiment_name:") for m in mismatches)
+            force_advice = self._changed_arms_advice(inp) or (
                 ""
-                if all(m.startswith(never_forced) for m in mismatches)
+                if only_renamed
                 else " Pass --force to record the look anyway (flagged state_mismatch)."
             )
-            force_advice += self._stopped_arm_advice(inp)
             if self._count_mismatches(inp):
                 force_advice += (
                     " If bot filtering or deduplication lowered the counts, start a new state file "

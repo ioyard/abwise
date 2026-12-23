@@ -718,7 +718,7 @@ class GroupSequentialHistory(LookHistory):
                     f"(look {self.look_number}):\n{listed}\n"
                     "Every look must analyze the cumulative data of the same experiment with the "
                     "same settings, or the boundaries no longer control the type I error."
-                    f"{self._stopped_arm_advice(inp)}"
+                    f"{self._changed_arms_advice(inp)}"
                 )
             if len(self.looks) >= MAX_LOOKS:
                 raise StateError(
