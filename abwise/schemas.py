@@ -2412,6 +2412,25 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "items": {"type": "string"},
                     },
                     "null_preserved": {"type": "boolean"},
+                    "flagged_metrics": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": {"enum": ["secondary_metric", "guardrail"]},
+                                "name": {"type": "string"},
+                                "treatment": {"type": "string"},
+                            },
+                            "required": ["kind", "name", "treatment"],
+                            "additionalProperties": False,
+                        },
+                        "description": (
+                            "Secondary metrics and statistical guardrails that differ from "
+                            "control in either direction at alpha / K, for the K such "
+                            "comparisons tested. Any entry fails the check. Absent when the "
+                            "input has no secondary metrics or guardrails."
+                        ),
+                    },
                     "passed": {"type": "boolean"},
                     "reason": {"type": "string"},
                     "resampling": {"$ref": "#/$defs/AaResampling"},

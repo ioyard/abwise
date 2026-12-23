@@ -16,5 +16,6 @@ Read this when `srm.passed` is `false`, a data-quality flag is in `risk_flags`, 
 
 ## A/A calibration
 
+- `--aa` also fails when a secondary metric or statistical guardrail differs from control, in either direction, at `alpha / K` over the `K` such comparisons. `aa_check.flagged_metrics` lists each `kind`, `name` and `treatment`: check that metric's logging in both arms. Threshold guardrails have no test and cannot fail it, so read their `guardrails[].passed` yourself.
 - On row-level pre-period data, add `--aa-resamples 1000` to measure the analysis's false-positive rate on that data (`aa_check.resampling`; an inflated rate adds `aa_resampling_failed`), e.g. before trusting a t-test on `heavy_tailed_revenue`.
 - Resampling reassigns each row on its own, so it only measures the design you ran when the rows are what was randomized. For a cluster-randomized test (whole accounts or households assigned), member rows can pass even when the real false-positive rate is several times `alpha`, with or without a member-level `unit=` column. Aggregate to one row per cluster with `numerator=`, `denominator=` and `unit=<cluster id>` (see `docs/methods.md`, "Cluster-randomized tests") before `--aa-resamples`.
