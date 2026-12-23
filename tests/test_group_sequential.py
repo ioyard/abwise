@@ -426,6 +426,30 @@ def test_a_ramp_that_spends_alpha_early_is_flagged(tmp_path: Path) -> None:
     assert "random chance" not in reports[3]
 
 
+def test_a_test_that_spent_its_alpha_early_gives_the_rope_reading(tmp_path: Path) -> None:
+    # The ramp above, with a flat treatment: look 2 spends the last of alpha and has an interval.
+    looks = [
+        ((9000, 360), (1000, 40)),
+        ((24000, 960), (16000, 640)),
+        ((34000, 1360), (26000, 1040)),
+    ]
+    reports = []
+    for k, (control, treatment) in enumerate(looks):
+        data = write_arms(
+            tmp_path / f"{k}.json",
+            {"control": control, "t": treatment},
+            expected_split=[control[0], treatment[0]],
+        )
+        args = ("--max-n-total", "100000", "--rope", "0.01", "--text")
+        reports.append(run_look(tmp_path, data, *args).output)
+    reading = "the interval rules out a lift outside -1 pp to +1 pp"
+    assert f"without crossing a boundary. Report that {reading}." in reports[1]
+    assert f"no later look can reject for `t`, but {reading}." in reports[1]
+    assert "inconclusive" not in reports[1].lower()
+    # Look 3 has no boundary, so no interval to read.
+    assert "report that as inconclusive, not as no effect." in reports[2]
+
+
 def test_treatments_share_a_bonferroni_boundary(tmp_path: Path) -> None:
     arms = {"control": (30000, 1200), "B": (30000, 1380), "C": (30000, 1190)}
     out = run_look_ok(tmp_path, write_arms(tmp_path / "a.json", arms), "--max-n-total", "180000")

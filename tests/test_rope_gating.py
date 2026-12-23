@@ -367,3 +367,11 @@ def test_an_arm_without_an_interval_keeps_the_test_from_being_ruled_out(
         assert "`B` has no interval to compare with the ROPE" in headline
         assert "The test can stop" not in report
         assert "no meaningful effect" not in report.lower()
+
+
+def test_a_read_below_the_planned_sample_gives_no_rope_verdict() -> None:
+    args = ("--method", "fixed", "--rope", "0.005", "--planned-n-total", "1000000", "--text")
+    for extra in ((), ("--recommend",)):
+        report = run_cli("analyze", "-", "--no-config", *args, *extra, stdin=FLAT).output
+        assert "no meaningful effect" not in report.lower()
+        assert "Keep the test running and decide once, at 1,000,000 visitors" in report

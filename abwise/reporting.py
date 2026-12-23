@@ -223,9 +223,12 @@ def _rope_reading(
 ) -> _RopeReading | None:
     """What the intervals of undecided ``comparisons`` say about the ROPE's upper bound.
 
-    ``None`` without a ROPE, or when no comparison has an interval to compare with it. One
-    comparison without an interval keeps the whole reading from being ruled out.
+    ``None`` without a ROPE, below the planned sample size, or when no comparison has an
+    interval to compare with it. One comparison without an interval keeps the whole reading
+    from being ruled out.
     """
+    if "before_planned_sample" in result.risk_flags:
+        return None
     settings = result.analysis_settings
     readable = [c for c in comparisons if c.rope_status not in (None, "undefined")]
     if not readable:
@@ -483,7 +486,11 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"- **Decision**: Do not ship — {names} {verb} significantly better than "
                     f"`{result.control_variant}`, but {reason}."
                 )
-            if reading is not None and (result.method == "fixed" or "ROPE" in rec.rationale):
+            # Bayesian losers and stratum regressions also give do_not_ship, for other reasons.
+            rope_decided = rec.evidence.kind != "rule" and any(
+                c.rope_status in ("equivalent", "futile", "below_rope") for c in eligible
+            )
+            if reading is not None and (result.method == "fixed" or rope_decided):
                 return f"- **Decision**: Do not ship ({reading.verdict}) — {reading.reason}."
             if result.method == "fixed":
                 return (
@@ -869,10 +876,16 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
                 f"significant {direction}; the test can stop.{loser_note}"
             )
         if spent_look is not None:
+            reading = _rope_reading(result, [focal])
+            outcome = (
+                f", but {reading.reason}"
+                if reading is not None and reading.ruled_out
+                else " and its result is inconclusive"
+            )
             return (
                 f"- **Evidence**: No boundary crossed ({boundary}; {p_expr}). All alpha was spent "
                 f"at look {spent_look}, before the planned maximum, so no later look can reject "
-                f"for `{focal.treatment}` and its result is inconclusive.{loser_note}"
+                f"for `{focal.treatment}`{outcome}.{loser_note}"
             )
         if gs["final_look"]:
             return (

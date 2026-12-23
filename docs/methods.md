@@ -454,7 +454,7 @@ What to do next depends on the method:
 - **`fixed`:** the test has had its one look, so do not add data to it. If the result is `inconclusive` and the question still matters, plan a new, larger run with [`abwise duration`](duration.md).
 - **`sequential`:** keep collecting, or stop on the last day you fixed in advance and report the reading at that point. A ROPE passed from the first look gives a flat test a stopping rule: `--recommend` returns `do_not_ship` once the interval rules out a lift above the bound. Without a ROPE it keeps returning `continue_collecting_data` ([When a sequential test ends](duration.md#when-a-sequential-test-ends)).
 - **`bayesian`:** read `rope_status` once, at the planned sample size. Without a ROPE, a flat test usually returns `continue_collecting_data` at any size.
-- **`group-sequential`:** the test is over at the final look. Its repeated intervals cover the true lift at every look, so a reading of `equivalent` or `futile` at an interim look also holds, and the test can stop there. Use `--rope`, since `--relative-rope` is not supported.
+- **`group-sequential`:** the test is over at the final look. Its repeated intervals cover the true lift at every look, so a reading of `equivalent` or `futile` at an interim look also holds, and the test can stop there. A treatment flagged `alpha_spent_before_final_look` has its last interval at the look that spent the alpha, so take the reading from that look. Use `--rope`, since `--relative-rope` is not supported.
 
 ## Standalone SRM check
 
