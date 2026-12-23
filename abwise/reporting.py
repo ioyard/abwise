@@ -1571,7 +1571,7 @@ def _sequential_comparison_lines(result: AnalysisResult, comp: ComparisonResult)
     ]
 
 
-def _group_sequential_lines(gs: dict | None) -> list[str]:
+def _group_sequential_lines(gs: dict | None, looks_before_cap: list[int] | None) -> list[str]:
     """The boundary and look-history lines of a group-sequential look."""
     if gs is None:
         return []
@@ -1601,6 +1601,12 @@ def _group_sequential_lines(gs: dict | None) -> list[str]:
             f"{look['look_number']} ({look['n_total']:,} visitors)" for look in previous
         )
         lines.append(f"- Earlier looks: {history}")
+    if looks_before_cap:
+        lines.append(
+            "- Left out, from before the `--winsorize` cap was kept: look(s) "
+            f"{', '.join(map(str, looks_before_cap))} (a boundary crossed there does not count "
+            "at this look)"
+        )
     srm_failed = gs.get("srm_failed_looks") or []
     if srm_failed:
         failed_list = ", ".join(str(n) for n in srm_failed)
@@ -1624,14 +1630,16 @@ def _capped_revenue_share(result: AnalysisResult, winsor: dict[str, Any]) -> flo
     return at_cap * float(winsor.get("cap_value") or 0.0) / total if total > 0.0 else 0.0
 
 
-def _sequential_state_lines(seq: dict | None, winsor: dict | None = None) -> list[str]:
+def _sequential_state_lines(
+    seq: dict | None, winsor: dict | None, looks_before_cap: list[int] | None
+) -> list[str]:
     """Summary lines for a look tracked with ``--state``."""
     if seq is None:
         return []
     uncapped = (
         ""
-        if not winsor or winsor.get("cap_look") == 1
-        else (", unless that look came before the one that sets the `--winsorize` cap")
+        if not winsor or winsor.get("cap_look") == 1 or looks_before_cap is None
+        else ", unless that look came before the one that sets the `--winsorize` cap"
     )
     rule = (
         f"a threshold crossed at any look stays crossed (running max e-value){uncapped}"
@@ -1755,7 +1763,8 @@ def _decision_policy_line(policy: dict[str, Any]) -> str:
     )
 
 
-def build_markdown_report(result: AnalysisResult) -> str:
+def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | None = None) -> str:
+    """The Markdown report; ``looks_before_cap`` as ``LookHistory.looks_before_cap`` gives it."""
     risk_flags_display = ", ".join(result.risk_flags) if result.risk_flags else "none"
     lines = [
         f"# A/B Analysis Report: {result.experiment_name}",
@@ -1826,7 +1835,7 @@ def build_markdown_report(result: AnalysisResult) -> str:
                 _multiple_comparisons_line(mc, stratified=result.stratified is not None),
             ]
         )
-        lines.extend(_group_sequential_lines(settings.group_sequential))
+        lines.extend(_group_sequential_lines(settings.group_sequential, looks_before_cap))
     else:
         mc = settings.multiple_comparisons
         lines.extend(
@@ -1839,7 +1848,9 @@ def build_markdown_report(result: AnalysisResult) -> str:
         )
         lines.extend(
             _sequential_state_lines(
-                settings.sequential_state, settings.input_interpretation.get("winsorization")
+                settings.sequential_state,
+                settings.input_interpretation.get("winsorization"),
+                looks_before_cap,
             )
         )
     per_stratum = _per_stratum_tests_line(result)

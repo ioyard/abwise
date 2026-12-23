@@ -391,6 +391,17 @@ class LookHistory:
             return False
         return look["look_number"] < (settings["cap_look"] or self.look_number)
 
+    def looks_before_cap(self) -> list[int] | None:
+        """The earlier looks left out because they came before the kept ``--winsorize`` cap.
+
+        None when the file never leaves a look out for its cap: look 1 set it, or the file was
+        written before caps were recorded.
+        """
+        settings = (self._data or {}).get("winsorization") or {}
+        if self._data is not None and ("cap" not in settings or settings["cap_look"] == 1):
+            return None
+        return [look["look_number"] for look in self.looks if self._had_another_cap(look)]
+
     def _record_cap(self, data: dict[str, Any], inp: AnalysisInput, result: AnalysisResult) -> None:
         """Keep this look's cap for later looks, in ``data``, if none is kept yet.
 

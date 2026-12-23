@@ -228,9 +228,12 @@ def test_a_state_file_without_a_cap_keeps_each_looks_own_cap(
     del data["winsorization"]["cap"], data["winsorization"]["cap_look"]
     (tmp_path / "w.state.json").write_text(json.dumps(data), encoding="utf-8")
 
-    block = _block(_look(tmp_path, looks[1], method, *CAPPED))
+    report = tmp_path / "report.md"
+    block = _block(_look(tmp_path, looks[1], method, *CAPPED, "--report", str(report)))
 
     assert (block["cap_value"], block["cap_look"]) == (_quantile(looks[1], 0.99), None)
+    # Every look counts, so the report names no exception for the cap.
+    assert "`--winsorize` cap" not in report.read_text(encoding="utf-8")
     assert _state(tmp_path)["winsorization"] == {"quantile": 0.99, "covariates": False}
 
 
@@ -288,6 +291,27 @@ def test_a_first_look_with_too_few_payments_leaves_the_cap_to_a_later_look(
         (caps[1], 2),
     ]
     assert replay == blocks[-1]
+
+
+def test_the_group_sequential_report_names_a_crossing_left_out_for_the_cap(tmp_path: Path) -> None:
+    # Under 1% pay at look 1, so its cap is too low to keep; it crosses, and look 2 does not.
+    report = tmp_path / "report.md"
+    texts, verdicts = [], []
+    for look, arms in enumerate([(60, 140), (280, 290)], start=1):
+        lines = ["variant,revenue"]
+        for arm, paid in zip(("control", "treatment"), arms, strict=True):
+            lines += [f"{arm},20"] * paid + [f"{arm},0"] * (10_000 * look - paid)
+        data = tmp_path / f"look{look}.csv"
+        data.write_text("\n".join(lines), encoding="utf-8")
+        extra = (*CAPPED, "--report", str(report))
+        for _ in range(2):  # the second run replays the look
+            result = _look(tmp_path, data, "group-sequential", *extra)
+            assert result.exit_code == 0, result.output
+            verdicts.append(json.loads(result.stdout)["comparisons"][0]["significant"])
+            texts.append(report.read_text(encoding="utf-8"))
+    assert verdicts == [True, True, False, False]
+    needle = "Left out, from before the `--winsorize` cap was kept: look(s) 1"
+    assert [needle in text for text in texts] == [False, False, True, True]
 
 
 def test_a_flat_price_sets_the_cap_at_look_1(tmp_path: Path) -> None:
