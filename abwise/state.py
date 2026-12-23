@@ -13,6 +13,9 @@ Ville's inequality the mSPRT crosses ``1/alpha`` at *any* look with probability 
 corrections that keep that guarantee across looks (``none``, ``bonferroni``, ``holm``) the
 verdict is decided on the running maximum (see docs/methods.md).
 
+Each look records its ``input_hash``, so a retried look is recognised: a run that repeats the last
+look replays it without recording it again (see ``LookHistory._rewind_if_replay``).
+
 The module is light (standard library only) so ``abwise schema`` can import it.
 """
 
@@ -21,9 +24,10 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shlex
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -85,7 +89,9 @@ _LOOK_FIELDS = (
     "comparisons",
     "recommendation_action",
 )
-_LOOK_OPTIONAL = ("srm_passed", "srm_p_value")
+# Absent in looks written before each was recorded.
+_LOOK_OPTIONAL = ("srm_passed", "srm_p_value", "look_id", "input_hash")
+_INPUT_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 # Only a sequential state file tracks statistical guardrails (issue #484); absent in files
 # written before.
 _GUARDRAILS = "guardrails"
@@ -271,6 +277,8 @@ class LookHistory:
 
     # The file's text as ``load`` read it; None when it did not exist (the first look).
     _read_text: str | None = None
+    # Whether this run repeats a recorded look and so must not be recorded, set by ``check``.
+    replayed = False
 
     def __init__(self, path: str, data: dict[str, Any] | None) -> None:
         self.path = path
@@ -354,21 +362,78 @@ class LookHistory:
         """Whether this look or an earlier one was forced past a mismatch."""
         return self.forced or any(look["forced"] for look in self.looks)
 
+    def _recorded_look(self, inp: AnalysisInput) -> dict[str, Any] | None:
+        """The latest recorded look with ``inp``'s ``input_hash``, or None."""
+        from .parsing import compute_input_hash
+
+        current = compute_input_hash(inp)
+        return next((look for look in self.looks[::-1] if look.get("input_hash") == current), None)
+
+    def _rewind_if_replay(
+        self, inp: AnalysisInput, mismatches: Callable[[], list[str]] | None = None
+    ) -> dict[str, Any] | None:
+        """The last recorded look when this run repeats it, else None.
+
+        A repeat has that look's ``input_hash`` and, since the hash leaves out some settings the
+        file records (``--winsorize``), the same ``mismatches`` with the looks before it. That
+        look is dropped from the history in memory, so analyzing ``inp`` gives its result again;
+        the caller must not write the state.
+        """
+        if self._data is None or self._recorded_look(inp) is not self.looks[-1]:
+            return None
+        data = self._data
+        *older, last = self.looks
+        self._data = {**data, "looks": older}
+        if mismatches is None or mismatches() == last.get("mismatches", []):
+            self.replayed = True
+            return last
+        self._data = data
+        return None
+
+    def _reject_stale(self, inp: AnalysisInput, fell: list[str], *, can_force: bool = True) -> None:
+        """Raise ``StateError`` when ``inp`` is an older look and counts ``fell`` since the last."""
+        look = self._recorded_look(inp) if fell else None
+        if look is None:
+            return
+        label = f" (look_id {look['look_id']!r})" if look.get("look_id") else ""
+        listed = "\n".join(f"  - {item}" for item in fell)
+        advice = (
+            " If these are the current totals (a restatement, say), pass --force to analyze them "
+            "anyway (flagged state_mismatch)."
+        )
+        raise StateError(
+            f"This input is identical to look {look['look_number']}{label} in {self.path}, but "
+            f"counts were higher at the last look (look {self.looks[-1]['look_number']}):\n"
+            f"{listed}\n"
+            "An older file was probably passed: pass the latest cumulative data."
+            f"{advice if can_force else ''}"
+        )
+
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
         """Compare this look with the recorded ones; raise ``StateError`` on a mismatch.
 
         With ``force`` the mismatches are kept (``mismatches``, ``forced``) instead, to be
-        recorded with the look and flagged ``state_mismatch``.
+        recorded with the look and flagged ``state_mismatch``. A replay of a forced look needs no
+        ``force``: its mismatches are already recorded.
         """
         if self._data is None:
             return
+
+        def find_mismatches() -> list[str]:
+            return (
+                self._config_mismatches(inp, correction)
+                + self._count_mismatches(inp)
+                + self._guardrail_mismatches(inp)
+            )
+
+        replay = self._rewind_if_replay(inp, find_mismatches)
+        if replay is not None:
+            self.mismatches, self.forced = list(replay["mismatches"]), replay["forced"]
+            return
+        mismatches = find_mismatches()
         lower_counts = self._count_mismatches(inp)
-        mismatches = (
-            self._config_mismatches(inp, correction)
-            + lower_counts
-            + self._guardrail_mismatches(inp)
-        )
         if mismatches and not force:
+            self._reject_stale(inp, self._count_mismatches(inp, self.looks[-1:]))
             listed = "\n".join(f"  - {m}" for m in mismatches)
             only_renamed = all(m.startswith("experiment_name:") for m in mismatches)
             force_advice = (
@@ -433,8 +498,10 @@ class LookHistory:
                     )
         return out
 
-    def _count_mismatches(self, inp: AnalysisInput) -> list[str]:
-        """Counts below their maximum over all earlier looks, forced ones included.
+    def _count_mismatches(
+        self, inp: AnalysisInput, looks: list[dict[str, Any]] | None = None
+    ) -> list[str]:
+        """Counts below their maximum over ``looks`` (default: all of them, forced ones included).
 
         Against the maximum rather than the last look, so a forced look with lower counts
         (one day's export, say) does not lower the bar for the looks after it.
@@ -444,7 +511,7 @@ class LookHistory:
             for field in MONOTONE_COUNT_FIELDS.get(inp.primary_metric, ("visitors",)):
                 earlier = [
                     look["arms"][variant.name][field]
-                    for look in self.looks
+                    for look in (self.looks if looks is None else looks)
                     if field in look["arms"].get(variant.name, {})
                 ]
                 old, new = max(earlier, default=None), _count(variant, field)
@@ -820,6 +887,8 @@ class LookHistory:
                 "mismatches": list(self.mismatches),
                 "srm_passed": result.srm.passed,
                 "srm_p_value": result.srm.p_value,
+                "look_id": result.analysis_settings.look_id,
+                "input_hash": result.analysis_settings.input_hash,
                 "arms": {v.name: {f: _count(v, f) for f in fields} for v in inp.variants},
                 "comparisons": {
                     c.treatment: {
@@ -1267,6 +1336,17 @@ def _srm_fields_problem(look: dict[str, Any]) -> str | None:
     return None
 
 
+def _identity_problem(look: dict[str, Any]) -> str | None:
+    look_id = look.get("look_id")
+    if look_id is not None and (not isinstance(look_id, str) or not look_id):
+        return ".look_id must be a non-empty string or null."
+    if "input_hash" in look and (
+        not isinstance(look["input_hash"], str) or not _INPUT_HASH.fullmatch(look["input_hash"])
+    ):
+        return ".input_hash must be 'sha256:' followed by 64 hex digits."
+    return None
+
+
 def _look_problem(look: Any, number: int) -> str | None:
     """What is wrong with one recorded look, or None."""
     if not isinstance(look, dict):
@@ -1285,9 +1365,9 @@ def _look_problem(look: Any, number: int) -> str | None:
         return ".forced must be true or false."
     if not _is_str_list(look["mismatches"]):
         return ".mismatches must be a list of strings."
-    srm_problem = _srm_fields_problem(look) or _look_guardrails_problem(look)
-    if srm_problem:
-        return srm_problem
+    problem = _srm_fields_problem(look) or _identity_problem(look) or _look_guardrails_problem(look)
+    if problem:
+        return problem
     action = look["recommendation_action"]
     if action is not None and not isinstance(action, str):
         return ".recommendation_action must be a string or null."

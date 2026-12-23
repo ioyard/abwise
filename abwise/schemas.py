@@ -184,6 +184,27 @@ def _sequential_look_guardrails_schema() -> dict[str, Any]:
     }
 
 
+_LOOK_IDENTITY: dict[str, Any] = {
+    "look_id": {
+        "type": ["string", "null"],
+        "minLength": 1,
+        "description": (
+            "The look's --look-id (or JSON look_id), or null without one. Absent in looks "
+            "written before abwise recorded it."
+        ),
+    },
+    "input_hash": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$",
+        "description": (
+            "The look's analysis_settings.input_hash. A run with the last look's hash replays "
+            "that look and records nothing. Absent in looks written before abwise recorded it, "
+            "which are never matched."
+        ),
+    },
+}
+
+
 def _sequential_look_schema() -> dict[str, Any]:
     """One recorded look of a ``--state`` history (``looks[]`` and ``previous_looks[]``)."""
     return {
@@ -219,6 +240,7 @@ def _sequential_look_schema() -> dict[str, Any]:
                     "state files written before SRM status was recorded."
                 ),
             },
+            **_LOOK_IDENTITY,
             "arms": {
                 "type": "object",
                 "description": (
@@ -536,6 +558,7 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                     "state files written before SRM status was recorded."
                 ),
             },
+            **_LOOK_IDENTITY,
             "arms": {
                 "type": "object",
                 "description": (
@@ -2177,6 +2200,15 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "look_id), or null when omitted."
                         ),
                     },
+                    "replayed_look": {
+                        "type": "boolean",
+                        "description": (
+                            "True when the input and settings are those of the last look in the "
+                            "--state file (under bayesian, of any look in it): this is that look "
+                            "recomputed, and nothing was recorded, even with --force. False "
+                            "otherwise, and without --state."
+                        ),
+                    },
                     "run_at": {
                         "type": ["string", "null"],
                         "description": (
@@ -2262,6 +2294,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "group_sequential",
                     "config_source",
                     "look_id",
+                    "replayed_look",
                     "run_at",
                     "rope",
                     "relative_rope",
@@ -3950,15 +3983,7 @@ def build_bayesian_state_schema() -> dict[str, Any]:
         "properties": {
             "look_number": {"type": "integer", "minimum": 1},
             "timestamp": {"type": "string", "description": "UTC time the look was recorded."},
-            "look_id": _nullable({"type": "string", "minLength": 1}),
-            "input_hash": {
-                "type": "string",
-                "pattern": "^sha256:[0-9a-f]{64}$",
-                "description": (
-                    "The look's analysis_settings.input_hash. A run whose hash is already "
-                    "recorded is a re-run, not a new look, and is not appended."
-                ),
-            },
+            **_LOOK_IDENTITY,
             "visitors": {
                 "type": "object",
                 "additionalProperties": {"type": "integer", "minimum": 0},
@@ -4003,7 +4028,8 @@ def build_bayesian_state_schema() -> dict[str, Any]:
             "entry per distinct look at the experiment. A run is flagged "
             "'bayesian_repeated_looks' once it holds a look with another input_hash. A look "
             "with fewer visitors in an arm than an earlier look (since the last forced look) is "
-            "rejected unless it re-runs a recorded payload or passes --force. Versioned "
+            "rejected unless it replays the last look or passes --force. A run "
+            "with a recorded input_hash is never appended again. Versioned "
             f"by state_schema_version ({STATE_SCHEMA_VERSION!r}), separately from the output "
             "schema_version. "
             "Writing it leaves a hidden .<name>.lock file beside it."

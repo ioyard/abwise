@@ -190,9 +190,14 @@ def test_first_blank_keeps_a_sequential_look_valid(tmp_path: Path) -> None:
         ["arm", "revenue", "pre"],
         [*full, ["control", 9, None], ["treatment", 10, 8]],
     )
+    look3 = _write_csv(
+        tmp_path / "look3.csv",
+        ["arm", "revenue", "pre"],
+        [*full, ["control", 9, None], ["treatment", 10, 8], ["control", 2, 1], ["treatment", 3, 2]],
+    )
     state = tmp_path / "state.json"
     names = []
-    for path in (look1, look2, look2):
+    for path in (look1, look2, look3):
         result = _state_look(
             path, state, "--covariate-column", "pre", "--cuped-missing", "indicator"
         )

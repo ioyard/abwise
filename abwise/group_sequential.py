@@ -48,6 +48,7 @@ from .state import (
     StateError,
     _count,
     _cuped_settings,
+    _identity_problem,
     _is_int,
     _is_number,
     _is_str_list,
@@ -697,9 +698,16 @@ class GroupSequentialHistory(LookHistory):
                 f"not {correction!r}."
             )
         assert self.max_n_total is not None
+
+        def find_mismatches() -> list[str]:
+            return self._config_mismatches(inp, correction) + self._count_mismatches(inp)
+
+        self._rewind_if_replay(inp, find_mismatches)
         if self._data is not None:
-            mismatches = self._config_mismatches(inp, correction) + self._count_mismatches(inp)
+            mismatches = find_mismatches()
             if mismatches:
+                fell = self._count_mismatches(inp, self.looks[-1:])
+                self._reject_stale(inp, fell, can_force=False)
                 listed = "\n".join(f"  - {m}" for m in mismatches)
                 raise StateError(
                     f"This look does not continue the group-sequential test in {self.path} "
@@ -714,8 +722,8 @@ class GroupSequentialHistory(LookHistory):
                     "looks. To check results continuously, start a new state file with "
                     "--method sequential, which stays valid at any number of looks."
                 )
-            last = self.looks[-1]
-            if last["final_look"]:
+            last = self.looks[-1] if self.looks else None  # none when replaying look 1
+            if last is not None and last["final_look"]:
                 raise StateError(
                     f"The test in {self.path} reached its planned maximum (max_n_total "
                     f"{self.max_n_total}) at look {last['look_number']} and is over; that look's "
@@ -900,6 +908,8 @@ class GroupSequentialHistory(LookHistory):
                 "timestamp": stamp,
                 "srm_passed": result.srm.passed,
                 "srm_p_value": result.srm.p_value,
+                "look_id": result.analysis_settings.look_id,
+                "input_hash": result.analysis_settings.input_hash,
                 "arms": {v.name: {f: _count(v, f) for f in fields} for v in inp.variants},
                 "n_total": self.n_total,
                 "final_look": self.final,
@@ -1039,9 +1049,9 @@ def _look_problem(look: Any, number: int, arms_expected: list[str]) -> str | Non
         return ".n_total must be a whole number >= 1."
     if not isinstance(look["final_look"], bool):
         return ".final_look must be true or false."
-    srm_problem = _srm_fields_problem(look)
-    if srm_problem:
-        return srm_problem
+    problem = _srm_fields_problem(look) or _identity_problem(look)
+    if problem:
+        return problem
     arms: Any = look["arms"]
     if not isinstance(arms, dict) or set(arms) != set(arms_expected):
         return f".arms must have an entry for exactly {', '.join(arms_expected)}."

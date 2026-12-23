@@ -4,8 +4,8 @@ A Bayesian posterior is a correct summary at every look, but the decision thresh
 error rate across looks (see "Repeated Bayesian looks" in docs/methods.md). One run cannot tell
 whether it is the experiment's only look, so the ledger makes it checkable between runs: each
 look's ``input_hash`` is recorded, and a run is flagged ``bayesian_repeated_looks`` once the
-experiment has been analyzed on more than one statistical payload. A re-run of a recorded
-payload (the same hash) is not a new look.
+experiment has been analyzed on more than one statistical payload. A re-run of a recorded payload
+(the same hash) is not a new look and is not appended.
 
 The flag is a diagnostic: it never changes an estimate or a recommendation's action.
 
@@ -21,7 +21,6 @@ The module is light (standard library only) so ``abwise schema`` can import it.
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +28,7 @@ from .state import (
     STATE_SCHEMA_VERSION,
     LookHistory,
     StateError,
+    _identity_problem,
     _is_int,
     _is_str_list,
     name_hint,
@@ -54,7 +54,6 @@ _LOOK_FIELDS = (
 )
 # Recorded since #354, always together; a look written before records neither and was not forced.
 _FORCE_FIELDS = ("forced", "mismatches")
-_INPUT_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class BayesianLookHistory(LookHistory):
@@ -71,8 +70,6 @@ class BayesianLookHistory(LookHistory):
         self._data = data
         self.mismatches: list[str] = []
         self.forced = False
-        # The recorded look this run re-runs (same input_hash), set by ``check``.
-        self._rerun: dict[str, Any] | None = None
 
     @staticmethod
     def _validate_data(data: Any, path: str) -> None:
@@ -80,11 +77,11 @@ class BayesianLookHistory(LookHistory):
 
     @property
     def compromised(self) -> bool:
-        """Whether this look was forced past a visitor decrease, or re-runs one that was.
+        """Whether this look was forced past a visitor decrease, or replays one that was.
 
         Only the forced look: the ledger carries no statistical state to later looks.
         """
-        return self.forced or (self._rerun is not None and self._rerun.get("forced", False))
+        return self.forced
 
     def check(self, inp: AnalysisInput, *, correction: str = "none", force: bool = False) -> None:
         """Raise ``StateError`` unless this look continues the experiment in the ledger.
@@ -94,10 +91,11 @@ class BayesianLookHistory(LookHistory):
         """
         if self._data is None:
             return
-        from .parsing import compute_input_hash
-
-        current = compute_input_hash(inp)
-        self._rerun = next((look for look in self.looks if look["input_hash"] == current), None)
+        replay = self._rewind_if_replay(inp)
+        if replay is not None:  # the hash covers everything checked below
+            self.mismatches = list(replay.get("mismatches", []))
+            self.forced = replay.get("forced", False)
+            return
         before = self._data["experiment_name"]
         if inp.experiment_name != before:
             raise StateError(
@@ -112,7 +110,9 @@ class BayesianLookHistory(LookHistory):
                 f"{changed}. Use one state file per experiment."
             )
         header = self._header_changes(inp)
-        decreases = [] if self._rerun is not None else self._visitor_decreases(inp)
+        decreases = self._visitor_decreases(inp)
+        if not force:
+            self._reject_stale(inp, decreases)
         if header or (decreases and not force):
             listed = "\n".join(f"  - {c}" for c in [*header.values(), *decreases])
             advice = [
@@ -139,6 +139,10 @@ class BayesianLookHistory(LookHistory):
             )
         self.mismatches = decreases
         self.forced = bool(decreases)
+        recorded = self._recorded_look(inp)
+        if recorded is not None:  # each payload is in the ledger once
+            self.replayed = True
+            self.forced = self.forced or recorded.get("forced", False)
 
     def _header_changes(self, inp: AnalysisInput) -> dict[str, str]:
         """How this look's metric and control differ from the ledger's, where it records them."""
@@ -189,10 +193,7 @@ class BayesianLookHistory(LookHistory):
         correction: str = "none",
         now: datetime | None = None,
     ) -> str:
-        """The state file's new content: the ledger with this look appended.
-
-        Unchanged when the look's ``input_hash`` is already recorded (a re-run, not a new look).
-        """
+        """The state file's new content: the ledger with this look appended."""
         settings = result.analysis_settings
         stamp = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         data: dict[str, Any]
@@ -208,21 +209,20 @@ class BayesianLookHistory(LookHistory):
             }
         else:
             data = {**self._data, "looks": list(self.looks)}
-        if all(look["input_hash"] != settings.input_hash for look in data["looks"]):
-            data["looks"].append(
-                {
-                    "look_number": self.look_number,
-                    "timestamp": stamp,
-                    "look_id": settings.look_id,
-                    "input_hash": settings.input_hash,
-                    "visitors": {v.name: int(v.visitors) for v in inp.variants},
-                    "recommendation_action": (
-                        result.recommendation.action if result.recommendation is not None else None
-                    ),
-                    "forced": self.forced,
-                    "mismatches": list(self.mismatches),
-                }
-            )
+        data["looks"].append(
+            {
+                "look_number": self.look_number,
+                "timestamp": stamp,
+                "look_id": settings.look_id,
+                "input_hash": settings.input_hash,
+                "visitors": {v.name: int(v.visitors) for v in inp.variants},
+                "recommendation_action": (
+                    result.recommendation.action if result.recommendation is not None else None
+                ),
+                "forced": self.forced,
+                "mismatches": list(self.mismatches),
+            }
+        )
         # Never write a file the loader (and the schema) would reject at the next look.
         _validate(data, self.path)
         return json.dumps(data, indent=2) + "\n"
@@ -297,11 +297,9 @@ def _look_problem(look: Any, number: int) -> str | None:
         return f".look_number must be {number}."
     if not isinstance(look["timestamp"], str):
         return ".timestamp must be a string."
-    look_id = look["look_id"]
-    if look_id is not None and (not isinstance(look_id, str) or not look_id):
-        return ".look_id must be a non-empty string or null."
-    if not isinstance(look["input_hash"], str) or not _INPUT_HASH.fullmatch(look["input_hash"]):
-        return ".input_hash must be 'sha256:' followed by 64 hex digits."
+    problem = _identity_problem(look)
+    if problem:
+        return problem
     visitors: Any = look["visitors"]
     if (
         not isinstance(visitors, dict)

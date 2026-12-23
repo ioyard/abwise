@@ -139,7 +139,7 @@ class TestLaterLooks:
 
     def test_unchanged_counts_are_allowed(self, tmp_path):
         ok(run_look(tmp_path, LOOK_1))
-        ok(run_look(tmp_path, LOOK_1))
+        ok(run_look(tmp_path, LOOK_1, "--rope=0.001"))
         assert len(read_state(tmp_path)["looks"]) == 2
 
     @pytest.mark.parametrize(

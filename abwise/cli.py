@@ -1358,7 +1358,10 @@ def analyze(
             validate_input(inp)
             history.check(inp, correction=effective_correction(inp), force=force)
             result = run_analysis(inp, history=history)
-            state_json = history.record(inp, result, correction=effective_correction(inp))
+            if history.replayed:
+                history = state_json = None
+            else:
+                state_json = history.record(inp, result, correction=effective_correction(inp))
         result.analysis_settings.config_source = config_source
         result.analysis_settings.run_at = _utc_now_iso()
         _emit_analysis(result, output_path, report_path, history, state_json, text=text)

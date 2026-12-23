@@ -315,7 +315,9 @@ def test_three_planned_looks_cross_at_the_second(tmp_path: Path) -> None:
     assert state["max_n_total"] == 72000
     assert [look["n_total"] for look in state["looks"]] == [24000, 48000, 72000]
 
-    invoke_fails(run_look(tmp_path, DAYS[2]), 1, "reached its planned maximum")
+    more = {"control": (40000, 1600), "new_checkout": (40000, 1760)}
+    after = write_arms(tmp_path / "after.json", more)
+    invoke_fails(run_look(tmp_path, after), 1, "reached its planned maximum")
 
 
 def test_the_report_names_the_crossing_not_the_latest_lift(tmp_path: Path) -> None:
@@ -441,7 +443,7 @@ def test_pocock_spending_is_recorded_and_fixed(tmp_path: Path) -> None:
 def test_looks_must_continue_the_test(tmp_path: Path) -> None:
     run_look_ok(tmp_path, DAYS[1], "--max-n-total", "72000")
     invoke_fails(run_look(tmp_path, DAYS[0]), 1, "visitors for control decreased")
-    invoke_fails(run_look(tmp_path, DAYS[1]), 1, "adds almost no information")
+    invoke_fails(run_look(tmp_path, DAYS[1], "--rope=0.001"), 1, "adds almost no information")
     invoke_fails(run_look(tmp_path, DAYS[2], "--alpha", "0.1"), 1, "alpha: 0.05 in the state file")
 
 
@@ -497,6 +499,7 @@ def test_arpu_refunds_and_negative_observations_are_accepted(tmp_path: Path) -> 
             "--state",
             refund_state,
             "--no-config",
+            "--rope=0.001",
         ),
         1,
         "visitors for control decreased",
