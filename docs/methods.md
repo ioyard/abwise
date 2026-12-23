@@ -296,6 +296,34 @@ With `--recommend`, a ROPE changes the decision as follows. Guardrails, SRM and 
 
 Without `--recommend`, `rope_status` is reported and nothing is decided.
 
+### What the upper bound costs in power
+
+Do not set the upper bound at the planned MDE unless you accept this cost: a true lift equal to the bound ships at most about half the time at any one look, however large the sample, because its estimate falls below the bound as often as above it. This holds for `fixed`, `sequential` and `bayesian`.
+
+A lower bound can cost nothing. An estimate must reach some smallest lift to be significant at all, and a bound at or below that lift holds back no significant win. `abwise power --power 0.5` returns that lift for a sample size, because a test has 50% power at its own significance threshold. For a plan with a 6% baseline, a +8% MDE and 80% power:
+
+```bash
+abwise power --method fixed --baseline-rate 0.06 --n-per-variant 39861 --power 0.5
+# "relative_mde": 0.0557
+abwise power --method sequential --baseline-rate 0.06 --n-per-variant 79181 --power 0.5
+# "relative_mde": 0.0627
+```
+
+So an observed lift of about +5.6% (`fixed`) or +6.3% (`sequential`) is enough to be significant, although the MDE is +8%. Above that lift, the chance of a ship is the chance that the estimate clears the bound. For a true +8% lift, at one look at the planned size:
+
+| Upper bound | `fixed` ships | `sequential` ships |
+| --- | --- | --- |
+| none, or up to the smallest significant lift | 80% | 80% |
+| `0.068` | 66% | 72% |
+| `0.08` (the MDE) | 50% | 50% |
+
+The smallest significant lift is about 0.70 of the MDE for a `fixed` plan at 80% power, and about 0.8 for a `sequential` plan with the default `sequential_tau`. At 90% power it is about 0.6 and 0.7. There are two ways to keep the planned power:
+
+- **Lower the bound** to the `relative_mde` that `--power 0.5` returns, or below it (`absolute_mde` for `--rope`), if a lift that small is still worth shipping.
+- **Plan for a larger MDE** if the bound is fixed: at 80% power, about 1.4 times the bound for `fixed` and 1.3 times for `sequential`. The plan's power then applies to that larger lift. A true lift equal to the bound still ships about half the time at one look.
+
+Repeated `sequential` looks soften the cost, because each look is another chance to clear the bound. In simulations of the plan above with 16 daily looks, a true +8% lift shipped by the planned size in 84% of tests with no ROPE and in 69% with the bound at the MDE. A lower bound also has a price there: it ends fewer flat tests. With no true lift, 84% of tests had returned `do_not_ship` by the planned size with the bound at the MDE, and 58% with it at `0.0627`.
+
 ## Non-inferiority margin
 
 Some tests ask whether a change is no worse, not whether it is better: a migration, a redesign or a cheaper provider. `--non-inferiority-margin M` (JSON or `[tool.abwise]` `non_inferiority_margin`) tests the primary metric of `--method fixed` against a relative margin, a fraction of the control strictly between 0 and 1 (`0.02` means the treatment may be up to 2% worse).
