@@ -192,7 +192,7 @@ class DecisionPolicyLayerTests(unittest.TestCase):
         self.assertEqual(thresholds["max_expected_loss"], 1e-5)
 
     def assert_points_to_decision_policy(self, result):
-        # Exit 1: a setting that parses but is invalid (docs/agents.md, Exit codes).
+        # Exit 1: a setting that parses but is invalid (docs/stability.md, Exit codes).
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertEqual(result.stdout, "")
         self.assertIn("decision_thresholds", result.stderr)

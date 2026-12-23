@@ -471,7 +471,21 @@ def run_doctor() -> dict:
     return {"ok": all_passed, "checks": checks}
 
 
-@click.group()
+CLI_EPILOG = """\b
+Exit codes:
+  0  Success, whatever the result: a failed SRM or A/A check and any
+     risk_flags still exit 0, so read the JSON.
+  1  Invalid data, settings (such as --alpha 2) or --state file, or an
+     output that cannot be written. Also a failed 'doctor --strict' check.
+  2  Invalid invocation: an option or value the parser rejects, a missing
+     input path, no method for 'analyze', flags that conflict or do not
+     apply, or --columns that do not fit the file.
+
+'abwise schema analyze-output' describes every output field and risk flag.
+"""
+
+
+@click.group(epilog=CLI_EPILOG)
 @click.version_option(package_name="abwise", prog_name="abwise")
 def cli() -> None:
     """The A/B testing maths toolkit for agents: analysis, power, sample size and data-quality checks.

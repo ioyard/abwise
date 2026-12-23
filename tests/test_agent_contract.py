@@ -4,7 +4,7 @@ stdout carries one JSON object on success and nothing else; diagnostics and
 warnings go to stderr; a non-TTY run never emits ANSI escapes. Each case is the
 smallest valid invocation of that command, so a change that leaks a warning onto
 stdout or starts printing colour fails here instead of in a caller's parser.
-Refusals pin the documented exit codes (docs/agents.md#exit-codes): usage and
+Refusals pin the documented exit codes (docs/stability.md#exit-codes): usage and
 path-clash errors exit 2, value, config and state errors exit 1, and failed
 checks or risk flags still exit 0.
 """
