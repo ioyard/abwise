@@ -2213,7 +2213,9 @@ def _validate_group_sequential_scope(inp: AnalysisInput) -> None:
     if unsupported:
         raise ValueError(
             f"method 'group-sequential' does not support {', '.join(unsupported)} yet. Remove "
-            "them, or use method 'sequential', whose always-valid tests allow any number of looks."
+            "them, or use method 'sequential', whose always-valid tests allow any number of looks "
+            "(statistical guardrails and secondary_metrics can go in a second 'sequential' run "
+            "with its own --state file)."
         )
 
 
