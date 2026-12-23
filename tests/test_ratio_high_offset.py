@@ -249,6 +249,44 @@ def test_proportional_sums_are_accepted(price: float) -> None:
     assert comp.significant is False
 
 
+def test_near_proportional_rows_that_lose_the_variance_are_rejected() -> None:
+    # Issue #515: the residuals are 1e-9 beside values near 1, so their squares (1e-18) are below
+    # the rounding of the three terms they are the difference of. This was p = 0.
+    arms = {
+        "control": ([1.000000001, 1.999999999, 3.000000001, 3.999999999], [1.0, 2.0, 3.0, 4.0]),
+        "treatment": ([1.000000002, 2.0, 3.000000002, 4.0], [1.0, 2.0, 3.0, 4.0]),
+    }
+    with pytest.raises(ValueError, match="nearly proportional.*cannot resolve the variance"):
+        _run(_rows(arms), "fixed")
+
+
+def test_near_proportional_strata_that_lose_the_variance_are_rejected() -> None:
+    residuals = {"control": (-2, -1, 1, 2), "treatment": (-1, 0, 2, 3)}
+    den = [1, 2, 3, 4] * 2
+    rows = _rows(
+        {
+            name: ([10**9 * x + r for x, r in zip(den, e * 2, strict=True)], den)
+            for name, e in residuals.items()
+        }
+    )
+    for i, row in enumerate(rows):
+        row["region"] = "a" if i % 8 < 4 else "b"
+    with pytest.raises(ValueError, match="nearly proportional"):
+        _run(rows, "fixed", stratum_column="region")
+
+
+def test_one_price_in_both_arms_is_not_a_difference() -> None:
+    # Every unit costs 0.1, so the ratios differ by float64 rounding alone.
+    rng = np.random.default_rng(1)
+    arms = {}
+    for name in ARM_NAMES:
+        den = [float(x) for x in rng.poisson(4.0, 20) + 1]
+        arms[name] = ([0.1 * x for x in den], den)
+    comp = _run(_rows(arms), "fixed")["comparisons"][0]
+    assert comp["p_value"] == pytest.approx(1.0)
+    assert comp["significant"] is False
+
+
 def test_sums_added_in_row_order_at_large_n_are_rejected() -> None:
     # A SQL SUM adds row by row: at 1e6 rows near 1.3e5 the sums of squares carry about 2n ulps,
     # enough to move the standard error by tens of percent.
