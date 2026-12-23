@@ -561,6 +561,16 @@ def row_level_tail_diagnostics(groups: dict[str, np.ndarray]) -> dict[str, Any]:
     }
 
 
+def sample_cv(n: int, mean: float, centred_ss: float) -> float:
+    """Sample ``sd / |mean|``, or 0.0 when undefined (``n < 2`` or a mean of 0)."""
+    # No absolute cut-off on the mean, so rescaling revenue leaves the CV unchanged (#544).
+    if n < 2 or mean == 0.0:
+        return 0.0
+    cv = math.sqrt(centred_ss / (n - 1)) / abs(mean)
+    # Only a signed arm's mean can be tiny enough against its sd to overflow; 0.0 is valid JSON.
+    return float(cv) if math.isfinite(cv) else 0.0
+
+
 def aggregated_arpu_tail_diagnostics(
     variants: list[tuple[str, int, float, float]],
 ) -> dict[str, Any]:
@@ -584,15 +594,7 @@ def aggregated_arpu_tail_diagnostics(
         centered = max(rev_sum_sq - (rev_sum * rev_sum) / n, 0.0)
         if mean <= 0.0 and centered > 0.0:
             signed = True
-        # No absolute cut-off on the mean, so rescaling revenue leaves the CV unchanged (#544).
-        if mean == 0.0:
-            per_variant_cv[name] = 0.0
-            continue
-        sd = math.sqrt(centered / (n - 1))
-        cv = sd / abs(mean)
-        # Only a signed arm's mean can be tiny enough against its sd to overflow, and the
-        # rule is off for signed arms anyway; 0.0 keeps max_cv valid JSON.
-        per_variant_cv[name] = float(cv) if math.isfinite(cv) else 0.0
+        per_variant_cv[name] = sample_cv(n, mean, centered)
 
     max_cv = max(per_variant_cv.values(), default=0.0)
     return {

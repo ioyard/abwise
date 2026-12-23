@@ -35,6 +35,7 @@ from .stats import (
     row_level_cuped_moments,
     row_level_tail_diagnostics,
     row_ratio_centred_sums,
+    sample_cv,
     winsorize_pooled,
 )
 from .table import (
@@ -1750,9 +1751,6 @@ def _build_payload_from_row_level(
                 cov_mats, cov_cols
             )
 
-        if primary_metric != "quantile" and tail_diagnostics:
-            extra_interpretation["arpu_tail_diagnostics"] = row_level_tail_diagnostics(arrays)
-
         cuped_data = []
         arm_ss: dict[str, float] = {}
         strata_ss: dict[str, dict[str, float]] = {}
@@ -1780,6 +1778,16 @@ def _build_payload_from_row_level(
                 _populate_covariate_fields(variant_obj, arr, x_mat)
                 cuped_data.append((name, is_control_by_name[name], arr, x_mat))
             variants.append(variant_obj)
+        if primary_metric != "quantile" and tail_diagnostics:
+            means = {v["name"]: v["revenue_sum"] / v["visitors"] for v in variants if v["visitors"]}
+            extra_interpretation["arpu_tail_diagnostics"] = {
+                **row_level_tail_diagnostics(arrays),
+                "per_variant_cv": {
+                    name: sample_cv(arrays[name].size, mean, arm_ss[name])
+                    for name, mean in means.items()
+                },
+                "per_variant_mean": means,
+            }
         if cuped_data:
             _attach_row_cuped(
                 extra_interpretation,

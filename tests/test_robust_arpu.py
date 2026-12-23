@@ -274,6 +274,44 @@ class RobustArpuIntegrationAndCliTests(unittest.TestCase):
             self.assertEqual(bad_conv.exit_code, 2, bad_conv.output)
             self.assertIn("row-level ARPU", bad_conv.output)
 
+    def test_row_level_reports_each_arms_mean_and_cv(self):
+        # Deviations from the mean are (3, 1, 1, 1) or (1, 1, 1, 1) times a scale, so sd is
+        # 2 or sqrt(4 / 3) times it; a zero mean reports 0.0, as aggregated input does.
+        arms = {
+            "control": [0, 0, 0, 10],
+            "treatment": [0, 0, 0, 40],
+            "loss": [0, 0, 0, -10],
+            "zero": [-1, 1, -1, 1],
+        }
+        means = {"control": 2.5, "treatment": 10.0, "loss": -2.5, "zero": 0.0}
+        cvs = {"control": 2.0, "treatment": 2.0, "loss": 2.0, "zero": 0.0}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows.csv"
+            rows = [f"{name},{y}" for name, values in arms.items() for y in values]
+            path.write_text("\n".join(["variant,revenue", *rows]) + "\n", encoding="utf-8")
+            base = ["analyze", path, "--no-config", "--method", "fixed"]
+
+            def diagnostics(*extra: str) -> tuple[dict, dict]:
+                out = invoke_ok(*base, *extra)
+                interp = out["analysis_settings"]["input_interpretation"]
+                return interp, invoke_ok(*base, *extra, "--validate-only")
+
+            interp, validated = diagnostics()
+            tail = interp["arpu_tail_diagnostics"]
+            self.assertEqual(tail["per_variant_mean"], means)
+            self.assertEqual(set(tail["per_variant_cv"]), set(cvs))
+            for name, cv in cvs.items():
+                self.assertAlmostEqual(tail["per_variant_cv"][name], cv, places=12)
+            self.assertEqual(validated["arpu_tail_diagnostics"], tail)
+
+            # The pooled cap lands between 10 and 40, so only the treatment's payer moves.
+            interp, validated = diagnostics("--winsorize", "0.95")
+            tail = interp["arpu_tail_diagnostics"]
+            cap = interp["winsorization"]["cap_value"]
+            self.assertLess(cap, 40.0)
+            self.assertAlmostEqual(tail["per_variant_mean"]["treatment"], cap / 4, places=12)
+            self.assertEqual(validated["arpu_tail_diagnostics"], tail)
+
     def test_a_cap_that_would_make_the_outcome_constant_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rare.csv"

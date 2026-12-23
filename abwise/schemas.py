@@ -2975,7 +2975,16 @@ def build_validate_output_schema() -> dict[str, Any]:
                     ),
                 }
             ),
-            "arpu_tail_diagnostics": _nullable({"type": "object"}),
+            "arpu_tail_diagnostics": _nullable(
+                {
+                    "type": "object",
+                    "description": (
+                        "ARPU tail checks. 'per_variant_cv' is each arm's sd / |mean| (0 when the "
+                        "mean is 0 or the arm has one visitor), after any --winsorize cap; "
+                        "row-level input also reports 'per_variant_mean'."
+                    ),
+                }
+            ),
             "risk_flags": {
                 **deepcopy(_RISK_FLAGS),
                 "description": "Data-quality and peeking risk flags detected before inference.",
