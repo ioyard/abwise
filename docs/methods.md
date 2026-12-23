@@ -623,8 +623,8 @@ printf 'variant,visitors,conversions\ncontrol,20000,800\ntreatment,20000,805\n' 
 
 - **What is compared:** the unadjusted two-sided p-value of each comparison (`raw_p_value`, always valid under `sequential`) with `alpha / K`. Under `bayesian`, the primary metric's rule at the smaller level: `probability_beats_control >= 1 - alpha / (2K)` or `<= alpha / (2K)`. `correction` and `secondary_correction` do not change this check.
 - **Guardrails are read two-sided:** `direction`, `max_relative_change` and `test` are ignored, because in an A/A run an error rate that halves is as suspect as one that doubles. The guardrail's own verdict in `guardrails` still uses them, uncorrected at one-sided `alpha`, so a guardrail can show `regressed` by chance in an A/A run that passes.
-- **Threshold guardrails are not tested:** they hold two values and no variance, so they do not count towards `K` and cannot fail the check. The same holds for a comparison with no variance estimate, such as ARPU on one user. `reason` names what was not tested.
-- **How often a healthy run fails:** the primary metric keeps its own level, so a run with secondary metrics or guardrails fails on them at most about `alpha` of the time, on top of the rate it had without them. With one treatment that is at most about `2 * alpha` in total. In 10,000 simulated healthy experiments per row, each with 7 or 8 such metrics and 10,000 users per arm (Monte Carlo standard error at most 0.4 points), the shares that failed were:
+- **Threshold guardrails are not tested:** they hold two values and no variance, so they do not count towards `K` and cannot fail the check. The same holds under `fixed` and `sequential` for a comparison with no variance estimate, such as ARPU on one user. Under `bayesian` that comparison still has a posterior, so it counts towards `K` and can fail the check. `reason` names what was not tested.
+- **How often a healthy run fails:** the primary metric keeps its own level, so a run with secondary metrics or guardrails fails on them at most about `alpha` of the time, on top of the rate it had without them. With one treatment that is at most about `2 * alpha` in total. Both bounds hold only when each metric's own test is calibrated (see the exceptions below the table). In 10,000 simulated healthy experiments per row, each with 7 or 8 such metrics and 10,000 users per arm (Monte Carlo standard error at most 0.4 points), the shares that failed were:
 
   | Method | Treatments | On secondary metrics and guardrails | In total |
   |---|---:|---:|---:|
@@ -636,6 +636,8 @@ printf 'variant,visitors,conversions\ncontrol,20000,800\ntreatment,20000,805\n' 
   | `bayesian` | 2 | 4.8% | 13.9% |
 
   The `bayesian` total grows with treatments because its primary check is not corrected across them. Keep `samples` at its default when `K` is large: 1,000 draws cannot resolve `alpha / K`, and at `K = 40` they raise the 5% share to about 8%.
+
+  Two kinds of data break the `alpha` bound under `fixed` and `bayesian`, because their tests are approximate there: skewed revenue on an unequal split, and [few clusters](#cluster-randomized-tests). The excess grows with `K`, because `alpha / K` reads further into the tail. In 5,000 simulated healthy experiments per case under `fixed` (Monte Carlo standard error at most 0.6 points), the share that failed on secondary metrics and guardrails was 9% with one skewed revenue metric among 8 at 9,000 and 1,000 users, 22% with 4 such revenue metrics, and 14% with 8 ratio metrics on 10 clusters per arm (8% with 1). `bayesian` was similar in the first and last cases. `sequential` stayed at 0.0% in all three, so use it for the A/A check on such data.
 
 ### Repeated A/A resampling (`--aa-resamples N`)
 
