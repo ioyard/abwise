@@ -500,6 +500,56 @@ class TestAaValidationMode:
         assert result.aa_check["passed"] is False
         assert "aa_validation_failed" in result.risk_flags
 
+    @pytest.mark.parametrize("method", ["fixed", "sequential", "bayesian"])
+    def test_aa_checks_secondary_metrics_and_guardrails(self, tmp_path: Path, method: str):
+        """#629: K = 2 tests at alpha / 2, two-sided; a threshold guardrail is not tested."""
+
+        def check(cart: int, errors: int) -> tuple[dict[str, Any], str]:
+            def arms(control: int, treatment: int) -> list[dict[str, Any]]:
+                return [
+                    {"name": "control", "conversions": control},
+                    {"name": "treatment", "conversions": treatment},
+                ]
+
+            payload = _base_conversion_payload(
+                method=method,
+                secondary_metrics=[
+                    {"name": "cart", "metric": "conversion_rate", "variants": arms(3000, cart)}
+                ],
+                guardrails=[
+                    {
+                        "name": "errors",
+                        "metric": "conversion_rate",
+                        "direction": "decrease",
+                        "max_relative_change": 0.0,
+                        "variants": arms(400, errors),
+                    },
+                    {"name": "latency", "control": 100, "treatment": 130, "direction": "decrease"},
+                ],
+            )
+            src = tmp_path / "aa.json"
+            src.write_text(json.dumps(payload), encoding="utf-8")
+            data = json.loads(run_cli("analyze", str(src), "--no-config", "--aa").stdout)
+            assert validate_json_schema(data, get_schema("analyze-output")) == []
+            text = run_cli("analyze", str(src), "--no-config", "--aa", "--text").stdout
+            assert data["aa_check"]["null_preserved"] is True
+            return data["aa_check"], text
+
+        aa, _ = check(cart=3450, errors=200)  # the error rate halves: an "improvement"
+        assert aa["passed"] is False
+        assert aa["flagged_metrics"] == [
+            {"kind": "secondary_metric", "name": "cart", "treatment": "treatment"},
+            {"kind": "guardrail", "name": "errors", "treatment": "treatment"},
+        ]
+        assert "secondary metric 'cart'" in aa["reason"] and "guardrail 'errors'" in aa["reason"]
+
+        # Two-sided p = 0.038 for cart (fixed): significant at alpha, not at alpha / 2.
+        aa, text = check(cart=3150, errors=405)
+        assert aa["passed"] is True
+        assert aa["flagged_metrics"] == []
+        assert "Not tested" in aa["reason"] and "guardrail 'latency'" in aa["reason"]
+        assert "look healthy" not in text and "latency moved past" in text
+
     def test_aa_cuped_balanced_passes_and_imbalanced_fails(self):
         ok_res = analyze(parse_payload(_cuped_payload(imbalanced=False)), aa_mode=True)
         assert ok_res.aa_check is not None

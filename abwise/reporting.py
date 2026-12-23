@@ -827,6 +827,13 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
                 "winsorization, a different metric) passes A/A resampling."
             )
         if result.aa_check["passed"]:
+            breached = [g.name for g in result.guardrails if g.comparison is None and not g.passed]
+            if breached:
+                return (
+                    "- **Next step**: Pre-period A/A checks passed, but threshold guardrail(s) "
+                    f"{', '.join(breached)} moved past their limit and have no test; check their "
+                    "instrumentation before an A/B rollout."
+                )
             return (
                 "- **Next step**: Pre-period A/A checks passed; randomization and metric "
                 "instrumentation look healthy for an A/B rollout."

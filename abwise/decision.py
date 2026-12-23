@@ -84,6 +84,56 @@ def _is_bayesian_aa_flagged(comp: ComparisonResult, alpha: float) -> bool:
     )
 
 
+def _evaluate_aa_submetrics(
+    result: AnalysisResult, inp: AnalysisInput
+) -> tuple[list[dict[str, str]], str, str]:
+    """The secondary metrics and guardrails that differ from control in an A/A run, the failure
+    that names them (empty when none does), and a note on what was and was not tested.
+
+    Each comparison is tested two-sided against no difference on its unadjusted p-value (the
+    posterior tail under ``bayesian``) at ``alpha / K`` for the ``K`` comparisons that have a
+    test. A guardrail's direction, margin and test type are not read: in an A/A run an
+    "improvement" is a broken metric too. A threshold guardrail has no test, so it cannot fail
+    the check and is named as not tested.
+    """
+    tested: list[tuple[str, str, ComparisonResult]] = []
+    untested: list[str] = []
+    submetrics = [
+        ("secondary_metric", sec.name, comp)
+        for sec in result.secondary_metrics
+        for comp in sec.comparisons
+    ] + [("guardrail", g.name, g.comparison) for g in result.guardrails]
+    for kind, name, comp in submetrics:
+        label = f"{kind.replace('_', ' ')} '{name}'"
+        if comp is None:
+            untested.append(label)
+        elif comp.raw_p_value is None and comp.probability_beats_control is None:
+            untested.append(f"{label} for {comp.treatment}")
+        else:
+            tested.append((kind, name, comp))
+
+    flagged: list[dict[str, str]] = []
+    details: list[str] = []
+    level = inp.alpha / max(len(tested), 1)
+    for kind, name, comp in tested:
+        if comp.raw_p_value is not None:
+            differs, shown = comp.raw_p_value <= level, f"p={comp.raw_p_value:.6g}"
+        else:
+            differs = _is_bayesian_aa_flagged(comp, level)
+            shown = f"P(beats control)={comp.probability_beats_control:.6g}"
+        if differs:
+            flagged.append({"kind": kind, "name": name, "treatment": comp.treatment})
+            details.append(f"{kind.replace('_', ' ')} '{name}' for {comp.treatment} ({shown})")
+    at_level = f"at alpha / {len(tested)} = {level:.6g}"
+    failure = f"difference from control {at_level} in {', '.join(details)}" if details else ""
+    note = ""
+    if tested and not flagged:
+        note += f" No secondary metric or guardrail differs from control {at_level}."
+    if untested:
+        note += f" Not tested, because no variance is available: {', '.join(untested)}."
+    return flagged, failure, note
+
+
 def _srm_failed_strata(stratified: StratifiedResult | None) -> list[str]:
     if stratified is None:
         return []
@@ -132,6 +182,7 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
     null_preserved = len(flagged_variants) == 0
     srm_failed_strata = _srm_failed_strata(result.stratified)
     covariate_leakage = isinstance(cuped, dict) and bool(cuped.get("covariate_leakage_suspected"))
+    flagged_metrics, metrics_failure, metrics_note = _evaluate_aa_submetrics(result, inp)
     passed = (
         srm_passed
         and not srm_failed_strata
@@ -140,6 +191,7 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
         and not covariate_leakage
         and (unit_checks_passed is not False)
         and blank_imbalance is None
+        and not flagged_metrics
     )
     if passed:
         if covariate_balanced is True:
@@ -183,8 +235,10 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
             failures.append(
                 f"false-positive difference detected for variant(s): {', '.join(flagged_variants)}"
             )
+        if flagged_metrics:
+            failures.append(metrics_failure)
         reason = f"A/A validation failed: {'; '.join(failures)}."
-    return {
+    check: dict[str, Any] = {
         "srm_passed": srm_passed,
         "srm_failed_strata": srm_failed_strata,
         "covariate_balanced": covariate_balanced,
@@ -192,8 +246,11 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
         "flagged_variants": flagged_variants,
         "null_preserved": null_preserved,
         "passed": passed,
-        "reason": reason,
+        "reason": reason + metrics_note,
     }
+    if inp.secondary_metrics or inp.guardrails:
+        check["flagged_metrics"] = flagged_metrics
+    return check
 
 
 def _run_metric_comparisons(
