@@ -406,6 +406,22 @@ class LookHistory:
             f"An older file was probably passed: pass the latest cumulative data.{advice}"
         )
 
+    def _changed_arms_advice(self, inp: AnalysisInput) -> str:
+        """How to go on when this look's treatments are not the recorded ones, else ""."""
+        assert self._data is not None
+        if not treatments_mismatch(self._data["treatments"], inp):
+            return ""
+        arms = {v.name for v in inp.variants}
+        if self._data["control_variant"] in arms and arms < set(self.looks[0]["arms"]):
+            return (
+                ' If you stopped an arm, follow "Stopping one arm" in docs/methods.md to keep '
+                "testing the others."
+            )
+        return (
+            " Keep the recorded arms and their names at every look. To test other arms, start a "
+            "new experiment with its own state file."
+        )
+
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
         """Compare this look with the recorded ones; raise ``StateError`` on a mismatch.
 
@@ -431,7 +447,7 @@ class LookHistory:
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
             only_renamed = all(m.startswith("experiment_name:") for m in mismatches)
-            force_advice = (
+            force_advice = self._changed_arms_advice(inp) or (
                 ""
                 if only_renamed
                 else " Pass --force to record the look anyway (flagged state_mismatch)."
