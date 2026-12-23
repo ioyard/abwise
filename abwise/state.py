@@ -362,9 +362,10 @@ class LookHistory:
         """
         if self._data is None:
             return
+        lower_counts = self._count_mismatches(inp)
         mismatches = (
             self._config_mismatches(inp, correction)
-            + self._count_mismatches(inp)
+            + lower_counts
             + self._guardrail_mismatches(inp)
         )
         if mismatches and not force:
@@ -375,6 +376,11 @@ class LookHistory:
                 if only_renamed
                 else " Pass --force to record the look anyway (flagged state_mismatch)."
             )
+            if lower_counts:
+                force_advice += (
+                    " If bot filtering or deduplication lowered the counts, start a new state file "
+                    "instead, with this file's sequential_tau as --sequential-tau."
+                )
             raise StateError(
                 f"This look does not continue the sequential experiment in {self.path} "
                 f"(look {self.look_number}):\n{listed}\n"
