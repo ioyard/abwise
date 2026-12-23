@@ -123,6 +123,18 @@ abwise duration --method fixed --baseline-rate 0.04 --relative-mde 0.05 --daily-
 
 For `--method sequential`, `estimated_days` is when at least `--power` of tests at the MDE have crossed, not a latest end date, and `recommended_days` rounds it up to whole weeks. When day-of-week effects matter, also take early stopping decisions at week boundaries (day 7, 14, ...): the mSPRT stays valid at any look, but a stop on day 10 carries the same weekday imbalance.
 
+### Outcome windows
+
+If each unit's outcome is measured over a fixed window after exposure ([Choosing the outcome window](sql.md#choosing-the-outcome-window)), plan for it in two ways:
+
+- **Add the window to the calendar.** `estimated_days` and `recommended_days` are days of enrolment. The last units enrolled need their whole window before they count, so with a 7-day window a 21-day plan is read on day 28.
+- **Measure the baseline over the same window.** Suppose 10% of users convert eventually but only 7.5% within 7 days. A +5% relative lift then needs 79,217 users per arm, not 57,763:
+
+```bash
+abwise duration --method fixed --baseline-rate 0.075 --relative-mde 0.05 --daily-traffic 10000
+abwise duration --method fixed --baseline-rate 0.1 --relative-mde 0.05 --daily-traffic 10000
+```
+
 ### When a sequential test ends
 
 `n_per_variant` of a `sequential` plan is not a maximum. With a 4% baseline, a +5% MDE and 50,000 visitors a day, at least 80% of tests with a true +5% lift have crossed by 324,953 visitors per arm (day 13), and at least half by 196,283 (day 8):
