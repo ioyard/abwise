@@ -36,6 +36,11 @@ def test_each_arm_is_named_only_at_the_look_it_crosses(
     assert [crossed(tmp_path, arms, *method) for arms in looks] == [None, "`B`", "`C`"]
 
 
+def test_three_arms_that_cross_together_read_as_a_list(tmp_path: Path) -> None:
+    arms = {"control": (12000, 480), "A": (12000, 700), "B": (12000, 710), "C": (12000, 720)}
+    assert crossed(tmp_path, arms, *SEQUENTIAL) == "`A`, `B` and `C`"
+
+
 @pytest.mark.parametrize(
     ("first", "last", "max_n", "split"),
     [

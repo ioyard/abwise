@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any, NamedTuple
 
+from .did import _and_list
 from .group_sequential import alpha_spent_early_look
 from .models import (
     GUARDRAIL_HOLD_NOTE,
@@ -686,7 +687,7 @@ def _early_stop_note(result: AnalysisResult) -> str:
     if not names:
         return ""
     return (
-        f" {' and '.join(names)} crossed the boundary at this look, and lifts estimated at a "
+        f" {_and_list(names)} crossed the boundary at this look, and lifts estimated at a "
         "crossing overstate the size of the effect on average, so quote the interval."
     )
 
