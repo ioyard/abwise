@@ -560,6 +560,7 @@ abwise analyze examples/cluster_accounts.csv --method fixed \
 - **`few_clusters`.** Each arm's effective number of clusters is $n_{\text{eff}} = (\sum d)^2 / \sum d^2$ over its rows' denominators $d$ (Kish 1965), reported as `ratio_components.denominator.control_effective_clusters` and `treatment_effective_clusters`. It equals the row count when rows are the same size, falls as their sizes spread, and is at most $1 / p^2$ when one row holds a share $p$ of the arm (25 at 20%). It needs only `denominator_sum` and `denominator_sum_squares`, so aggregated input gets it too. When any arm's $n_{\text{eff}}$ is below 20, `risk_flags` holds `few_clusters`, in every method; a stratified analysis also checks each arm within each stratum, since each stratum gets its own test. In simulations of abwise's own statistic on true nulls, every design with at least 20 effective clusters per arm rejected at most 7% of the time at a nominal 5%, inside Bradley's (1978) liberal bound of $1.5\alpha$, and every design beyond that bound had fewer than 13 in an arm. The flag is a diagnostic: it does not gate `--recommend` or fail `--aa`. With it, read a p-value near `alpha` as weaker evidence than it looks, plan for more clusters, or measure the false-positive rate on pre-period cluster rows with `--aa --aa-resamples N`.
 - **Planning.** Pass `--icc` and `--cluster-size` (and `--cluster-size-cv` when cluster sizes vary) to `abwise duration` or `abwise power`; they multiply the variance by the design effect and report clusters per arm (see [Cluster-randomized plans](duration.md#cluster-randomized-plans)).
 - **Not for one or two treated regions over time.** When a few whole regions switch on at a known date, use `abwise did` below.
+- **Time windows as clusters.** In a switchback in one market, the time window is the randomized unit and its orders or users are the members. Use one row per window, with totals as the numerator and denominator. See [One market randomized over time](#one-market-randomized-over-time) for the conditions.
 
 ## Difference-in-differences for geo and switchback panels
 
@@ -594,6 +595,58 @@ The `did` p-value and interval hold for one analysis at an end date fixed in adv
 - **BLAS threading:** `abwise did` runs NumPy's linear algebra on one thread, since its matrices are small enough that extra threads only burn CPU. Set `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` or `VECLIB_MAXIMUM_THREADS` yourself to override this.
 
 The full contract is `abwise schema did-output`, or `abwise schema did-validate-output` under `--validate-only`.
+
+### One market randomized over time
+
+`abwise did` rejects a panel with one market, or with several markets on one shared schedule, because no market is untreated while another is treated. If time windows were randomized, analyse the windows instead.
+
+**Use one row per randomized window.** If several markets share the schedule, combine them into one row per window first. If you randomized 4-hour blocks, a row is a 4-hour block, not an hour. Then use one of these routes:
+
+<!-- docs-test: skip -->
+```bash
+# One row per window, with the window mean as the outcome
+abwise analyze windows.csv --method fixed --columns variant=arm,outcome=mean_minutes,unit=window
+# One row per window, weighted by orders
+abwise analyze windows.csv --method fixed --columns variant=arm,numerator=minutes_sum,denominator=orders,unit=window
+# Days as units and the window of the day as the period
+abwise did windows.csv --columns unit=day,period=hour,outcome=mean_minutes,treated=treated
+```
+
+The `did` route needs the same clock windows every day. With few windows a day it can reject a random schedule as a staggered rollout (1.6% of schedules with 4 windows a day over 14 days). Use a window-level route then.
+
+These routes are valid under the following conditions:
+
+- **Independent random windows.** Each window's arm was drawn independently with one fixed probability. Do not analyse a strict on/off alternation this way, because any pattern in the outcome with the same period biases it. With 12-hour windows, alternation always treats the same half of the day, and all 200 simulated tests with no effect were significant.
+- **Windows longer than the carryover.** If a window's treatment also affects later windows, the estimate is close to the direct effect of treating one window, not the effect of launching. If the carryover ends within the next window, remove the start of every window in SQL before you aggregate.
+- **No dropped windows.** Do not keep only the windows that follow a window of the same arm. The windows that remain are no longer independently randomized.
+- **No rows smaller than a window.** Do not analyse orders, users, hours within a block, or each market's copy of a window as units, because they were not randomized separately. The exception is `did` with days as units, which also accepts hourly rows inside longer blocks if no block crosses midnight, because it clusters by day.
+- **Clock covariates only.** Hour of day and day of week are valid [CUPED covariates](#cuped-and-cupac-variance-reduction), because the clock sets them and the treatment cannot. Add them as 0/1 columns with `--covariate-column`. Orders in the window are not a valid covariate, because the treatment can change them.
+
+The false-positive rates below come from simulated tests in one market with no true effect, each read once at `--alpha 0.05`. Each test ran for 14 days, with a fair coin per window, an hour-of-day pattern, about 30 orders an hour, and demand and supply shocks whose hourly autocorrelation was 0, 0.5 or 0.9. Each range covers those three settings, with 2,000 to 4,000 tests in each (Monte Carlo SE at most 0.5 points at 5%).
+
+| Analysis | 336 hourly windows | 56 six-hour windows |
+|---|---|---|
+| Window means | 5.1% to 5.7% | 4.5% to 5.0% |
+| Window means with clock covariates | 4.2% to 4.9% | 4.8% to 5.5% |
+| Ratio of totals | 5.0% to 5.6% | 5.9% to 7.1% |
+| `did` with days as units | 4.3% to 4.9% | 4.1% to 4.8% |
+| **Not valid:** every order as a unit | 47% to 48% | not run |
+| **Not valid:** only windows that follow a same-arm window | 11% to 14% | 5% to 8% |
+
+The error rate for orders as units depends on how strongly orders in a window resemble each other, so yours can be higher or lower.
+
+The wrong row does similar harm. These rates come from the same 14-day setting with autocorrelation 0.9 and no true effect (1,000 tests per row, Monte Carlo SE at most 1.5 points). The five markets had shared demand shocks and separate supply shocks.
+
+| Randomized | Rows | Window means | `did` |
+|---|---|---|---|
+| 4-hour blocks, one market | **Not valid for window means:** one per hour | 28% | 4.4% (days as units) |
+| 4-hour blocks, one market | One per block | 5.2% | not run |
+| Hourly windows, five markets on one schedule | **Not valid:** one per market and window | 31% | 13% (market-days as units) |
+| Hourly windows, five markets on one schedule | One per window, markets combined | 5.5% | 4.3% (days as units) |
+
+Carryover does not raise a flag. In the hourly setting (1,000 tests per case), each treated window also moved the next one by half of the direct effect. The 95% interval then covered the launch effect in 79% to 82% of tests for the two window-level routes and in 58% to 72% for `did`. When the carryover lasted two windows, coverage fell to 37% to 42% and 10% to 19%. When the next window received the full direct effect instead of half, coverage was 41% for window means and 9% for `did`. The more precise route covers less often because its narrower interval has the same bias. When the previous window's arm still applied for the first quarter of each window, removing that quarter raised coverage from 80% to 95% for window means and from 71% to 96% for `did`.
+
+Reference: Bojinov, I., Simchi-Levi, D., & Zhao, J. (2023). [*Design and analysis of switchback experiments*](https://arxiv.org/abs/2009.00148). Management Science.
 
 ## A/A validation (`--aa`)
 

@@ -263,6 +263,12 @@ def _demean(a: np.ndarray) -> np.ndarray:
     return a - a.mean(axis=0, keepdims=True)
 
 
+_ONE_MARKET = (
+    " If time windows were randomized in one market, or in several markets on one shared "
+    "schedule, see 'One market randomized over time' in docs/methods.md."
+)
+
+
 def _design(panel: Panel) -> str:
     """``common_timing`` (one treated group on one schedule, with a never-treated group and a
     pre-period) or ``switchback``. Staggered adoption and unidentified designs are errors."""
@@ -273,7 +279,7 @@ def _design(panel: Panel) -> str:
             f"DiD needs at least 4 units and 2 periods, got {n_units} units and "
             f"{n_periods} periods. Each row is one unit (region, store, market) in one period; "
             "aggregate customer- or event-level rows to that first, and note that a test with "
-            "one treated and one control region cannot give a valid standard error."
+            "one treated and one control region cannot give a valid standard error." + _ONE_MARKET
         )
     if not d.any():
         raise ValueError("No row is treated: 'treated' is 0 everywhere.")
@@ -289,7 +295,7 @@ def _design(panel: Panel) -> str:
             "Every unit has the same 'treated' schedule, so it cannot be told apart from the "
             "period effects. DiD needs units treated and untreated in the same period. "
             "'treated' marks unit-periods that received treatment (treated unit AND after "
-            "launch), not a post-period flag shared by every unit."
+            "launch), not a post-period flag shared by every unit." + _ONE_MARKET
         )
     ever = d.any(axis=1)
     schedules = np.unique(d[ever], axis=0)
