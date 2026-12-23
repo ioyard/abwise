@@ -57,6 +57,7 @@ from .state import (
     _uses_cuped,
     _winsorization,
     _winsorization_problem,
+    intersect_intervals,
     require_ledger,
 )
 
@@ -845,32 +846,26 @@ class GroupSequentialHistory(LookHistory):
                 return look["look_number"]
         return self.look_number if self._own_p[treatment] <= self.alpha_level else None
 
-    def running_intervals(
-        self, comparisons: list[ComparisonResult]
-    ) -> dict[str, dict[str, float | None]]:
+    def running_intervals(self, comparisons: list[ComparisonResult]) -> dict[str, dict[str, Any]]:
         """Per treatment, the intersection of the repeated confidence intervals so far.
 
         The repeated intervals cover the true difference at every look at once (Jennison &
-        Turnbull 2000, chapter 9), so their running intersection does too. Null when no look
-        has an interval, or when they do not overlap.
+        Turnbull 2000, chapter 9), so their running intersection does too. ``intersect_intervals``
+        says when the bounds are null.
         """
-        out: dict[str, dict[str, float | None]] = {}
-        for comp in comparisons:
-            intervals = list(
-                zip(
-                    self._earlier(comp.treatment, "ci_low"),
-                    self._earlier(comp.treatment, "ci_high"),
-                    strict=True,
-                )
+        return {
+            comp.treatment: intersect_intervals(
+                [
+                    *zip(
+                        self._earlier(comp.treatment, "ci_low"),
+                        self._earlier(comp.treatment, "ci_high"),
+                        strict=True,
+                    ),
+                    (comp.ci_low, comp.ci_high),
+                ]
             )
-            intervals.append((comp.ci_low, comp.ci_high))
-            bounded = [(lo, hi) for lo, hi in intervals if lo is not None and hi is not None]
-            low = max((lo for lo, _ in bounded), default=None)
-            high = min((hi for _, hi in bounded), default=None)
-            if low is None or high is None or low > high:
-                low = high = None
-            out[comp.treatment] = {"ci_low": low, "ci_high": high}
-        return out
+            for comp in comparisons
+        }
 
     def look_settings(
         self, comparisons: list[ComparisonResult], *, srm_passed: bool = True

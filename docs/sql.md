@@ -102,7 +102,7 @@ unit_metrics AS (
 
 Interval syntax differs between warehouses. abwise does not model censoring. Leave out a unit whose window is still open; do not count it as a non-converter.
 
-**Repeated looks.** With an open-ended window, a unit's value can still change after a look has counted it. Each look then estimates a different quantity, and the [running interval](methods.md#sequential-looks---state) across looks is not an interval for any one of them. With a fixed window, a counted unit's value is final, unless [refunds rewrite it](#common-traps). Later looks only add units, so the counts pass the `--state` checks.
+**Repeated looks.** With an open-ended window, a unit's value can still change after a look has counted it. Each look then estimates a different quantity, and the [running interval](methods.md#sequential-looks---state) across looks is not an interval for any one of them; abwise adds `running_interval_inconsistent` to `risk_flags` once it is empty or excludes the look's own estimate. With a fixed window, a counted unit's value is final, unless [refunds rewrite it](#common-traps). Later looks only add units, so the counts pass the `--state` checks.
 
 **Late outcomes.** A treatment that only makes people convert sooner can look like a large win. In this example, 60,000 users per arm enter evenly over 14 days, and 10% of each arm eventually converts. The delay is exponential, with a mean of 5 days in control and 2.5 days in treatment. The counts are the expected ones, analysed with `--method fixed --primary-metric conversion_rate`:
 
