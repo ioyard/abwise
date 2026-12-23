@@ -119,6 +119,8 @@ def test_near_tie_probability_is_the_chance_of_a_lower_rate(tmp_path: Path) -> N
     path = _csv(tmp_path / "churn.csv", control=3000, treatment=2950)
     args = ("--method", "bayesian", "--primary-direction", "decrease", "--recommend")
     out = invoke_ok("analyze", path, *args)
+    advice = out["recommendation"]["next_best_action"]
+    assert "set --rope to the smallest drop worth shipping" in advice
 
     def mean_var(x: int) -> tuple[float, float]:
         mean = (1 + x) / 50002
@@ -157,6 +159,72 @@ def _means(method: str, sign: int, *means: float, n: Any = 20000, **extra: Any) 
 
 
 FLIPPED = {"above_rope": "below_rope", "below_rope": "above_rope"}
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("field", ["rope", "relative_rope"])
+@pytest.mark.parametrize(
+    ("means", "statuses", "shipped"),
+    [
+        # Minutes to deliver, control 10. A drop of 0.5 is worth shipping, a rise of 0.6 is harm.
+        ((10.0, 9.0, 10.95), ["below_rope", "above_rope"], "A"),
+        ((10.0, 9.4, 11.5), ["inconclusive", "above_rope"], "A"),  # the estimate clears 0.5
+        ((10.0, 9.6, 9.98), ["inconclusive", "equivalent"], None),
+        ((10.0, 9.97, 10.5), ["equivalent", "futile"], None),
+    ],
+)
+def test_a_rope_under_decrease_mirrors_the_default(
+    method: str, field: str, means: tuple[float, ...], statuses: list[str], shipped: str | None
+) -> None:
+    scale = 1.0 if field == "rope" else 0.1
+    ours, theirs = [-0.5 * scale, 0.6 * scale], [-0.6 * scale, 0.5 * scale]
+    lower = invoke_ok(
+        "analyze",
+        "-",
+        stdin=_means(method, 1, *means, primary_direction="decrease", **{field: ours}),
+    )
+    mirror = invoke_ok("analyze", "-", stdin=_means(method, -1, *means, **{field: theirs}))
+
+    assert validate_json_schema(lower, get_schema("analyze-output")) == []
+    assert [c["rope_status"] for c in lower["comparisons"]] == statuses
+    mirrored = [c["rope_status"] for c in mirror["comparisons"]]
+    assert mirrored == [FLIPPED.get(s, s) for s in statuses]
+    action = lower["recommendation"]["action"]
+    assert action == mirror["recommendation"]["action"]
+    assert action.removeprefix("ship_") == shipped if shipped else "ship" not in action[:4]
+    assert lower["risk_flags"] == mirror["risk_flags"]
+    if method == "bayesian":
+        for one, other in zip(lower["comparisons"], mirror["comparisons"], strict=True):
+            below = one["probability_below_rope"]
+            assert below == pytest.approx(other["probability_above_rope"], abs=0.02)
+
+
+def test_a_flat_churn_test_is_reported_as_ruling_out_a_drop(tmp_path: Path) -> None:
+    path = _csv(tmp_path / "churn.csv", control=3000, treatment=3100)
+    args = ("--method", "fixed", "--primary-direction", "decrease", "--recommend")
+    args = ("analyze", path, *args, "--rope=-0.004,0")
+    out = invoke_ok(*args)
+    assert out["comparisons"][0]["rope_status"] == "futile"
+    assert "extends below the lower bound of ROPE [-0.004, 0]" in out["recommendation"]["rationale"]
+    report = run_cli(*args, "--text").stdout
+    assert "no meaningful drop" in report
+    assert "rules out a drop beyond -0.4 pp" in report
+
+
+def test_a_rope_that_calls_no_drop_meaningful_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = _csv(tmp_path / "churn.csv", control=3000, treatment=2600)
+    args = ("analyze", path, "--method", "fixed", "--primary-direction", "decrease")
+    invoke_fails(run_cli(*args, "--rope=0,0.004"), 1, "--rope requires LOW < 0 <= HIGH")
+
+    (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nrelative_rope = [0, 0.02]\n")
+    invoke_fails(run_cli(*args), 1, "low < 0 <= high", "This relative_rope is set in")
+
+    (tmp_path / "pyproject.toml").write_text('[tool.abwise]\nprimary_direction = "decrease"\n')
+    out = invoke_ok(*args[:4], "--rope=-0.004,0")
+    assert out["analysis_settings"]["rope"] == [-0.004, 0.0]
 
 
 def test_a_lower_p90_is_reported_as_an_improvement(tmp_path: Path) -> None:

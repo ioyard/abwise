@@ -20,6 +20,7 @@ from .comparison import (
     _ratio_mean_and_var,
     _relative,
     _unadjusted_control_mean,
+    rope_side,
 )
 from .frequentist import (
     DefaultTau,
@@ -1679,6 +1680,7 @@ def _recommend(
         if decision is not None:
             return decision
 
+    side = rope_side(lower_is_better=inp.lower_is_better)
     rope_ctx: tuple[str, float, float] | None = None
     if inp.rope is not None:
         rope_ctx = ("absolute", float(inp.rope[0]), float(inp.rope[1]))
@@ -1714,20 +1716,23 @@ def _recommend(
             names = ", ".join(c.treatment for c in stat_winners)
             return (
                 f"{names} beat control, but no treatment's interval "
-                f"extends above the upper bound of {label} (futile).{excluded_note}"
+                f"extends {side.beyond} the {side.bound} bound of {label} (futile).{excluded_note}"
             )
         return (
-            f"No remaining treatment's interval extends above the upper bound of {label} "
+            f"No remaining treatment's interval extends {side.beyond} the {side.bound} bound of {label} "
             f"(futile).{excluded_note}"
         )
 
-    # A ROPE cannot be set for a lower-is-better metric yet (parsing.primary_direction_conflict).
     flat_test_advice = (
-        ""
-        if inp.lower_is_better
-        else " If the lift stays near zero, set --rope to the smallest lift worth shipping so that "
-        "the test can end."
+        f" If the lift stays near zero, set --rope to the smallest {side.move} worth shipping so "
+        "that the test can end."
     )
+
+    def _cleared_probability(c: ComparisonResult) -> float | None:
+        return c.probability_below_rope if inp.lower_is_better else c.probability_above_rope
+
+    cleared_label = f"P({side.beyond} ROPE)"
+    meaningful = f"{side.move} {side.beyond} the ROPE"
 
     if inp.method == "bayesian":
         assert inp.decision_policy.thresholds is not None
@@ -1801,9 +1806,9 @@ def _recommend(
             qualifying_winners = [
                 c
                 for c in stat_winners
-                if c.rope_status not in {"equivalent", "futile", "below_rope", "undefined"}
-                and c.probability_above_rope is not None
-                and c.probability_above_rope >= 0.5
+                if c.rope_status not in side.ruled_out | {"undefined"}
+                and (cleared := _cleared_probability(c)) is not None
+                and cleared >= 0.5
             ]
         if qualifying_winners:
             ordered_winners = sorted(
@@ -1841,14 +1846,15 @@ def _recommend(
                 and len(pairwise_winners) < len(comparisons)
             ):
                 multi_arm_detail += f", regret vs control and qualifying arms={gated_regret:.6f}"
+            winner_cleared = _cleared_probability(winner)
             rope_detail = (
-                f", P(above ROPE)={winner.probability_above_rope:.3f}"
-                if rope_ctx is not None and winner.probability_above_rope is not None
+                f", {cleared_label}={winner_cleared:.3f}"
+                if rope_ctx is not None and winner_cleared is not None
                 else ""
             )
             rope_inconclusive_note = (
-                f" The posterior median cleared the upper bound of {_rope_label()} "
-                "(P(above ROPE) >= 0.5), but the credible interval still overlaps the ROPE "
+                f" The posterior median cleared the {side.bound} bound of {_rope_label()} "
+                f"({cleared_label} >= 0.5), but the credible interval still overlaps the ROPE "
                 "(rope_status is inconclusive)."
                 if rope_ctx is not None and winner.rope_status == "inconclusive"
                 else ""
@@ -1930,9 +1936,7 @@ def _recommend(
         if rope_ctx is not None:
             loser_names = {c.treatment for c in qualifying_losers}
             non_losing = [c for c in eligible if c.treatment not in loser_names]
-            if non_losing and all(
-                c.rope_status in {"equivalent", "futile", "below_rope"} for c in non_losing
-            ):
+            if non_losing and all(c.rope_status in side.ruled_out for c in non_losing):
                 return Recommendation(
                     action="do_not_ship",
                     rationale=_rope_futility_rationale(
@@ -1943,7 +1947,7 @@ def _recommend(
                     evidence=DecisionEvidence("probability_beats_control", float(leading_prob)),
                     next_best_action=(
                         "Keep the control; the credible interval rules out any practically "
-                        "meaningful lift above the ROPE."
+                        f"meaningful {meaningful}."
                     ),
                     risk_flags=risk_flags,
                 )
@@ -1971,8 +1975,8 @@ def _recommend(
                     action="continue_collecting_data",
                     rationale=(
                         f"Bayesian thresholds against 0 were met, but no treatment cleared the "
-                        f"upper bound of {_rope_label()} (P(above ROPE) < 0.5) while the "
-                        f"credible interval still extends above it.{excluded_note}"
+                        f"{side.bound} bound of {_rope_label()} ({cleared_label} < 0.5) while the "
+                        f"credible interval still extends {side.beyond} it.{excluded_note}"
                     ),
                     evidence=DecisionEvidence("probability_beats_control", float(leading_prob)),
                     next_best_action=(
@@ -2044,7 +2048,7 @@ def _recommend(
     if rope_ctx is None:
         winners = stat_winners
     else:
-        scale, _, rope_high = rope_ctx
+        scale, *rope_bounds = rope_ctx
 
         def _rope_est(c: ComparisonResult) -> float | None:
             return c.relative_lift if scale == "relative" else c.absolute_lift
@@ -2052,9 +2056,9 @@ def _recommend(
         winners = [
             c
             for c in stat_winners
-            if c.rope_status not in {"equivalent", "futile", "below_rope", "undefined"}
+            if c.rope_status not in side.ruled_out | {"undefined"}
             and (est := _rope_est(c)) is not None
-            and est >= rope_high
+            and side.estimate_clears(est, rope_bounds)
         ]
 
     if winners:
@@ -2113,12 +2117,12 @@ def _recommend(
             rope_cleared = ""
         elif winner.rope_status == "inconclusive":
             rope_cleared = (
-                f" The point estimate cleared the upper bound of {_rope_label()}, "
+                f" The point estimate cleared the {side.bound} bound of {_rope_label()}, "
                 "but the confidence interval still overlaps the ROPE "
                 "(rope_status is inconclusive)."
             )
         else:
-            rope_cleared = f" Lift also cleared the upper bound of {_rope_label()}."
+            rope_cleared = f" Lift also cleared the {side.bound} bound of {_rope_label()}."
         evidence = (
             f"Fixed-horizon significance reached for {winner.treatment} "
             f"(adjusted p={winner.p_value:.6g} <= alpha={inp.alpha:g}).{rope_cleared} "
@@ -2185,9 +2189,7 @@ def _recommend(
     )
 
     if rope_ctx is not None:
-        if not_losing and all(
-            c.rope_status in {"equivalent", "futile", "below_rope"} for c in not_losing
-        ):
+        if not_losing and all(c.rope_status in side.ruled_out for c in not_losing):
             return Recommendation(
                 action="do_not_ship",
                 rationale=_rope_futility_rationale(
@@ -2196,7 +2198,7 @@ def _recommend(
                 evidence=DecisionEvidence(p_kind, float(best_p)),
                 next_best_action=(
                     "Keep the control; the confidence interval rules out any practically "
-                    "meaningful lift above the ROPE."
+                    f"meaningful {meaningful}."
                 ),
                 risk_flags=base_flags,
             )
@@ -2228,15 +2230,15 @@ def _recommend(
                 rationale=(
                     f"{names} reached statistical significance against 0 (min adjusted "
                     f"p={best_p:.6g} <= alpha={inp.alpha:g}), but the estimated lift did not "
-                    f"clear the upper bound of {_rope_label()} while the confidence interval "
-                    f"still extends above it.{excluded_note}"
+                    f"clear the {side.bound} bound of {_rope_label()} while the confidence interval "
+                    f"still extends {side.beyond} it.{excluded_note}"
                 ),
                 evidence=DecisionEvidence(p_kind, float(best_p)),
                 next_best_action=(
-                    "Keep the control rather than shipping a lift below the minimum meaningful "
+                    f"Keep the control rather than shipping a {side.move} below the minimum meaningful "
                     "threshold; plan a new run if a larger effect is expected."
                     if fixed
-                    else "Collect more data to see whether lift clears the ROPE upper bound or "
+                    else f"Collect more data to see whether lift clears the ROPE {side.bound} bound or "
                     "falls inside it."
                 ),
                 risk_flags=base_flags,
@@ -2245,10 +2247,10 @@ def _recommend(
     possible = (
         []
         if rope_ctx is None
-        else [c.treatment for c in not_losing if c.rope_status in {"inconclusive", "above_rope"}]
+        else [c.treatment for c in not_losing if c.rope_status in {"inconclusive", side.cleared}]
     )
     could_not_tell = (
-        f" The test could not tell whether the lift is meaningful: a lift above the upper bound of "
+        f" The test could not tell whether the lift is meaningful: a lift {side.beyond} the {side.bound} bound of "
         f"{_rope_label()} is not ruled out for {', '.join(possible)}."
         if possible
         else ""

@@ -195,7 +195,10 @@ def _parse_prior_nig_option(raw: str) -> dict[str, dict[str, float]]:
 
 
 def _parse_rope_option(raw: str, *, flag: str = "--rope") -> list[float]:
-    """Parse --rope / --relative-rope 'HALF' -> [-HALF, HALF] or 'LOW,HIGH' -> [LOW, HIGH]."""
+    """Parse --rope / --relative-rope 'HALF' -> [-HALF, HALF] or 'LOW,HIGH' -> [LOW, HIGH].
+
+    The bounds' signs are checked once the primary direction is known (``rope_bounds_error``).
+    """
     text = raw.strip()
     example = "0.02" if flag == "--relative-rope" else "0.005"
     if not text:
@@ -214,11 +217,6 @@ def _parse_rope_option(raw: str, *, flag: str = "--rope") -> list[float]:
     if len(parts) == 2:
         low = _parse_finite_cli_float(parts[0], f"low bound in {flag}")
         high = _parse_finite_cli_float(parts[1], f"high bound in {flag}")
-        if not (low <= 0.0 < high):
-            raise ValueError(
-                f"{flag} requires LOW <= 0 < HIGH (practical equivalence around 0 with a positive "
-                f"minimum meaningful lift), got [{low}, {high}]."
-            )
         return [low, high]
     raise ValueError(f"Malformed {flag} {raw!r}: expected 'HALF' or 'LOW,HIGH'.")
 

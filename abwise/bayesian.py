@@ -94,15 +94,17 @@ def _rope_probabilities(
     """``P(values < low)``, ``P(low <= values <= high)`` and ``P(values > high)``.
 
     Under ``split_ties``, a value of exactly 0 is a rounding tie between the arms, so its sign
-    is unknown: at a ROPE that starts at 0, half of those draws count below it (#543).
+    is unknown: at a ROPE that starts or ends at 0, half of those draws count outside it (#543).
     """
     n = values.size
     n_below = int(np.count_nonzero(np.less(values, low, out=mask)))
     n_above = int(np.count_nonzero(np.greater(values, high, out=mask)))
     n_in = n - n_below - n_above
-    if split_ties and low == 0.0:
+    if split_ties and 0.0 in (low, high):
         half = 0.5 * int(np.count_nonzero(np.equal(values, 0.0, out=mask)))
-        return (n_below + half) / n, (n_in - half) / n, n_above / n
+        if low == 0.0:
+            return (n_below + half) / n, (n_in - half) / n, n_above / n
+        return n_below / n, (n_in - half) / n, (n_above + half) / n
     return n_below / n, n_in / n, n_above / n
 
 

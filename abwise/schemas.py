@@ -1440,7 +1440,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                     "above_rope (all above high), below_rope (all below low), equivalent (all "
                     "inside), futile (below high but reaching under low), inconclusive (reaches "
                     "above high), undefined (no interval, e.g. a relative ROPE with a control "
-                    "of 0). null when no ROPE is set. Every method."
+                    "of 0). When primary_direction is 'decrease', futile is above low but reaching "
+                    "over high, and inconclusive reaches below low. null when no ROPE is set. Every method."
                 ),
             },
             "non_inferiority": {
@@ -1973,8 +1974,7 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "recommendation, probability_beats_control, expected_loss, probability_best, "
                     "multi_arm_expected_loss and stratified.regressions. Lifts, intervals, "
                     "p-values and e-values keep their sign, and guardrails and secondary metrics "
-                    "are not affected. 'decrease' is not allowed with rope, relative_rope "
-                    "or non_inferiority_margin."
+                    "are not affected. 'decrease' is not allowed with non_inferiority_margin."
                 ),
             },
             "quantile": _QUANTILE_LEVEL_INPUT,
@@ -2122,7 +2122,8 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "default": None,
                 "description": (
                     "Optional Region of Practical Equivalence [low, high] (low <= 0 < high) on "
-                    "absolute lift, in metric units. Every method reports rope_status; with "
+                    "absolute lift, in metric units (low < 0 <= high when primary_direction is "
+                    "'decrease', where low takes the place of high below). Every method reports rope_status; with "
                     "the recommendation on, a ship also needs the point estimate >= high "
                     "(or P(above ROPE) >= 0.5 for Bayesian, which can fire when rope_status is "
                     "'inconclusive'), and an interval that rules out lifts above high gives "
@@ -2142,7 +2143,8 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "default": None,
                 "description": (
                     "Optional ROPE [low, high] (low <= 0 < high) on relative lift, as a fraction "
-                    "of the control (e.g. [-0.02, 0.02]); high is the minimum meaningful lift. "
+                    "of the control (e.g. [-0.02, 0.02]); high is the minimum meaningful lift "
+                    "(low < 0 <= high, and low is, when primary_direction is 'decrease'). "
                     "Gates the recommendation like rope. Not with rope, method='group-sequential', "
                     "or strata outside method='bayesian'."
                 ),

@@ -4,7 +4,7 @@ import math
 from dataclasses import replace
 from typing import Any, NamedTuple
 
-from .comparison import classify_rope_status
+from .comparison import RopeSide, classify_rope_status, rope_side
 from .did import _and_list
 from .group_sequential import alpha_spent_early_look
 from .models import (
@@ -22,8 +22,8 @@ _ROPE_STATUS_TEXT = {
     "above_rope": "above (the whole interval exceeds the upper bound)",
     "below_rope": "below (the whole interval is under the lower bound)",
     "equivalent": "equivalent (the whole interval lies inside the ROPE)",
-    "futile": "futile (the interval rules out a lift above the upper bound)",
-    "inconclusive": "inconclusive (the interval still reaches above the upper bound)",
+    "futile": "futile (the interval rules out a lift {beyond} the {bound} bound)",
+    "inconclusive": "inconclusive (the interval still reaches {beyond} the {bound} bound)",
     "undefined": "undefined (no interval to compare, e.g. a relative ROPE with a control of 0)",
 }
 
@@ -231,6 +231,10 @@ def _decided_direction(result: AnalysisResult, comp: ComparisonResult) -> int:
     return -sign if _lower_is_better(result) else sign
 
 
+def _rope_side(result: AnalysisResult) -> RopeSide:
+    return rope_side(lower_is_better=_lower_is_better(result))
+
+
 class _RopeReading(NamedTuple):
     ruled_out: bool
     verdict: str
@@ -254,14 +258,19 @@ def _at_look_that_spent_alpha(
     row = gs["previous_looks"][look - 1]["comparisons"][comp.treatment]
     comp = replace(comp, ci_low=row["ci_low"], ci_high=row["ci_high"])
     low, high = settings.rope
-    comp.rope_status = classify_rope_status(comp, rope=(low, high), relative_rope=None)
+    comp.rope_status = classify_rope_status(
+        comp,
+        rope=(low, high),
+        relative_rope=None,
+        lower_is_better=_lower_is_better(result),
+    )
     return comp, look
 
 
 def _rope_reading(
     result: AnalysisResult, comparisons: list[ComparisonResult]
 ) -> _RopeReading | None:
-    """What the intervals of undecided ``comparisons`` say about the ROPE's upper bound.
+    """What the intervals of undecided ``comparisons`` say about the ROPE bound that ships.
 
     ``None`` without a ROPE, below the planned sample size, or when no comparison has an
     interval to compare with it. One comparison without an interval keeps the whole reading
@@ -294,10 +303,17 @@ def _rope_reading(
         listed = (f"`{c.treatment}`{looks.get(c.treatment, '')}" for c in comps)
         return f" for {', '.join(listed)}"
 
-    possible = [c for c in readable if c.rope_status in ("inconclusive", "above_rope")]
+    side = _rope_side(result)
+    limit = bound((low, high)[side.index])
+    meaningful = (
+        f"{kind.replace('lift', 'drop')} beyond {limit}"
+        if _lower_is_better(result)
+        else f"{kind} above {limit}"
+    )
+    possible = [c for c in readable if c.rope_status in ("inconclusive", side.cleared)]
     if possible:
         verdict = "could not tell"
-        reason = f"a {kind} above {bound(high)} is not ruled out{names(possible)}"
+        reason = f"a {meaningful} is not ruled out{names(possible)}"
     elif all(c.rope_status == "equivalent" for c in readable):
         verdict = "no meaningful effect"
         reason = (
@@ -305,8 +321,8 @@ def _rope_reading(
             f"{names(readable)}"
         )
     else:
-        verdict = "no meaningful lift"
-        reason = f"the interval rules out a {kind} above {bound(high)}{names(readable)}"
+        verdict = f"no meaningful {side.move}"
+        reason = f"the interval rules out a {meaningful}{names(readable)}"
     undefined = [f"`{c.treatment}`" for c in comparisons if c.rope_status == "undefined"]
     if undefined:
         verdict = "could not tell"
@@ -538,9 +554,9 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     "the relative ROPE is undefined (the control value is 0 or its relative "
                     "interval is unbounded)"
                     if all(c.rope_status == "undefined" for c in held)
-                    else "its lift did not clear the upper bound of the ROPE"
+                    else f"its lift did not clear the {_rope_side(result).bound} bound of the ROPE"
                     if len(held) == 1
-                    else "their lifts did not clear the upper bound of the ROPE"
+                    else f"their lifts did not clear the {_rope_side(result).bound} bound of the ROPE"
                 )
                 return (
                     f"- **Decision**: Do not ship — {names} {verb} significantly better than "
@@ -548,7 +564,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 )
             # Bayesian losers and stratum regressions also give do_not_ship, for other reasons.
             rope_decided = rec.evidence.kind != "rule" and any(
-                c.rope_status in ("equivalent", "futile", "below_rope") for c in eligible
+                c.rope_status in _rope_side(result).ruled_out for c in eligible
             )
             if reading is not None and (result.method == "fixed" or rope_decided):
                 return f"- **Decision**: Do not ship ({reading.verdict}) — {reading.reason}."
@@ -1353,7 +1369,9 @@ def _comparison_lines(
                 f"[{_fmt_pct(comp.relative_ci_low)}, {_fmt_pct(comp.relative_ci_high)}]"
             )
     if comp.rope_status is not None:
-        lines.append(f"  - ROPE: {_ROPE_STATUS_TEXT[comp.rope_status]}")
+        side = rope_side(lower_is_better=lower_is_better)
+        text = _ROPE_STATUS_TEXT[comp.rope_status].format(beyond=side.beyond, bound=side.bound)
+        lines.append(f"  - ROPE: {text}")
     if comp.non_inferiority is not None:
         lines.append(f"  - Non-inferiority: {_non_inferiority_text(comp.non_inferiority)}")
 

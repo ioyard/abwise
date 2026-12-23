@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import math
 import sys
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, NamedTuple
 
 from .models import (
     ComparisonResult,
@@ -211,11 +212,40 @@ def _comparison(
     )
 
 
+class RopeSide(NamedTuple):
+    """The side of the ROPE a treatment has to clear to ship, and the words for it."""
+
+    cleared: str  # the rope_status of a whole interval past the bound that ships
+    lost: str  # and of one past the other bound
+    bound: str
+    beyond: str
+    move: str
+    index: int  # of the bound in (low, high)
+    sign: float  # turns the metric round so that a higher lift is better
+
+    def estimate_clears(self, estimate: float, rope: Sequence[float]) -> bool:
+        return self.sign * estimate >= self.sign * rope[self.index]
+
+    @property
+    def ruled_out(self) -> frozenset[str]:
+        """Statuses whose interval holds no meaningful improvement."""
+        return frozenset({"equivalent", "futile", self.lost})
+
+
+_ROPE_HIGH = RopeSide("above_rope", "below_rope", "upper", "above", "lift", 1, 1.0)
+_ROPE_LOW = RopeSide("below_rope", "above_rope", "lower", "below", "drop", 0, -1.0)
+
+
+def rope_side(*, lower_is_better: bool) -> RopeSide:
+    return _ROPE_LOW if lower_is_better else _ROPE_HIGH
+
+
 def classify_rope_status(
     comp: ComparisonResult,
     *,
     rope: tuple[float, float] | None,
     relative_rope: tuple[float, float] | None,
+    lower_is_better: bool = False,
 ) -> str | None:
     """Classify a comparison's interval against a configured absolute or relative ROPE.
 
@@ -228,6 +258,9 @@ def classify_rope_status(
     - ``"equivalent"``: ``low <= ci_low`` and ``ci_high <= high`` (interval inside the ROPE)
     - ``"futile"``: ``ci_low < low <= ci_high <= high`` (rules out a lift above ``high``)
     - ``"inconclusive"``: ``ci_low <= high < ci_high`` (interval still extends above ``high``)
+
+    With ``lower_is_better`` the last two mirror: ``"futile"`` rules out a lift below ``low``
+    and ``"inconclusive"`` still extends below it.
     """
     if rope is None and relative_rope is None:
         return None
@@ -246,9 +279,8 @@ def classify_rope_status(
         return "below_rope"
     if ci_low >= low and ci_high <= high:
         return "equivalent"
-    if ci_high <= high:
-        return "futile"
-    return "inconclusive"
+    ruled_out = ci_low >= low if lower_is_better else ci_high <= high
+    return "futile" if ruled_out else "inconclusive"
 
 
 def attach_rope_status(
@@ -256,12 +288,15 @@ def attach_rope_status(
     *,
     rope: tuple[float, float] | None,
     relative_rope: tuple[float, float] | None,
+    lower_is_better: bool = False,
 ) -> list[ComparisonResult]:
     """Populate ``rope_status`` on each comparison in place and return the list."""
     if rope is None and relative_rope is None:
         return comparisons
     for comp in comparisons:
-        comp.rope_status = classify_rope_status(comp, rope=rope, relative_rope=relative_rope)
+        comp.rope_status = classify_rope_status(
+            comp, rope=rope, relative_rope=relative_rope, lower_is_better=lower_is_better
+        )
     return comparisons
 
 
