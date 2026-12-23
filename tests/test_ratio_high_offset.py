@@ -23,6 +23,7 @@ from scipy import stats as scipy_stats
 
 from abwise.connectors import build_payload_from_rows
 from abwise.engine import analyze, parse_payload
+from abwise.stats import row_ratio_centred_sums
 
 EPS = float(np.finfo(float).eps)
 ARM_NAMES = ("control", "treatment")
@@ -247,6 +248,118 @@ def test_proportional_sums_are_accepted(price: float) -> None:
     payload = _aggregated(arms)
     comp = analyze(parse_payload({**payload, "method": "fixed"})).comparisons[0]
     assert comp.significant is False
+
+
+def test_near_proportional_rows_that_lose_the_variance_are_rejected() -> None:
+    # Issue #515: the residuals are 1e-9 beside values near 1, so their squares (1e-18) are below
+    # the rounding of the three terms they are the difference of. This was p = 0.
+    arms = {
+        "control": ([1.000000001, 1.999999999, 3.000000001, 3.999999999], [1.0, 2.0, 3.0, 4.0]),
+        "treatment": ([1.000000002, 2.0, 3.000000002, 4.0], [1.0, 2.0, 3.0, 4.0]),
+    }
+    with pytest.raises(ValueError, match="nearly proportional.*cannot resolve the variance"):
+        _run(_rows(arms), "fixed")
+
+
+def test_near_proportional_strata_that_lose_the_variance_are_rejected() -> None:
+    residuals = {"control": (-2, -1, 1, 2), "treatment": (-1, 0, 2, 3)}
+    den = [1, 2, 3, 4] * 2
+    rows = _rows(
+        {
+            name: ([10**9 * x + r for x, r in zip(den, e * 2, strict=True)], den)
+            for name, e in residuals.items()
+        }
+    )
+    for i, row in enumerate(rows):
+        row["region"] = "a" if i % 8 < 4 else "b"
+    with pytest.raises(ValueError, match="nearly proportional"):
+        _run(rows, "fixed", stratum_column="region")
+
+
+def test_one_price_in_both_arms_is_not_a_difference() -> None:
+    # Every unit costs 0.1, so the ratios differ by float64 rounding alone.
+    rng = np.random.default_rng(1)
+    arms = {}
+    for name in ARM_NAMES:
+        den = [float(x) for x in rng.poisson(4.0, 20) + 1]
+        arms[name] = ([0.1 * x for x in den], den)
+    comp = _run(_rows(arms), "fixed")["comparisons"][0]
+    assert comp["p_value"] == pytest.approx(1.0)
+    assert comp["significant"] is False
+
+
+@pytest.mark.parametrize("method", ("fixed", "sequential", "bayesian"))
+def test_a_tie_with_a_remnant_of_variance_is_not_a_difference(method: str) -> None:
+    # An A/A test at one price stored as float32. The ratios tie to within rounding, and the
+    # residual variance of these sums rounds to a remnant far below the truth: p was 1e-16.
+    # Given as sums, so no BLAS dot product (whose rounding varies by thread count) is involved.
+    fields = (
+        "numerator_sum",
+        "numerator_sum_squares",
+        "denominator_sum",
+        "denominator_sum_squares",
+        "numerator_denominator_sum",
+    )
+    sums = {
+        "control": (
+            9998671.07649231,
+            249876483.50176573,
+            1000868.0,
+            2503770.0,
+            25012661.655593872,
+        ),
+        "treatment": (
+            9984954.807525635,
+            249207723.1378034,
+            999495.0,
+            2497069.0,
+            24945718.670906067,
+        ),
+    }
+
+    def variants(copies: int) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": name,
+                "is_control": name == "control",
+                "visitors": copies * 500_000,
+                **{f: copies * v for f, v in zip(fields, values, strict=True)},
+            }
+            for name, values in sums.items()
+        ]
+
+    payload = {
+        "experiment_name": "one-price",
+        "primary_metric": "ratio",
+        "method": method,
+        "variants": variants(2),
+        "strata": [{"name": name, "variants": variants(1)} for name in ("web", "app")],
+    }
+    result = analyze(parse_payload(payload))
+    assert result.stratified is not None
+    comps = [*result.comparisons, *result.stratified.overall]
+    comps += [c for stratum in result.stratified.strata for c in stratum.comparisons]
+    assert len(comps) == 4
+    for comp in comps:
+        if method == "bayesian":
+            assert comp.probability_beats_control is not None
+            assert 0.05 < comp.probability_beats_control < 0.95
+        else:
+            assert comp.p_value is not None
+            assert comp.p_value > 0.5
+
+
+def test_centred_sums_of_a_few_distinct_values_do_not_drift() -> None:
+    # Whole items at one price. A BLAS dot product was off by hundreds of ulps here, and by a
+    # different amount per thread count, which hid the variance the sums are combined into.
+    n, twos = 10**6, 300_001
+    den = np.ones(n)
+    den[np.random.default_rng(0).permutation(n)[:twos]] = 2.0
+    s_yy, s_xx, s_xy = row_ratio_centred_sums(9.95 * den, den)
+    step = Fraction(9.95 * 2.0) - Fraction(9.95)
+    spread = Fraction(twos * (n - twos), n)
+    for value, exact in ((s_yy, step**2 * spread), (s_xx, spread), (s_xy, step * spread)):
+        assert value == pytest.approx(float(exact), rel=16 * EPS)
 
 
 def test_sums_added_in_row_order_at_large_n_are_rejected() -> None:
