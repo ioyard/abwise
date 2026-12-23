@@ -892,14 +892,14 @@ abwise analyze same_users.csv --method fixed --primary-metric arpu \
 
 On the same data the lift fell by 0.094 orders per user (95% interval 0.071 to 0.117). Ignore `relative_lift` here: it divides by the control's average change, which is close to 0.
 
-Use the ratio unless you need the absolute answer. Users often buy less in their second week whatever arm they are in, and a constant +10% of a smaller base is a smaller absolute lift. The table shows how often each check reports a difference at `alpha` 0.05, in 1,000 simulated tests per row with 30,000 users per arm and four weekly cohorts:
+Use the ratio unless you need the absolute answer. Users often buy less in their second week whatever arm they are in, and a constant +10% of a smaller base is a smaller absolute lift. The table shows how often each check reports a difference at `alpha` 0.05, in 10,000 simulated tests per row with 30,000 users per arm and four weekly cohorts:
 
 | True effect | Ratio | Change | Cohorts |
 |---|---|---|---|
-| None | 5% | 5% | 7% |
+| None | 5% | 5% | 5% |
 | Lift fades with each user's exposure, from +10.8% to +2.7% | 100% | 100% | 6% |
-| Constant +10%, and every user buys 20% less in week 2 | 5% | 35% | 5% |
-| Constant +15% for heavy users only, who tend to arrive first | 3% | 3% | 88% |
+| Constant +10%, and every user buys 20% less in week 2 | 5% | 40% | 5% |
+| Constant +15% for heavy users only, who tend to arrive first | 5% | 5% | 87% |
 
 What this cannot show:
 
