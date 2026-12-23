@@ -346,6 +346,7 @@ def _emit_analysis(
     history: LookHistory | None = None,
     state_json: str | None = None,
     text: bool = False,
+    looks_before_cap: list[int] | None = None,
 ) -> None:
     """Write the JSON (or with ``text`` the report), the report and the new state, all or none.
 
@@ -355,11 +356,11 @@ def _emit_analysis(
     from .reporting import build_markdown_report
 
     if text:
-        writes = [("-", build_markdown_report(result))]
+        writes = [("-", build_markdown_report(result, looks_before_cap))]
     else:
         writes = [(output_path or "-", json.dumps(result.to_dict(), indent=2) + "\n")]
     if report_path:
-        writes.append((report_path, build_markdown_report(result)))
+        writes.append((report_path, build_markdown_report(result, looks_before_cap)))
     if history is not None:
         assert state_json is not None
         writes.append((history.path, state_json))
@@ -1344,6 +1345,7 @@ def analyze(
             validation["run_at"] = _utc_now_iso()
             _write_text(output_path or "-", json.dumps(validation, indent=2) + "\n")
             return
+        looks_before_cap = None
         if state_path is None:
             result = run_analysis(inp, aa_mode=aa)
             history = state_json = None
@@ -1374,13 +1376,22 @@ def analyze(
             validate_input(inp)
             history.check(inp, correction=effective_correction(inp), force=force)
             result = run_analysis(inp, history=history)
+            looks_before_cap = history.looks_before_cap()
             if history.replayed:
                 history = state_json = None
             else:
                 state_json = history.record(inp, result, correction=effective_correction(inp))
         result.analysis_settings.config_source = config_source
         result.analysis_settings.run_at = _utc_now_iso()
-        _emit_analysis(result, output_path, report_path, history, state_json, text=text)
+        _emit_analysis(
+            result,
+            output_path,
+            report_path,
+            history,
+            state_json,
+            text=text,
+            looks_before_cap=looks_before_cap,
+        )
     except UsageOptionError as exc:
         raise click.UsageError(blame(str(exc), merged_input=input_payload) or str(exc)) from exc
     except ValueError as exc:
