@@ -147,7 +147,7 @@ abwise duration --method sequential --baseline-rate 0.04 --relative-mde 0.05 --d
 
 The rest are still running, a smaller lift takes longer, and with no lift the test usually never crosses: `analyze --recommend` keeps returning `continue_collecting_data`. Decide before the test starts how it ends:
 
-- **A ROPE at the planned MDE** stops a flat test. `analyze --method sequential --recommend --relative-rope 0.05` returns `do_not_ship`, with `rope_status: "equivalent"`, once the interval lies inside ±5% (use `--rope` for a plan made with `--absolute-mde`). It also raises the bar to ship: the estimate must reach +5%, so a smaller lift is not shipped even when significant ([Minimum meaningful lift](methods.md#minimum-meaningful-lift-rope-gating)).
+- **A ROPE** stops a flat test. With its upper bound at the planned MDE, `analyze --method sequential --recommend --relative-rope 0.05` returns `do_not_ship`, with `rope_status: "equivalent"`, once the interval lies inside ±5% (use `--rope` for a plan made with `--absolute-mde`). It also raises the bar to ship: the estimate must reach +5%, so a smaller lift is not shipped even when significant, and a true +5% lift ships only about half the time at any one look. A lower bound can keep the planned power but ends fewer flat tests. Choose the bound with [What the upper bound costs in power](methods.md#what-the-upper-bound-costs-in-power).
 - **A last day fixed in advance** covers what the ROPE has not settled by then, which it may not have at the planned size: a test still undecided on that day ends as inconclusive.
 
 The plan assumes its `assumptions.sequential_tau`. Pass the same value to `analyze` as `--sequential-tau`, so the test you run is the one you planned.
