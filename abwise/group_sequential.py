@@ -73,6 +73,9 @@ _GRID_R = 32
 # the transition density between looks is too narrow to integrate on a grid of practical size,
 # and a look that close to the one before adds nothing worth analyzing.
 MIN_INFORMATION_STEP = 1e-3
+# A first look at or past this share of max_n_total is flagged: at most a fifth of the planned
+# visitors are left for every later look. Two or more equally spaced looks start at half or less.
+LATE_FIRST_LOOK = 0.8
 _INV_SQRT_2PI = 1.0 / math.sqrt(2.0 * math.pi)
 _LOG_SQRT_2PI = 0.5 * math.log(2.0 * math.pi)
 # Where _log_upper_tail switches from erfc to the asymptotic series. erfc is still accurate
@@ -751,6 +754,15 @@ class GroupSequentialHistory(LookHistory):
             if len(fractions) > 1 and (
                 (fractions[-1] - fractions[-2]) / fractions[-1] < MIN_INFORMATION_STEP
             ):
+                if self._only_outcomes_changed(inp, (control, name)):
+                    raise StateError(
+                        f"Look {self.look_number} adds almost no information for {name} since "
+                        f"look {self.look_number - 1} of {self.path}: {control} and {name} have the "
+                        "same visitors as at that look, and only their outcomes changed. --method "
+                        "group-sequential counts information in visitors, so each look must add "
+                        "some. If every unit is enrolled at the start, waiting will not help: "
+                        "plan such a test with --method sequential from its first look."
+                    )
                 raise StateError(
                     f"Look {self.look_number} adds almost no information for {name} since look "
                     f"{self.look_number - 1} of {self.path} (less than "
@@ -760,6 +772,18 @@ class GroupSequentialHistory(LookHistory):
             self.critical[name], self.spent[name] = boundaries(
                 fractions, self.alpha_level, self.spending, final=self.final
             )
+
+    def _only_outcomes_changed(self, inp: AnalysisInput, arms: tuple[str, str]) -> bool:
+        """Whether ``arms`` have the last look's visitors but not all of its outcome totals."""
+        last = self.looks[-1]["arms"]
+        changed = {
+            field
+            for v in inp.variants
+            if v.name in arms
+            for field, recorded in last[v.name].items()
+            if _count(v, field) != recorded
+        }
+        return bool(changed) and "visitors" not in changed
 
     @property
     def critical_values(self) -> dict[str, float]:
@@ -773,6 +797,13 @@ class GroupSequentialHistory(LookHistory):
             alpha_spent_early_look(fractions, final=self.final) is not None
             for fractions in self.fractions.values()
         )
+
+    @property
+    def first_look_late(self) -> bool:
+        """Whether the first look already had ``LATE_FIRST_LOOK`` of the planned visitors."""
+        assert self.max_n_total is not None
+        first = self.looks[0]["n_total"] if self.looks else self.n_total
+        return first / self.max_n_total >= LATE_FIRST_LOOK
 
     def decide(self, comparisons: list[ComparisonResult], correction: str) -> None:
         """Set each comparison's repeated p-value and verdict, kept from its first crossing.

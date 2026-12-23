@@ -363,6 +363,8 @@ def _collect_data_risk_flags(
         flags.append("bayesian_repeated_looks")
     if isinstance(history, GroupSequentialHistory) and history.alpha_spent_early:
         flags.append("alpha_spent_before_final_look")
+    if isinstance(history, GroupSequentialHistory) and history.first_look_late:
+        flags.append("first_look_near_maximum")
     if history is not None and history.compromised:
         flags.append("state_mismatch")
     if inp.strata:
