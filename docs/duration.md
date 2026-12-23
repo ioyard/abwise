@@ -46,7 +46,7 @@ cat examples/duration_inputs.csv | abwise duration - --input-format csv
 ```
 
 Methods (there is no default: pass `--method`, a `method` input field, or set `method` in `[tool.abwise]`, otherwise `duration` exits 2, or 1 with an input file; see [Exit codes](#exit-codes)):
-- `sequential`: smallest sample size at which the always-valid mSPRT test reaches the target power for every treatment arm, so at least that share of tests whose true effect is the MDE have crossed by then. It is not a limit on how long the test runs ([When a sequential test ends](#when-a-sequential-test-ends)). Diagnostics include `fixed_horizon_n_per_variant` (the fixed z-test's size; see [Mean plans](#mean-plans)), `sequential_inflation` (typically about 2x) and, when `--power` is above 0.5, `n_per_variant_at_50_power` and `estimated_days_at_50_power`, the same point for half the tests.
+- `sequential`: smallest sample size at which the always-valid mSPRT test reaches the target power for every treatment arm, so at least that share of tests whose true effect is the MDE have crossed by then. It is not a limit on how long the test runs ([When a sequential test ends](#when-a-sequential-test-ends)). Diagnostics include `fixed_horizon_n_per_variant` (the fixed z-test's size; see [Mean plans](#mean-plans)), `sequential_inflation` (`n_per_variant` over `fixed_horizon_n_per_variant`: about 1.9 with the default settings and an equal split for relative MDEs of 10% to 20%, and more for smaller or larger ones; see [Choosing `--sequential-tau`](#choosing---sequential-tau)) and, when `--power` is above 0.5, `n_per_variant_at_50_power` and `estimated_days_at_50_power`, the same point for half the tests.
 - `fixed`: classic fixed-horizon sample size (two-proportion z test for `conversion_rate`, Welch's t-test for `arpu`, the tests `analyze --method fixed` runs; see [Mean plans](#mean-plans)). Only valid if you analyze once.
 - `group-sequential`: the maximum sample size of a group-sequential test with `--looks` equally spaced looks (default 5) and a `--spending` function (`obrien-fleming`, the default, or `pocock`): solved for the power of the statistic `analyze` uses. For `arpu` that is the fixed-horizon z-test size (the looks use z statistics) times the inflation factor `R` of Jennison & Turnbull (2000, chapter 2), the ratio of the squared drifts at which the boundaries and a single look reach the target power. For `conversion_rate` the analysis standard error is the larger of the pooled null and the unpooled one (with `--cuped-r-squared` above 0, the unpooled residual one alone, as CUPED analysis uses), so the size is solved for that statistic directly (as the `sequential` plan is): with a skewed split or a large lift, the two-proportion plan scaled by `R` would fall short of the power asked for. Pass the plan's `n_total` to `analyze --method group-sequential --max-n-total`. Diagnostics include `fixed_horizon_n_per_variant`, `fixed_horizon_n_total`, `group_sequential_inflation` (`n_total` over the fixed-horizon `n_total`: 1.025 for five O'Brien-Fleming looks, 1.21 for Pocock, at `alpha` 0.05 and 80% power with an equal split), the `critical_values` of the equally spaced looks, and `expected_n_total_at_mde`, the visitors used on average when the true effect is the MDE, since the test stops at the first crossing. See [Group-sequential tests](methods.md#group-sequential-tests).
 - `bayesian`: simulation-based assurance, the probability of reaching the Bayesian decision thresholds within `--max-days`. Simulations are vectorised and the earliest qualifying day is found by doubling then bisecting, so a plan takes from under a second to about 15 seconds even over a 365-day horizon; see [Monte Carlo error](#monte-carlo-error-of-bayesian-assurance) (Beta-Binomial for unadjusted `conversion_rate`, Normal-Inverse-Gamma for `arpu` and for `conversion_rate` when `--cuped-r-squared > 0` or the plan is [cluster-randomized](#cluster-randomized-plans)).
@@ -138,6 +138,44 @@ The rest are still running, a smaller lift takes longer, and with no lift the te
 - **A last day fixed in advance** covers what the ROPE has not settled by then, which it may not have at the planned size: a test still undecided on that day ends as inconclusive.
 
 The plan assumes its `assumptions.sequential_tau`. Pass the same value to `analyze` as `--sequential-tau`, so the test you run is the one you planned.
+
+### Choosing `--sequential-tau`
+
+The mSPRT needs the fewest visitors when tau is close to the true absolute effect. The default tau is 10% of the average planned rate or mean, so it suits relative MDEs of about 10% to 20%. For a smaller MDE it makes the plan much larger than it needs to be. With a 4% baseline, `--alpha` 0.05 and 80% power:
+
+| Relative MDE | `n_per_variant`, default tau | `n_per_variant`, tau = absolute MDE | Extra visitors with the default |
+|---|---|---|---|
+| 20% | 20,052 | 19,993 | 0.3% |
+| 10% | 76,792 | 76,501 | 0.4% |
+| 5% | 324,953 | 299,032 | 9% |
+| 2% | 2,274,652 | 1,842,758 | 23% |
+| 1% | 9,916,722 | 7,336,076 | 35% |
+| 0.5% | 43,004,585 | 29,274,360 | 47% |
+
+The extra percentage depends on the relative MDE and hardly at all on the baseline, and it is the same for `arpu`. It also grows for large MDEs, which are common at low baselines. At a 1% baseline and a +100% MDE, the default needs 7,527 visitors per arm and a tau of 0.01 needs 4,494.
+
+For an MDE well outside 10% to 20%, set `--sequential-tau` near the absolute MDE, which the plan reports as `diagnostics.absolute_delta`. It is in metric units: 0.0004 for +1% on a 4% baseline.
+
+```bash
+abwise duration --method sequential --baseline-rate 0.04 --relative-mde 0.01 --daily-traffic 50000
+# "n_per_variant": 9916722, "sequential_inflation": 2.62
+abwise duration --method sequential --baseline-rate 0.04 --relative-mde 0.01 --daily-traffic 50000 --sequential-tau 0.0004
+# "n_per_variant": 7336076, "sequential_inflation": 1.94
+```
+
+Choose the value before the test starts, and pass it to `analyze --method sequential --sequential-tau` at every look. If `analyze` uses its default instead, the 7,336,076 visitors per arm planned above give 60% power, not 80%.
+
+A tau set for a small MDE costs visitors when the true lift is several times larger. These are the visitors per arm for 80% power on a 4% baseline, with tau set for a 2% MDE (0.0008) and with the default:
+
+| True relative lift | tau = 0.0008 | Default tau |
+|---|---|---|
+| 2% | 1,842,758 | 2,274,652 |
+| 4% | 472,071 | 521,188 |
+| 6% | 233,429 | 221,303 |
+| 10% | 107,675 | 76,792 |
+| 20% | 44,571 | 20,052 |
+
+The larger lifts still reach 80% power long before the 1,842,758 visitors planned for the 2% MDE. Keep the default if finding a large lift early matters more to you than a shorter plan.
 
 ### Mean plans
 
