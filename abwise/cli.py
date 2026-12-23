@@ -576,8 +576,7 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     default=None,
     help=(
         "Which way the primary metric improves: 'decrease' for churn, refunds or delivery time. "
-        "Never guessed from the metric. Not with a ROPE, --non-inferiority-margin or a quantile "
-        "primary metric. "
+        "Never guessed from the metric. Not with a ROPE or --non-inferiority-margin. "
         "[default: increase]"
     ),
 )
@@ -1056,7 +1055,6 @@ def analyze(
         conflict = primary_direction_conflict(
             {
                 "primary_direction": primary_direction,
-                "primary_metric": primary_metric,
                 "rope": rope,
                 "relative_rope": relative_rope,
                 "non_inferiority_margin": non_inferiority_margin,
@@ -1170,6 +1168,7 @@ def analyze(
             non_inferiority_margin=non_inferiority_margin,
             planned_n_total=planned_n_total,
             primary_metric=primary_metric,
+            primary_direction=primary_direction,
             strata_source=strata_source,
         )
 
@@ -1302,6 +1301,7 @@ def analyze(
             "--primary-metric quantile needs --quantile, the level in (0, 1) (0.95 for a p95, "
             "0.5 for the median)."
         )
+    direction = input_payload.get("primary_direction")
     if input_payload.get("primary_metric") == "quantile":
         cli_q_flags = [
             flag
@@ -1314,7 +1314,7 @@ def analyze(
             if active
         ]
         if cli_q_flags:
-            raise click.UsageError(_quantile_decision_error(cli_q_flags))
+            raise click.UsageError(_quantile_decision_error(cli_q_flags, direction))
         for key in ("non_inferiority_margin", "rope", "relative_rope"):
             if (
                 key in config_payload
@@ -1322,7 +1322,7 @@ def analyze(
                 and input_payload.get(key) == config_payload[key]
             ):
                 raise click.UsageError(
-                    f"{_quantile_decision_error([key])} "
+                    f"{_quantile_decision_error([key], direction)} "
                     f"This {key} is set in [tool.abwise] in {config_source}: "
                     "remove it there or pass --no-config."
                 )
@@ -1336,7 +1336,7 @@ def analyze(
             and merged_policy.get("enabled", True) is True
         ):
             raise click.UsageError(
-                f"{_quantile_decision_error(['decision_policy.enabled'])} "
+                f"{_quantile_decision_error(['decision_policy.enabled'], direction)} "
                 f"This decision_policy.enabled is set in [tool.abwise] in {config_source}: "
                 "remove it there, pass --no-recommend, or pass --no-config."
             )
@@ -1345,11 +1345,7 @@ def analyze(
 
         conflict = primary_direction_conflict(input_payload, cli=primary_direction is not None)
         if conflict is not None:
-            # The message says "quantile", but the metric is at fault, not the level.
-            keys = [key for key in config_payload if key != "quantile"]
-            raise click.UsageError(
-                blame(conflict, merged_input=input_payload, keys=keys) or conflict
-            )
+            raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
     if rope_error is not None:
         raise click.ClickException(str(rope_error)) from rope_error
     if input_payload.get("non_inferiority_margin") is not None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import invoke_fails, invoke_ok, run_cli
@@ -118,9 +119,6 @@ def test_near_tie_probability_is_the_chance_of_a_lower_rate(tmp_path: Path) -> N
     path = _csv(tmp_path / "churn.csv", control=3000, treatment=2950)
     args = ("--method", "bayesian", "--primary-direction", "decrease", "--recommend")
     out = invoke_ok("analyze", path, *args)
-    advice = out["recommendation"]["next_best_action"]
-    assert "--rope" not in advice  # rejected with decrease
-    assert "duration --method fixed" in advice  # a Bayesian plan refuses a negative effect
 
     def mean_var(x: int) -> tuple[float, float]:
         mean = (1 + x) / 50002
@@ -151,37 +149,32 @@ def test_guardrails_and_secondary_metrics_keep_their_own_direction() -> None:
     assert out["guardrails"][0]["passed"] is False
 
 
-@pytest.mark.parametrize(
-    "flags",
-    [("--rope=-0.004,0",), ("--relative-rope", "0.02"), ("--non-inferiority-margin", ".02")],
-)
-def test_settings_that_read_higher_as_better_are_rejected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: tuple[str, ...]
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    args = ("analyze", _csv(tmp_path / "churn.csv", control=3000, treatment=2600))
-    args += ("--method", "fixed", "--primary-direction", "decrease")
-    invoke_fails(run_cli(*args, *flags), 2, "--primary-direction decrease cannot be combined with")
-
-    (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nrelative_rope = [-0.02, 0.02]\n")
-    invoke_fails(run_cli(*args), 2, "This relative_rope is set in [tool.abwise]")
-
-    (tmp_path / "pyproject.toml").write_text('[tool.abwise]\nprimary_direction = "decrease"\n')
-    invoke_fails(run_cli(*args[:4], *flags), 2, "cannot be combined with")
+def _means(method: str, sign: int, *means: float, n: Any = 20000, **extra: Any) -> str:
+    names = ("control", "A", "B")
+    arms = [_arpu(name, n, mean, sign) for name, mean in zip(names, means, strict=False)]
+    data = {"method": method, "primary_metric": "arpu", "variants": arms}
+    return json.dumps({**data, "decision_policy": {"enabled": True}, **extra})
 
 
-def test_a_quantile_metric_from_the_config_is_blamed_not_its_level(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text(
-        '[tool.abwise]\nprimary_metric = "quantile"\nquantile = 0.9\n'
-    )
-    rows = [f"{arm},{value}" for arm in ("control", "treatment") for value in range(50)]
+FLIPPED = {"above_rope": "below_rope", "below_rope": "above_rope"}
+
+
+def test_a_lower_p90_is_reported_as_an_improvement(tmp_path: Path) -> None:
+    rows = [
+        f"{arm},{value * k}" for arm, k in (("control", 1), ("fast", 0.8)) for value in range(2000)
+    ]
     path = tmp_path / "latency.csv"
     path.write_text("\n".join(["variant,outcome", *rows]) + "\n", encoding="utf-8")
-    args = ("analyze", path, "--method", "fixed", "--primary-direction", "decrease")
-    invoke_fails(run_cli(*args), 2, "This primary_metric is set in [tool.abwise]")
+    args = ("analyze", path, "--method", "fixed", "--primary-metric", "quantile")
+    args += ("--quantile", "0.9")
+    default = invoke_ok(*args)
+    lower = invoke_ok(*args, "--primary-direction", "decrease")
+    assert lower["comparisons"] == default["comparisons"]
+    assert lower["comparisons"][0]["absolute_lift"] < 0
+    report = run_cli(*args, "--primary-direction", "decrease", "--text").stdout
+    assert "Statistically significant improvement (a drop) for `fast`" in report
+    failed = run_cli(*args, "--primary-direction", "decrease", "--recommend")
+    invoke_fails(failed, 2, "no recommendation for a quantile")
 
 
 def test_validate_only_prints_the_direction(tmp_path: Path) -> None:

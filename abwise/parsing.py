@@ -1751,8 +1751,7 @@ def primary_direction_conflict(settings: Mapping[str, Any], *, cli: bool) -> str
     """Why ``primary_direction`` 'decrease' cannot run with these settings, or None when it can.
 
     ``settings`` maps input fields to their values. The ROPE and the margin still put the
-    meaningful change above 0 and the tolerated one below it, and a quantile has no
-    recommendation to turn round.
+    meaningful change above 0 and the tolerated one below it.
     """
 
     def named(field: str) -> str:
@@ -1761,12 +1760,6 @@ def primary_direction_conflict(settings: Mapping[str, Any], *, cli: bool) -> str
     if settings.get("primary_direction") != "decrease":
         return None
     decrease = f"{named('primary_direction')} decrease"
-    if settings.get("primary_metric") == "quantile":
-        return (
-            f"{decrease} does not apply to primary_metric 'quantile', which has no recommendation "
-            "to turn round. Read the sign of its lift, or use a statistical quantile guardrail "
-            "with direction 'decrease'."
-        )
     given = [
         named(field)
         for field in ("rope", "relative_rope", "non_inferiority_margin")
@@ -2078,9 +2071,14 @@ def validate_input(inp: AnalysisInput) -> None:
                 if len(quantile_decision_fields) == 1
                 else "Omit them"
             )
+            reason = (
+                "abwise has no recommendation for a quantile. "
+                if inp.lower_is_better
+                else "quantile metrics have no direction, so directional decision rules would "
+                "invert lower-is-better metrics. "
+            )
             raise ValueError(
-                f"{joined} {verb} apply to primary_metric 'quantile': quantile metrics have no "
-                "direction, so directional decision rules would invert lower-is-better metrics. "
+                f"{joined} {verb} apply to primary_metric 'quantile': {reason}"
                 f"{omit} to get the quantile estimate and interval, or use a statistical "
                 "quantile guardrail with direction 'decrease'."
             )

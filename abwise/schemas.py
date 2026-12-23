@@ -1973,8 +1973,8 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "recommendation, probability_beats_control, expected_loss, probability_best, "
                     "multi_arm_expected_loss and stratified.regressions. Lifts, intervals, "
                     "p-values and e-values keep their sign, and guardrails and secondary metrics "
-                    "are not affected. 'decrease' is not allowed with rope, relative_rope, "
-                    "non_inferiority_margin or primary_metric 'quantile'."
+                    "are not affected. 'decrease' is not allowed with rope, relative_rope "
+                    "or non_inferiority_margin."
                 ),
             },
             "quantile": _QUANTILE_LEVEL_INPUT,
