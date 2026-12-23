@@ -1,20 +1,7 @@
-"""Group-sequential boundaries from a Lan-DeMets alpha-spending function.
+"""Group-sequential boundaries from a Lan-DeMets (1983) alpha-spending function.
 
-A group-sequential test looks at the data a few times, at information fractions
-``0 < t_1 < ... < t_K <= 1`` of a planned maximum sample size, and rejects H0 at the first
-look where ``|Z_k| >= c_k``. The spending function ``alpha(t)`` sets how much of the type I
-error may be spent by information ``t`` (Lan & DeMets 1983): each boundary ``c_k`` solves
-
-    P(|Z_j| < c_j for j < k, |Z_k| >= c_k) = alpha(t_k) - alpha(t_{k-1})    under H0,
-
-so the boundaries depend only on the looks already taken, and the looks need not be equally
-spaced or fixed in number. ``alpha(1) = alpha``, so a look at the planned maximum spends the
-rest.
-
-The probabilities come from the recursive numerical integration of Armitage, McPherson & Rowe
-(1969) on the grid of Jennison & Turnbull (2000, section 19.2): ``Z_k sqrt(t_k)`` is a Brownian
-motion with drift, so the density of ``Z_k`` on the continuation region is one integral of the
-density at the look before.
+Each ``c_k`` solves P(|Z_j| < c_j for j < k, |Z_k| >= c_k) = alpha(t_k) - alpha(t_{k-1}) under
+H0, by the recursive integration of Armitage, McPherson & Rowe (1969).
 """
 
 from __future__ import annotations
@@ -71,45 +58,33 @@ if TYPE_CHECKING:
 
 SPENDING_FUNCTIONS = ("obrien-fleming", "pocock")
 
-# Grid density of Jennison & Turnbull (2000, section 19.2.1). They report r = 16 accurate to
-# about 1e-6 in the error probabilities; 32 keeps boundaries well inside the 1e-3 of published
-# tables at a cost of milliseconds. Closely spaced looks need a finer grid (see _grid_density).
+# Grid density of Jennison & Turnbull (2000, section 19.2.1), who report r = 16 accurate to
+# about 1e-6 in the error probabilities.
 _GRID_R = 32
-# The smallest share of the information so far a look must add, (t_k - t_{k-1}) / t_k. Below it
-# the transition density between looks is too narrow to integrate on a grid of practical size,
-# and a look that close to the one before adds nothing worth analyzing.
+# The smallest (t_k - t_{k-1}) / t_k. Below it the transition density between looks is too
+# narrow to integrate on a grid of practical size.
 MIN_INFORMATION_STEP = 1e-3
-# A first look at or past this share of max_n_total is flagged: at most a fifth of the planned
-# visitors are left for every later look. Two or more equally spaced looks start at half or less.
 LATE_FIRST_LOOK = 0.8
 _INV_SQRT_2PI = 1.0 / math.sqrt(2.0 * math.pi)
 _LOG_SQRT_2PI = 0.5 * math.log(2.0 * math.pi)
 # Where _log_upper_tail switches from erfc to the asymptotic series. erfc is still accurate
 # here, and the series truncated after its x^-10 term is within 10395 x^-12 (2e-14) relative.
 _ASYMPTOTIC_TAIL_FROM = 30.0
-# Beyond |z| = 38 the normal tail underflows to 0, so no boundary after the first look is ever
-# larger. The first look's crossing probability is a closed-form tail, taken in logs, so its
-# bracket doubles from here instead.
+# Beyond |z| = 38 the normal tail underflows to 0, so no boundary after the first look is larger.
 _MAX_CRITICAL = 38.0
 
 
 def alpha_spent(t: float, alpha: float, spending: str) -> float:
     """Cumulative two-sided type I error the spending function allows by information ``t``.
 
-    Each side spends ``alpha / 2`` by Lan & DeMets' one-sided functions, as gsDesign, rpact and
-    DeMets & Lan (1994) do for a symmetric two-sided test. ``obrien-fleming``: ``2 (2 - 2
-    Phi(z_{1 - alpha/4} / sqrt(t)))``, which spends almost nothing early. ``pocock``: ``alpha
-    log(1 + (e - 1) t)``, which spends evenly.
+    ``obrien-fleming``: ``2 (2 - 2 Phi(z_{1 - alpha/4} / sqrt(t)))``. ``pocock``:
+    ``alpha log(1 + (e - 1) t)`` (Lan & DeMets 1983).
     """
     return alpha if t >= 1.0 else math.exp(_log_alpha_spent(t, alpha, spending))
 
 
 def _log_alpha_spent(t: float, alpha: float, spending: str) -> float:
-    """``log(alpha_spent(t, alpha, spending))``, finite where ``alpha_spent`` underflows to 0.
-
-    An early O'Brien-Fleming look at a small ``alpha`` spends less than the smallest float
-    (``4 (1 - Phi(38.5))`` at ``t = 0.01``, ``alpha = 2.4e-4``), yet its boundary is finite.
-    """
+    """``log(alpha_spent(t, alpha, spending))``, finite where ``alpha_spent`` underflows to 0."""
     if t <= 0.0:
         return -math.inf
     if t >= 1.0:
@@ -130,8 +105,7 @@ def _upper_tail(x: np.ndarray) -> np.ndarray:
 def _log_upper_tail(x: np.ndarray) -> np.ndarray:
     """``log(1 - Phi(x))`` elementwise, finite for every finite ``x``.
 
-    Past ``_ASYMPTOTIC_TAIL_FROM`` it is the asymptotic series ``log(phi(x) / x) + log(1 - x^-2
-    + 3 x^-4 - 15 x^-6 + 105 x^-8 - 945 x^-10)`` (Abramowitz & Stegun 26.2.12).
+    Past ``_ASYMPTOTIC_TAIL_FROM`` it is the asymptotic series of Abramowitz & Stegun 26.2.12.
     """
     # Below 0 the tail is near 1, so take log1p of the other tail, 1 - Phi(|x|).
     tail = _upper_tail(np.abs(x))
@@ -149,9 +123,8 @@ def _log_upper_tail(x: np.ndarray) -> np.ndarray:
 def _grid_density(fractions: Sequence[float]) -> int:
     """The grid parameter ``r`` that resolves every transition between ``fractions``.
 
-    The density of ``Z_k`` given ``Z_{k-1}`` has standard deviation ``sqrt((t_k - t_{k-1}) /
-    t_k)`` on the ``Z_k`` scale (and a wider one on the ``Z_{k-1}`` scale). The grid's central
-    spacing, ``3 / (2 r)``, is kept below a third of the narrowest such deviation.
+    Keeps the central spacing ``3 / (2 r)`` below a third of the narrowest transition's standard
+    deviation, ``sqrt((t_k - t_{k-1}) / t_k)``.
     """
     narrowest = min(
         (math.sqrt((t - prev) / t) for prev, t in itertools.pairwise(fractions)), default=1.0
@@ -160,13 +133,10 @@ def _grid_density(fractions: Sequence[float]) -> int:
 
 
 def _grid(mean: float, low: float, high: float, r: int) -> tuple[np.ndarray, np.ndarray]:
-    """Points and Simpson weights for integrating over ``(low, high)``, centred on ``mean``.
+    """Simpson points and weights over ``(low, high)``, centred on ``mean``.
 
-    Jennison & Turnbull (2000, section 19.2.1): uniform spacing within 3 of the mean and
-    logarithmic spacing out to ``3 + 4 log r`` beyond it, cut at the boundaries, with the
-    midpoints added for Simpson's rule. A boundary past that span is not added as a point:
-    the density there is negligible, and a Simpson panel stretched out to it would multiply
-    the edge density by its width (#541).
+    Jennison & Turnbull (2000, section 19.2.1). A boundary past the grid's span is not a point:
+    a panel stretched to it would multiply the edge density by its width.
     """
     i = np.arange(1, 6 * r, dtype=float)
     x = np.where(
@@ -226,11 +196,7 @@ class _Recursion:
         return upper, lower
 
     def log_crossing(self, t: float, critical: float) -> float:
-        """``log`` of the sum of ``crossing``'s two probabilities.
-
-        Finite at the first look, a closed-form tail, however small. At later looks the grid's
-        tails underflow near ``critical = 38``, where it is ``-inf``.
-        """
+        """``log`` of the sum of ``crossing``'s two probabilities, a closed form at the first look."""
         if self.points is None and math.isfinite(critical):
             mean = self.drift * math.sqrt(t)
             tails = _log_upper_tail(np.array([critical - mean, critical + mean]))
@@ -262,9 +228,7 @@ def _bracketed_root(
 ) -> tuple[float, float]:
     """Shrink ``[low, high]``, where ``f(low) > 0 >= f(high)``, to width ``tol`` around a root.
 
-    The Illinois variant of false position (superlinear for the smooth functions here), with
-    bisection wherever ``f`` is infinite. Returns the final ``(low, high)``, so a caller can
-    keep the end on the side it needs.
+    The Illinois variant of false position, with bisection wherever ``f`` is infinite.
     """
     f_low, f_high = f(low), f(high)
     side = 0
@@ -294,10 +258,7 @@ def _bracketed_root(
 def _solve_critical(recursion: _Recursion, t: float, log_target: float) -> float:
     """The ``c`` at which the two-sided crossing probability at ``t`` is ``exp(log_target)``.
 
-    In logs: an early O'Brien-Fleming look can spend less than the smallest float, and the
-    first look's boundary is then found however large it is. A later look whose target
-    underflows gets ``inf`` and one whose boundary would pass ``_MAX_CRITICAL`` gets that, as
-    the grid's tails underflow there.
+    In logs: an early O'Brien-Fleming look can spend less than the smallest float.
     """
     first = recursion.points is None
     if log_target == -math.inf or (not first and math.exp(log_target) == 0.0):
@@ -327,16 +288,10 @@ def _log_increment(log_now: float, log_before: float) -> float:
 def boundaries(
     fractions: Sequence[float], alpha: float, spending: str, *, final: bool = False
 ) -> tuple[list[float], list[float]]:
-    """Two-sided critical values ``c_k`` for looks at information ``fractions``.
+    """Two-sided critical values at information ``fractions``, and the cumulative alpha spent.
 
-    ``fractions`` must increase strictly from above 0. Spending uses ``min(t, 1)`` and the
-    correlation between looks the information reached, so a test that overran its planned
-    maximum stays exact. ``final`` makes the last look spend what is left of ``alpha`` whatever
-    its fraction (the planned maximum sample size was reached with less information than
-    planned). Returns the critical values and the cumulative alpha spent at each look. A look
-    that may spend nothing (one after alpha is spent, or a later look whose share underflows to
-    0) gets ``inf``: it cannot reject. The first look always spends something, so its boundary is
-    finite even where the cumulative alpha it reports underflows to 0.
+    ``fractions`` must increase strictly from above 0. ``final`` makes the last look spend the
+    rest of ``alpha``. A look with nothing to spend gets ``inf``.
     """
     _check_fractions(fractions)
     recursion = _Recursion(r=_grid_density(fractions))
@@ -357,10 +312,7 @@ def boundaries(
 def crossing_probabilities(
     fractions: Sequence[float], critical: Sequence[float], drift: float = 0.0
 ) -> list[tuple[float, float]]:
-    """P(first crossing at look k, above ``c_k``) and P(first crossing at k, below ``-c_k``).
-
-    ``drift`` is the mean of ``Z`` at ``t = 1``; 0 gives the probabilities under H0.
-    """
+    """P(first crossing at look k, above ``c_k``) and P(first crossing at k, below ``-c_k``)."""
     _check_fractions(fractions)
     recursion = _Recursion(drift, _grid_density(fractions))
     out = []
@@ -373,9 +325,8 @@ def crossing_probabilities(
 def drift_for_power(fractions: Sequence[float], critical: Sequence[float], power: float) -> float:
     """The drift at which the boundaries reject above with probability ``power``.
 
-    The maximum sample size of a group-sequential design is ``(drift / (z_{1-alpha/2} +
-    z_power))^2`` times the fixed-horizon one (the inflation factor ``R`` of Jennison & Turnbull
-    2000, chapter 2). Only upper crossings count, as in the fixed-horizon sample size.
+    The maximum sample size is ``(drift / (z_{1-alpha/2} + z_power))^2`` times the fixed one
+    (Jennison & Turnbull 2000, chapter 2).
     """
 
     def shortfall(drift: float) -> float:
@@ -388,7 +339,6 @@ def drift_for_power(fractions: Sequence[float], critical: Sequence[float], power
     return 0.5 * (low + high)
 
 
-# Repeated p-values below this are reported as it.
 _P_FLOOR = 1e-300
 
 
@@ -401,12 +351,8 @@ def repeated_p_value(
     *,
     final: bool = False,
 ) -> float:
-    """The smallest level at which the boundaries over ``fractions`` reject ``z`` at the last.
-
-    The repeated p-value of Jennison & Turnbull (2000, section 9.1): boundaries from the same
-    spending function at level ``a`` reject ``|z|`` exactly when ``a`` is at least it. ``critical``
-    is the boundary at ``alpha``, so the p-value is at most ``alpha`` exactly when ``|z| >=
-    critical``, whatever the rounding in the search.
+    """The smallest level at which the boundaries over ``fractions`` reject ``z`` at the last
+    (Jennison & Turnbull 2000, section 9.1). ``critical`` is the boundary at ``alpha``.
     """
     z = abs(z)
 
@@ -423,8 +369,7 @@ def repeated_p_value(
         low, high = math.log(alpha), 0.0
         if margin(high) > 0.0:
             return 1.0
-    # The level that rejects (high), within a relative 1e-6 of the smallest one. exp(log(alpha))
-    # need not be alpha, so the side of alpha is pinned to the decision.
+    # exp(log(alpha)) need not be alpha, so the side of alpha is pinned to the decision.
     p = math.exp(_bracketed_root(margin, low, high, 1e-6)[1])
     return min(p, alpha) if crossed else max(p, math.nextafter(alpha, 1.0))
 
@@ -434,9 +379,7 @@ def _power_design(
 ) -> tuple[float, float]:
     """The drift that reaches ``power``, and the expected stopping fraction at that drift.
 
-    The statistic is ``scale * W`` with ``W`` of unit variance, so it rejects when ``|W| >= c /
-    scale``: ``scale`` is ``sd_true / se_test`` for a test whose standard error is not the
-    estimator's true one (1 when it is).
+    ``scale`` is ``sd_true / se_test``, so the test rejects when ``|W| >= c / scale``.
     """
     scaled = [c / scale for c in critical]
     drift = drift_for_power(fractions, scaled, power)
@@ -450,14 +393,9 @@ def group_sequential_duration(
 ) -> DurationPlan:
     """The maximum sample size of a group-sequential test with ``looks`` equal looks.
 
-    ``fixed`` is the fixed-horizon plan for the same assumptions; its Bonferroni alpha per
-    comparison is the level the boundaries are computed at, as in ``analyze``. For ARPU the
-    plan is ``R`` times the fixed one, ``R = (drift / (z_{1-alpha/2} + z_power))^2`` (Jennison &
-    Turnbull 2000, chapter 2). A conversion test's standard error is the larger of the pooled
-    null and the unpooled one, as in ``analyze`` (``sequential_conversion_se``), so its maximum
-    sample size is solved for that statistic directly: with a skewed split or a large lift the
-    two-proportion plan scaled by ``R`` would fall short of the power asked for. With CUPED the
-    test runs on unpooled residual moments, so the plan uses the unpooled variance alone.
+    ARPU plans scale the ``fixed`` one by ``R`` (Jennison & Turnbull 2000, chapter 2). Conversion
+    plans are solved for the analysis statistic, whose SE is the larger of pooled and unpooled
+    (unpooled only with CUPED).
     """
     if isinstance(looks, bool) or not isinstance(looks, int) or not 1 <= looks <= MAX_LOOKS:
         raise ValueError(f"looks must be a whole number from 1 to {MAX_LOOKS}, got {looks!r}.")
@@ -545,7 +483,6 @@ def _check_fractions(fractions: Sequence[float]) -> None:
 
 GROUP_SEQUENTIAL = "group-sequential"
 DEFAULT_SPENDING = "obrien-fleming"
-# The corrections whose per-comparison alpha the boundaries can be computed at.
 CORRECTIONS = ("none", "bonferroni")
 MAX_LOOKS = 50
 
@@ -567,8 +504,7 @@ _COMPARISON_NUMBERS = {
     "repeated_p_value",
     "absolute_lift",
 }
-_COMPARISON_INTERVAL = {"ci_low", "ci_high", "running_ci_low", "running_ci_high"}  # or null
-# p_value and significant are both null for an ARPU arm with fewer than 2 visitors (#243).
+_COMPARISON_INTERVAL = {"ci_low", "ci_high", "running_ci_low", "running_ci_high"}
 _COMPARISON_FIELDS = {
     *_COMPARISON_NUMBERS,
     *_COMPARISON_INTERVAL,
@@ -589,12 +525,8 @@ def information_fractions(
 ) -> list[float]:
     """Each look's information fraction for one comparison, from its visitors per arm.
 
-    The planned maximum information is what the comparison would have at ``max_n_total`` with
-    the first look's traffic split, so at the first look the fraction is ``n_total /
-    max_n_total``, and while the split holds it stays the share of the planned visitors. When
-    the split changes (a ramp from 90/10 to 50/50, say), information stops growing in step with
-    visitors, and the fraction follows the information: a boundary spent on the visitor count
-    would then be computed for the wrong correlation between looks.
+    Information is ``1 / (1/n_c + 1/n_t)``, over what ``max_n_total`` visitors would give at the
+    first look's split.
     """
     first = looks[0]
     planned = _information(first, control, treatment) * max_n_total / sum(first.values())
@@ -602,40 +534,20 @@ def information_fractions(
 
 
 def planned_maximum(first: dict[str, int], arms: Iterable[str], max_n_total: int) -> int:
-    """The planned maximum visitors across ``arms``: their share of ``max_n_total``.
-
-    The share is the one of the first look, ``first``, as in ``information_fractions``, so while
-    the split holds the arms left after a stop reach it at information fraction 1, where they
-    would have finished had no arm stopped (issue #627). It is ``max_n_total`` for all the arms.
-    """
+    """The planned maximum visitors across ``arms``: their first-look share of ``max_n_total``."""
     return -(-max_n_total * sum(first[arm] for arm in arms) // sum(first.values()))
 
 
 def alpha_spent_early_look(fractions: Sequence[float], *, final: bool) -> int | None:
-    """The 1-indexed look before the planned final one that spent the last of alpha, if any.
-
-    A comparison reaches fraction 1 before ``max_n_total`` when its split moves towards even (a
-    ramp). No later look can reject, the planned final one included.
-    """
+    """The 1-indexed look before the planned final one that spent the last of alpha, if any."""
     interim = fractions[:-1] if final else fractions
     return next((k for k, t in enumerate(interim, start=1) if t >= 1.0), None)
 
 
 class GroupSequentialHistory(LookHistory):
-    """The looks of one group-sequential test, read from (and written to) ``path``.
-
-    The first look fixes the plan (``max_n_total`` and ``spending``) with the experiment's
-    configuration. Each comparison's boundaries are recomputed from its recorded information
-    fractions (see ``information_fractions``), so they depend only on the looks already taken.
-    The look at or past ``max_n_total`` visitors is the last, and spends what is left of alpha.
-
-    Use: ``open`` the file, ``check`` this look against it (which sets ``critical_values``),
-    pass the history to ``engine.analyze`` (which calls ``decide`` and ``look_settings``), then
-    ``record`` the result and write the returned JSON to ``path``.
-    """
+    """The looks of one group-sequential test, read from (and written to) ``path``."""
 
     def __init__(self, path: str, data: dict[str, Any] | None) -> None:
-        # Not LookHistory.__init__: a group-sequential test has no mSPRT tau to pin.
         self.path = path
         self._data = data
         self.mismatches: list[str] = []
@@ -649,7 +561,7 @@ class GroupSequentialHistory(LookHistory):
         self.critical: dict[str, list[float]] = {}
         self.spent: dict[str, list[float]] = {}
         self._own_p: dict[str, float] = {}
-        self._maximum = 0  # planned_maximum of this look's arms
+        self._maximum = 0
 
     @staticmethod
     def _validate_data(data: Any, path: str) -> None:
@@ -664,11 +576,7 @@ class GroupSequentialHistory(LookHistory):
     def open(
         cls, path: str, *, max_n_total: int | None, spending: str | None
     ) -> GroupSequentialHistory:
-        """Read ``path`` (missing: the first look) with this look's plan options.
-
-        The first look needs ``max_n_total``; later looks take the plan from the file, and a
-        plan option that disagrees with it is an error.
-        """
+        """Read ``path``, or start the first look, which needs ``max_n_total``."""
         history = cls.load(path)
         assert isinstance(history, GroupSequentialHistory)
         if max_n_total is not None and (
@@ -704,8 +612,7 @@ class GroupSequentialHistory(LookHistory):
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
         """Check this look continues the test, and set each comparison's fraction and boundary.
 
-        Raises ``StateError`` when it does not: there is no ``--force``, since a boundary
-        computed from a broken history controls nothing.
+        There is no ``--force``: a boundary computed from a broken history controls nothing.
         """
         if force:
             raise StateError(
@@ -750,7 +657,7 @@ class GroupSequentialHistory(LookHistory):
                     "looks. To check results continuously, start a new state file with "
                     "--method sequential, which stays valid at any number of looks."
                 )
-            last = self.looks[-1] if self.looks else None  # none when replaying look 1
+            last = self.looks[-1] if self.looks else None
             if last is not None and last["final_look"]:
                 raise StateError(
                     f"The test in {self.path} reached its planned maximum (max_n_total "
@@ -802,7 +709,6 @@ class GroupSequentialHistory(LookHistory):
             )
 
     def _only_outcomes_changed(self, inp: AnalysisInput, arms: tuple[str, str]) -> bool:
-        """Whether ``arms`` have the last look's visitors but not all of its outcome totals."""
         last = self.looks[-1]["arms"]
         changed = {
             field
@@ -834,14 +740,7 @@ class GroupSequentialHistory(LookHistory):
         return first / self.max_n_total >= LATE_FIRST_LOOK
 
     def decide(self, comparisons: list[ComparisonResult], correction: str) -> None:
-        """Set each comparison's repeated p-value and verdict, kept from its first crossing.
-
-        A treatment that crossed its boundary at an earlier look stays significant: the design
-        rejects H0 at the first crossing. ``raw_p_value`` is the smallest repeated p-value over
-        the looks so far and ``p_value`` its Bonferroni adjustment, so ``significant`` is
-        ``raw_p_value <= alpha_per_comparison``. A comparison with no z-statistic (an ARPU arm
-        with fewer than 2 visitors) has no p-value or verdict; the ledger records it as z = 0.
-        """
+        """Set each comparison's repeated p-value and verdict, kept from its first crossing."""
         m = len(comparisons) + len(self.stopped)
         for comp in comparisons:
             own = repeated_p_value(
@@ -876,12 +775,7 @@ class GroupSequentialHistory(LookHistory):
         return self.look_number if self._own_p[treatment] <= self.alpha_level else None
 
     def running_intervals(self, comparisons: list[ComparisonResult]) -> dict[str, dict[str, Any]]:
-        """Per treatment, the intersection of the repeated confidence intervals so far.
-
-        The repeated intervals cover the true difference at every look at once (Jennison &
-        Turnbull 2000, chapter 9), so their running intersection does too. ``intersect_intervals``
-        says when the bounds are null.
-        """
+        """Per treatment, the intersection of the repeated confidence intervals so far."""
         return {
             comp.treatment: intersect_intervals(
                 [
@@ -990,7 +884,6 @@ class GroupSequentialHistory(LookHistory):
                 },
             }
         )
-        # Never write a file the loader (and the schema) would reject at the next look.
         _validate(data, self.path)
         return json.dumps(data, indent=2) + "\n"
 
@@ -1000,7 +893,6 @@ def _finite(value: float) -> float | None:
 
 
 def _validate(data: Any, path: str) -> None:
-    """Raise ``StateError`` unless ``data`` is a group-sequential state file this module reads."""
 
     def fail(msg: str) -> StateError:
         return StateError(f"State file {path} is not a usable group-sequential state file: {msg}")
@@ -1065,7 +957,6 @@ def _validate(data: Any, path: str) -> None:
     if len(looks) > MAX_LOOKS:
         raise fail(f"it records {len(looks)} looks, more than the {MAX_LOOKS} supported.")
     stopped = data.get(STOPPED_ARMS)
-    # Its shape is checked below, once the looks are known to be valid.
     last_look = (
         {k: v for k, v in stopped.items() if _is_int(v)} if isinstance(stopped, dict) else {}
     )
@@ -1110,7 +1001,6 @@ def _validate(data: Any, path: str) -> None:
 
 
 def _look_problem(look: Any, number: int, arms_expected: list[str]) -> str | None:
-    """What is wrong with one recorded look, or None."""
     if not isinstance(look, dict):
         return " must be an object."
     missing = [k for k in _LOOK_FIELDS if k not in look]

@@ -67,7 +67,6 @@ def _p_value() -> dict[str, Any]:
 
 
 def _shared_properties() -> dict[str, Any]:
-    """The properties ``did-output`` and ``did-validate-output`` have in common."""
     count = {"type": "integer", "minimum": 0}
     text = {"type": "string"}
     panel = _object(

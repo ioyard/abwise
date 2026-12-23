@@ -27,6 +27,20 @@ def test_aggregated_t_f_flag_picks_the_control():
     assert out["control_variant"] == "b"
 
 
+def test_aggregated_1_0_flag_from_sql_picks_the_control():
+    out = invoke_ok(
+        "analyze",
+        "-",
+        "--method",
+        "bayesian",
+        stdin=(
+            "name,visitors,conversions,revenue_sum,revenue_sum_squares,is_control\n"
+            "treatment,5,3,115.0,4625.0,0\nbaseline,5,3,70.0,2100.0,1\n"
+        ),
+    )
+    assert out["control_variant"] == "baseline"
+
+
 def test_row_level_t_f_flag_picks_the_control():
     out = invoke_ok(
         "analyze",

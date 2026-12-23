@@ -1,17 +1,4 @@
-"""Column-major input tables, and what each cell of one means.
-
-A row-level file can hold millions of rows. Building one dict per row and checking each cell in
-Python made reading such a file take seconds. A ``Table`` keeps each column whole instead:
-
-* ``Factor``: the column's distinct values in order of first appearance, plus each row's index
-  into them. Per-cell checks such as ``to_bool`` run once per distinct value, so their results,
-  error messages included, are those of checking every cell in row order.
-* ``Numbers``: a CSV column of plain decimals (``-12.50``) and blanks, parsed from the file's bytes
-  with numpy to exactly the floats ``parse_number`` gives.
-
-Indexing or iterating a ``Table`` still gives one dict per row, as ``csv.DictReader`` did, for the
-few-row aggregated and duration inputs.
-"""
+"""Column-major input tables, and what each cell of one means."""
 
 from __future__ import annotations
 
@@ -25,22 +12,13 @@ from typing import Any, overload
 
 import numpy as np
 
-# ---------------------------------------------------------------------------------------------
-# What a cell means. Every column-level check below must agree with these per-cell functions.
-
-
-# A number cell as a spreadsheet writes it. Python's float() also takes "inf", "nan", "1_000"
-# and non-ASCII digits, which no spreadsheet reads as numbers.
+# Python's float() also takes "inf", "nan", "1_000" and non-ASCII digits, which no spreadsheet
+# reads as numbers.
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def parse_number(value: Any) -> float | None:
-    """The finite number a cell holds, or None when it holds none.
-
-    A cell holds a number when it is an int or float (as XLSX and JSON give), or text that is a
-    decimal with an optional sign and exponent, surrounding whitespace aside. A value that is
-    infinite or NaN, or that overflows a float (``1e400``), is not a number.
-    """
+    """The finite number a cell holds, or None when it holds none."""
     if isinstance(value, str):
         text = value.strip()
         if not _DECIMAL.fullmatch(text):
@@ -49,7 +27,7 @@ def parse_number(value: Any) -> float | None:
     elif isinstance(value, (int, float)) and not isinstance(value, bool):
         try:
             number = float(value)
-        except OverflowError:  # an int beyond float range
+        except OverflowError:
             return None
     else:
         return None
@@ -59,8 +37,7 @@ def parse_number(value: Any) -> float | None:
 def exact_number(text: str) -> Decimal | None:
     """The exact value of text ``parse_number`` accepts, or None when Decimal cannot hold it.
 
-    Decimal refuses an exponent past its own limits (about 10**18 in size), which float takes.
-    Such a number is exactly 0 when its digits are all zero; otherwise it has no exact value here.
+    Decimal refuses an exponent past about 10**18 in size, which float takes.
     """
     try:
         return Decimal(text)
@@ -72,7 +49,6 @@ def not_a_number(field_name: str, value: Any, row: int | None) -> str:
     """The error for a cell of ``field_name`` that holds no number; ``row`` as in a spreadsheet."""
     where = "" if row is None else f" in row {row}"
     if isinstance(value, int) and not isinstance(value, bool):
-        # parse_number refuses an int only past float range, and its digits would flood stderr.
         return f"Column '{field_name}' is too large to be a number{where}."
     return (
         f"Column '{field_name}' must be numeric{where}, got {value!r}. Numbers are plain "
@@ -157,7 +133,6 @@ def check_arm_name(name: str, label: str = "") -> None:
 
 
 def _name_key(name: str) -> str:
-    """Canonical comparison key ignoring Unicode format characters (Cf), case, and NFC form."""
     visible = "".join(ch for ch in name if unicodedata.category(ch) != "Cf").strip()
     return unicodedata.normalize("NFC", visible).casefold()
 
@@ -200,17 +175,11 @@ def strip_name_keys(mapping: Mapping[Any, Any]) -> dict[str, Any]:
 
 
 def _finite_float_or_nan(value: Any) -> float:
-    """``to_finite_float(value)``, or NaN where that would raise."""
     number = parse_number(value)
     return math.nan if number is None else number
 
 
-# ---------------------------------------------------------------------------------------------
-# Columns
-
-
 def _typed_key(value: Any) -> tuple[Any, ...]:
-    """A key equal only for interchangeable cells: True, 1 and 1.0 differ, and so do 0.0, -0.0."""
     if isinstance(value, float):
         return (type(value), value, repr(value))
     return (type(value), value)
@@ -229,7 +198,7 @@ class Factor:
         keys: Sequence[Any] = list(map(_typed_key, values)) if typed else values
         try:
             first = dict.fromkeys(keys)
-        except TypeError:  # unhashable cells (lists from a library caller): keep each
+        except TypeError:
             return cls(list(values), np.arange(len(values)))
         code_of = {key: i for i, key in enumerate(first)}
         codes = np.fromiter(map(code_of.__getitem__, keys), dtype=np.intp, count=len(values))
@@ -303,9 +272,6 @@ class Numbers:
             for s, e in zip(self.starts.tolist(), self.ends.tolist(), strict=True)
         ]
 
-    # Every non-blank cell is a decimal string, which the per-cell functions judge by its value:
-    # binary iff 0 or 1, true iff 1, never a boolean word, never blank, always a finite float.
-
     def is_binary(self) -> bool:
         return bool(np.isin(self.values[~self.blanks], (0.0, 1.0)).all())
 
@@ -340,9 +306,7 @@ class Table(Sequence[dict[str, Any]]):
     ) -> None:
         self.columns = dict(columns)
         self.n_rows = n_rows
-        # Column roles fixed by ``--columns`` (role -> column key); None for a positional table.
         self.roles = roles
-        # Each row's number in the file as a spreadsheet counts it, the header being row 1.
         self.row_numbers = np.arange(2, n_rows + 2) if row_numbers is None else row_numbers
         self._variant_codes: tuple[list[str], np.ndarray] | None = None
 
@@ -355,7 +319,6 @@ class Table(Sequence[dict[str, Any]]):
             return cls({}, 0)
         columns: dict[str, Column] = {}
         for i, key in enumerate(rows[0].keys()):
-            # The variant column is read as row.get(name_col, ""), every other one as row.get(col).
             missing = "" if i == 0 else None
             columns[key] = Factor.from_values([row.get(key, missing) for row in rows], typed=True)
         return cls(columns, len(rows))
@@ -394,11 +357,7 @@ class Table(Sequence[dict[str, Any]]):
         return f"Table({list(self)!r})"
 
     def variant_codes(self) -> tuple[list[str], np.ndarray]:
-        """Variant names in order of first appearance, and each row's index into them.
-
-        A name is the first column's ``variant_name``; rows with an empty name get
-        ``len(names)``.
-        """
+        """Variant names in order of first appearance, and each row's index into them."""
         if self._variant_codes is None:
             column = self.columns[list(self.columns)[0]]
             if not isinstance(column, Factor):
@@ -447,11 +406,7 @@ class HeadersNotFound(UsageOptionError):
 
 
 def select_headers(header: Sequence[str], roles: Mapping[str, str]) -> list[int]:
-    """Where each header named in ``roles`` (role -> header) sits in ``header``, in role order.
-
-    ``header`` is a file's raw header row, matched after stripping whitespace. A header that
-    matches no column, or several, is an error: a dict row would silently keep the last one.
-    """
+    """Where each header named in ``roles`` (role -> header) sits in ``header``, in role order."""
     positions: dict[str, list[int]] = {}
     for i, name in enumerate(header):
         positions.setdefault(name.strip(), []).append(i)
@@ -469,20 +424,14 @@ def select_headers(header: Sequence[str], roles: Mapping[str, str]) -> list[int]
 
 
 def record_row_numbers(n_rows: int, skipped: Sequence[int]) -> np.ndarray:
-    """The spreadsheet row of each of ``n_rows`` records, past the ``skipped`` positions.
-
-    ``skipped`` is as for ``drop_blank_rows``.
-    """
+    """The spreadsheet row of each of ``n_rows`` records, past the ``skipped`` positions."""
     kept = np.ones(n_rows + len(skipped), dtype=bool)
     kept[list(skipped)] = False
     return np.flatnonzero(kept) + 2
 
 
 def reject_repeated_headers(header: Sequence[str]) -> None:
-    """Reject a header row that names a column twice, which a positional read cannot key.
-
-    Blank header cells name no column, so spreadsheet exports may leave several of them.
-    """
+    """Reject a header row that names a column twice, which a positional read cannot key."""
     seen: set[str] = set()
     for name in header:
         if name.strip() and name in seen:
@@ -495,10 +444,8 @@ def drop_blank_rows(
 ) -> Sequence[dict[str, Any]]:
     """Drop rows whose cells are all blank; return [] when no row is left.
 
-    With ``variants``, the first column names each row's variant (or, for a ``did`` panel, its
-    unit), and a row with data but no name, or with ``NULL``, ``None`` or ``nan`` as its name, is an error naming the row. ``skipped`` lists, in ascending order, the 0-based
-    positions of the file's records that ``table`` leaves out (such as empty CSV lines), so that
-    the error numbers rows as a spreadsheet does. ``hint`` ends that error.
+    With ``variants``, a row with data but no name is an error, numbered past the file positions in
+    ``skipped``.
     """
     columns = list(table.columns.values())
     if not columns:
@@ -507,11 +454,11 @@ def drop_blank_rows(
         reject_null_variant_rows(table, next(iter(table.columns)))
     unnamed = columns[0].blank()
     if unnamed is None:
-        return table  # every row has a non-blank cell in the first column
+        return table
     blank = unnamed
     for column in columns[1:]:
         column_blank = column.blank()
-        if column_blank is None:  # every row has a non-blank cell in this column
+        if column_blank is None:
             blank = np.zeros_like(unnamed)
             break
         blank = blank & column_blank
@@ -531,15 +478,11 @@ def reject_unnamed_rows(
     skipped: Sequence[int],
     hint: str = "",
 ) -> None:
-    """Raise if any of ``rows``, the table rows that hold data but no name, exists.
-
-    ``column`` is the key of the column that names each row, and ``role`` what it names, such
-    as ``variant`` or ``unit``; see ``drop_blank_rows`` for ``skipped``.
-    """
+    """Raise if any of ``rows``, the table rows that hold data but no name, exists."""
     if not len(rows):
         return
     record = int(rows[0])
-    for position in skipped:  # the first offending row's position among all the records
+    for position in skipped:
         if position > record:
             break
         record += 1
@@ -570,10 +513,6 @@ def reject_null_variant_rows(table: Table, column: str) -> None:
     )
 
 
-# ---------------------------------------------------------------------------------------------
-# Reading plain CSV bytes
-
-
 _MAX_DIGITS = 15  # 10**15 < 2**53, so up to 15 digits form an exact float
 _POW10 = np.array([float(10**i) for i in range(_MAX_DIGITS + 3)])
 _POW10_INT = np.array([10**i for i in range(9)], dtype=np.int64)
@@ -582,18 +521,9 @@ _POW10_INT = np.array([10**i for i in range(9)], dtype=np.int64)
 def read_plain_csv(
     data: bytes, roles: dict[str, str] | None = None, *, variants: bool = False
 ) -> Sequence[dict[str, Any]] | None:
-    """Read valid UTF-8 CSV bytes that need no quote handling, with numpy, not ``csv.reader``.
+    """Read valid UTF-8 CSV bytes with numpy, or None when they need ``csv.reader``.
 
-    ``roles`` (role -> header, variant first) names the only columns to read, so a wide export
-    does not pay to parse columns nobody uses; the table keeps them in role order, keyed by
-    header. See ``select_headers`` for how they are matched. With ``variants`` or ``roles``, a
-    row with data but no variant name is an error (see ``drop_blank_rows``).
-
-    Without quote characters, ``csv.reader`` splits records at newlines and cells at commas,
-    so finding those bytes gives the same cells. Return None, for ``csv.reader`` to handle,
-    when the data has quotes, NULs, lone carriage returns, an empty or repeated header, an
-    over-long cell, or a row whose cell count differs from the header's (which includes an
-    empty line in a table of more than one column).
+    ``roles`` (role -> header, variant first) names the only columns to read.
     """
     if b'"' in data or b"\0" in data:
         return None
@@ -606,7 +536,6 @@ def read_plain_csv(
         stop -= 1
     header_end = data.find(b"\n", 0, stop)
     if header_end < 0:
-        # A header line alone, or nothing at all; csv.reader handles the latter.
         return [] if stop else None
     header = data[:header_end].decode("utf-8").split(",")
     limit = csv.field_size_limit()
@@ -620,12 +549,10 @@ def read_plain_csv(
         picks = list(zip(select_headers(header, roles), roles.values(), strict=True))
     width = len(header)
 
-    # One newline ends the last row; zeros let _cell_words read 8 bytes past any cell.
     buf = np.frombuffer(data[:stop] + b"\n" + bytes(8), dtype=np.uint8)
     newline = buf == ord("\n")
-    ends = np.flatnonzero(newline | (buf == ord(",")))[width:]  # past the header's cells
+    ends = np.flatnonzero(newline | (buf == ord(",")))[width:]
     n_rows = ends.size // width
-    # Every row must be width-1 commas and then a newline.
     if (
         ends.size % width
         or int(np.count_nonzero(newline)) != n_rows + 1
@@ -642,7 +569,6 @@ def read_plain_csv(
     for i, (j, key) in enumerate(picks):
         col_starts = np.ascontiguousarray(starts[j::width])
         lengths = np.ascontiguousarray(ends[j::width]) - col_starts
-        # The variant column is grouped by its text ("1" and "1.0" are different variants).
         numbers = None if i == 0 else _parse_decimals(data, buf, col_starts, lengths)
         columns[key] = numbers or _factor_cells(data, buf, col_starts, lengths)
     table = Table(columns, n_rows, roles)
@@ -653,16 +579,10 @@ _LOW_BYTES = np.array([(1 << (8 * k)) - 1 for k in range(8)] + [2**64 - 1], dtyp
 
 
 def _cell_words(buf: np.ndarray, starts: np.ndarray, lengths: np.ndarray) -> list[np.ndarray]:
-    """Each cell's bytes as little-endian 8-byte words, zero past the cell's end.
-
-    Word w of a cell holds its bytes 8w to 8w+7. ``buf`` must have 8 bytes after the last cell.
-    """
-    # Unaligned 8-byte reads: element i of this view is buf[i : i + 8].
     windows = np.ndarray((buf.size - 7,), dtype="<u8", buffer=buf, strides=(1,))
     words = []
     for word in range((int(lengths.max(initial=0)) + 7) // 8):
         offset = 8 * word
-        # Cells shorter than this word read nothing; the minimum keeps their reads in range.
         values = windows[np.minimum(starts + offset, windows.size - 1)]
         values &= _LOW_BYTES[np.clip(lengths - offset, 0, 8)]
         words.append(values)
@@ -674,12 +594,10 @@ def _parse_decimals(
 ) -> Numbers | None:
     """Parse cells like ``12``, ``-0.50``, ``.5`` or blank; None if any cell is anything else.
 
-    A cell's digits form an integer m below 10**15, and the cell's value is m / 10**k for its
-    k digits after the point. Both are exact floats, so the one rounding in the division gives
-    the correctly rounded value, which is what ``float(cell)`` returns.
+    m / 10**k with m below 10**15 has two exact operands, so one rounding gives ``float(cell)``.
     """
     longest = int(lengths.max(initial=0))
-    if longest > _MAX_DIGITS + 2:  # digits, a sign and a point
+    if longest > _MAX_DIGITS + 2:
         return None
     n = starts.size
     mantissa = np.zeros(n, dtype=np.int64)
@@ -688,7 +606,6 @@ def _parse_decimals(
     seen_point = np.zeros(n, dtype=bool)
     minus = np.zeros(n, dtype=bool)
     for word_index, word in enumerate(_cell_words(buf, starts, lengths)):
-        # One row per byte position, 0 past a cell's end.
         n_bytes = min(8, longest - 8 * word_index)
         chars = np.ascontiguousarray(word.view(np.uint8).reshape(n, 8)[:, :n_bytes].T)
         # Up to 8 digits fit a uint32, which is quicker than accumulating int64 per byte.
@@ -704,7 +621,6 @@ def _parse_decimals(
                 allowed |= minus
             if not allowed.all() or (point & seen_point).any():
                 return None
-            # part = part * 10 + digit where digit, without slow masked ufuncs.
             shift = digit * np.uint8(9)
             shift += 1
             part *= shift
@@ -716,7 +632,6 @@ def _parse_decimals(
         mantissa += part
         has_digit |= part_digits > 0
     if (mantissa >= 10**_MAX_DIGITS).any() or (~has_digit & (lengths > 0)).any():
-        # No digit means "-", "." or "-.".
         return None
     values = mantissa.astype(float) / _POW10[decimals]
     np.negative(values, out=values, where=minus)
@@ -724,15 +639,13 @@ def _parse_decimals(
     return Numbers(data, starts, starts + lengths, values)
 
 
-# Fixed-width factoring pads every cell to the longest one. It runs while that padding stays
-# within a few words per row or a few times the column's own size; otherwise one long cell
-# would cost rows x its length in memory (#405).
+# Fixed-width factoring pads every cell to the longest one, so one long cell would cost
+# rows x its length in memory.
 _PADDED_WORDS_PER_ROW = 4
 _PADDED_TO_NEEDED_WORDS = 4
 
 
 def _factor_cells(data: bytes, buf: np.ndarray, starts: np.ndarray, lengths: np.ndarray) -> Factor:
-    """Factor cells by their bytes, keeping first-appearance order."""
     n_words = (int(lengths.max(initial=0)) + 7) // 8
     needed_words = starts.size + int(lengths.sum()) // 8
     if n_words > _PADDED_WORDS_PER_ROW and (
@@ -744,7 +657,6 @@ def _factor_cells(data: bytes, buf: np.ndarray, starts: np.ndarray, lengths: np.
     codes = np.full(starts.size, -1, dtype=np.intp)
     first_rows: list[int] = []
     unassigned = codes < 0
-    # Few distinct values (variant names, flags): peel them off in order, without sorting.
     while len(first_rows) < 16:
         row = int(np.argmax(unassigned))
         if not unassigned[row]:
@@ -769,7 +681,6 @@ def _factor_cells(data: bytes, buf: np.ndarray, starts: np.ndarray, lengths: np.
 
 
 def _factor_slices(data: bytes, starts: np.ndarray, ends: np.ndarray) -> Factor:
-    """Factor cells by their bytes one at a time, in memory proportional to the cells."""
     index: dict[bytes, int] = {}
     codes = np.fromiter(
         (

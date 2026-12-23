@@ -1,8 +1,4 @@
-"""Shared helpers for building :class:`ComparisonResult` rows.
-
-Ratio-metric moments, zero-control detection, and relative lift, used by both the
-frequentist and Bayesian comparison paths.
-"""
+"""Relative lift, zero-control detection, ratio moments, ROPE and non-inferiority helpers."""
 
 from __future__ import annotations
 
@@ -26,26 +22,21 @@ _EPS = sys.float_info.epsilon
 
 
 def _mean_rounding_error(n1: int, mean1: float, n2: int, mean2: float) -> float:
-    """Bound on the rounding error of ``mean2 - mean1`` when each mean is ``sum / n``.
-
-    Two arms where every user spent the same amount can have means a few ulps apart
-    (999 x 0.70 vs 1000 x 0.70); a difference this small is not a real difference.
-    """
+    """Bound on the rounding error of ``mean2 - mean1`` when each mean is ``sum / n``."""
     return (n1 + n2) * _EPS * max(abs(mean1), abs(mean2))
 
 
 def _ratio_mean_and_var(variant: VariantInput) -> tuple[float, float]:
-    """Ratio estimate and its Delta-method variance; the fields are validated beforehand."""
+    """Ratio estimate and its Delta-method variance."""
     return ratio_arm_mean_and_var(variant, label=f"Variant {variant.name!r}")
 
 
 # Slack on top of the n-ulp summation bound when deciding whether an arm's mean is 0 up to
-# floating-point cancellation (e.g. refunds netting to 0.1 + 0.2 - 0.3 = 5.55e-17).
+# floating-point cancellation (0.1 + 0.2 - 0.3 = 5.55e-17).
 _CONTROL_ZERO_ULPS = 16
 
 
 def _unadjusted_control_mean(control: VariantInput, metric: str) -> float:
-    """Control arm's unadjusted rate, ARPU mean, or ratio (before any CUPED shift)."""
     if metric == "conversion_rate":
         return control.conversions / control.visitors
     if metric == "ratio":
@@ -54,20 +45,14 @@ def _unadjusted_control_mean(control: VariantInput, metric: str) -> float:
 
 
 def _control_mean_is_zero(control: VariantInput, metric: str) -> bool:
-    """True when the unadjusted control mean is 0 or within summation rounding of 0.
+    """Whether the unadjusted control mean is 0 up to summation rounding.
 
-    For ARPU and ratio metrics, summing ``n`` signed values (such as purchases and refunds) in
-    float64 can leave cancellation residue up to about ``(n / 2) * eps * sum(|y_i|)``, bounded
-    via Cauchy-Schwarz by ``n * eps * n * RMS`` (``n * eps * RMS`` on the mean). Scaling by
-    ``RMS = sqrt(sum_sq) / sqrt(n)`` keeps the check unit-invariant: genuinely tiny positive
-    values (e.g. ``1e-9``) have an equally tiny ``RMS`` and stay non-zero, while cancelled
-    sums (``0.1 + 0.2 - 0.3``) have a large ``RMS`` and are treated as 0.
+    Cauchy-Schwarz bounds the cancellation residue on the mean by ``n * eps * RMS``, which keeps
+    the check unit-invariant.
     """
     if metric == "conversion_rate":
         return control.conversions == 0
     if metric == "quantile":
-        # A quantile is one of the values, not a sum, so it has no rounding residue: callers
-        # compare the estimate (``control_rate``) itself with 0.
         return False
     n = control.visitors
     if metric == "ratio":
@@ -86,7 +71,6 @@ def _control_mean_is_zero(control: VariantInput, metric: str) -> bool:
 
 
 def _relative(diff: float, control: float) -> float | None:
-    """``diff`` relative to ``|control|``, or ``None`` when that is undefined (control is 0)."""
     if control == 0:
         return None
     rel = diff / abs(control)
@@ -94,25 +78,23 @@ def _relative(diff: float, control: float) -> float | None:
 
 
 def _relative_for_control(diff: float, control: VariantInput, metric: str) -> float | None:
-    """``diff`` relative to ``|unadjusted control mean|``, or ``None`` when that is 0 up to rounding."""
+    """``diff`` relative to ``|unadjusted control mean|``, or ``None`` when that is 0 up to
+    rounding.
+    """
     if _control_mean_is_zero(control, metric):
         return None
     return _relative(diff, _unadjusted_control_mean(control, metric))
 
 
 def _ratio_components(control: VariantInput, treatment: VariantInput) -> RatioComponents:
-    """Per-unit numerator and denominator means in each arm, their lifts and standard errors.
-
-    Each side is an ordinary mean per randomization unit, so the standard error of its
-    difference is the unpooled ``sqrt(s_c^2 / n_c + s_t^2 / n_t)`` from the validated centred
-    sums. They are descriptive: no test or interval is reported.
+    """Per-unit numerator and denominator means, with unpooled ``sqrt(s_c^2/n_c + s_t^2/n_t)``
+    errors.
     """
     arms = []
     for v in (control, treatment):
         n = v.visitors
         sums = [float(getattr(v, f)) for f in _RATIO_FIELDS]
         s_yy, s_xx, _ = ratio_centred_sums(v, label=f"Variant {v.name!r}")
-        # (mean, variance of the mean) for the numerator, then the denominator.
         arms.append(((sums[0] / n, s_yy / (n - 1) / n), (sums[2] / n, s_xx / (n - 1) / n)))
     (c_num, c_den), (t_num, t_den) = arms
 
@@ -132,7 +114,6 @@ def _ratio_components(control: VariantInput, treatment: VariantInput) -> RatioCo
         if _control_mean_is_zero(control, "ratio")
         else _relative(t_num[0] - c_num[0], c_num[0])
     )
-    # denominator_sum is validated positive, so the control's denominator mean is never 0.
     den = lift(c_den, t_den, _relative(t_den[0] - c_den[0], c_den[0]))
     return RatioComponents(
         numerator=lift(c_num, t_num, num_rel),
@@ -158,13 +139,7 @@ def _relative_interval(
 ) -> tuple[float | None, float | None]:
     """Interval for ``absolute_lift / |unadjusted control mean|``, or ``(None, None)``.
 
-    ``fieller`` is the interval for ``absolute_lift / den`` (``None`` when unbounded): Fieller's,
-    or for a fixed conversion rate the score interval for the ratio, minus 1. ``den``
-    is the unadjusted control mean (for a quantile, the control's sample quantile) with
-    variance ``denom_var``, and ``absolute`` is the absolute interval. ``None`` when that
-    interval is missing, when the control mean is 0, or when the Fieller set is unbounded
-    because the control's own interval contains 0 (the Bayesian rule). A control mean known
-    exactly leaves only ``absolute`` divided by ``|control|``.
+    ``fieller`` is the interval for ``absolute_lift / den``, ``None`` when unbounded.
     """
     low, high = absolute
     if low is None or high is None or _control_mean_is_zero(control, metric):
@@ -173,7 +148,7 @@ def _relative_interval(
         bounds: tuple[float, float] | None = (low / abs(den), high / abs(den))
     else:
         bounds = fieller
-        if bounds is not None and den < 0.0:  # diff / |den| = -(diff / den)
+        if bounds is not None and den < 0.0:
             bounds = (-bounds[1], -bounds[0])
     if bounds is None or not all(math.isfinite(b) for b in bounds):
         return None, None
@@ -193,7 +168,6 @@ def _comparison(
 ) -> ComparisonResult:
     diff = treatment_rate - control_rate
     if "relative_lift" not in stats:
-        # A quantile is the control's estimate itself, with no unadjusted mean behind it.
         stats["relative_lift"] = (
             _relative(diff, control_rate)
             if metric == "quantile"
@@ -213,15 +187,15 @@ def _comparison(
 
 
 class RopeSide(NamedTuple):
-    """The side of the ROPE a treatment has to clear to ship, and the words for it."""
+    """The side of the ROPE a treatment has to clear to ship."""
 
-    cleared: str  # the rope_status of a whole interval past the bound that ships
-    lost: str  # and of one past the other bound
+    cleared: str
+    lost: str
     bound: str
     beyond: str
     move: str
-    index: int  # of the bound in (low, high)
-    sign: float  # turns the metric round so that a higher lift is better
+    index: int
+    sign: float
 
     def estimate_clears(self, estimate: float, rope: Sequence[float]) -> bool:
         return self.sign * estimate >= self.sign * rope[self.index]
@@ -247,21 +221,7 @@ def classify_rope_status(
     relative_rope: tuple[float, float] | None,
     lower_is_better: bool = False,
 ) -> str | None:
-    """Classify a comparison's interval against a configured absolute or relative ROPE.
-
-    Returns ``None`` when no ROPE is configured, ``"undefined"`` when the matching interval
-    is missing (e.g. control mean is 0 or its interval crosses 0 for ``relative_rope``, or an
-    ARPU arm has fewer than 2 visitors), otherwise one of:
-
-    - ``"above_rope"``: ``ci_low > high`` (entire interval exceeds the ROPE upper bound)
-    - ``"below_rope"``: ``ci_high < low`` (entire interval lies below the ROPE lower bound)
-    - ``"equivalent"``: ``low <= ci_low`` and ``ci_high <= high`` (interval inside the ROPE)
-    - ``"futile"``: ``ci_low < low <= ci_high <= high`` (rules out a lift above ``high``)
-    - ``"inconclusive"``: ``ci_low <= high < ci_high`` (interval still extends above ``high``)
-
-    With ``lower_is_better`` the last two mirror: ``"futile"`` rules out a lift below ``low``
-    and ``"inconclusive"`` still extends below it.
-    """
+    """Classify a comparison's interval against a configured absolute or relative ROPE."""
     if rope is None and relative_rope is None:
         return None
     if rope is not None:
@@ -303,12 +263,10 @@ def attach_rope_status(
 def attach_non_inferiority(
     comparisons: list[ComparisonResult], margin: float | None, *, lower_is_better: bool = False
 ) -> None:
-    """Set ``non_inferiority`` on each comparison in place (issue #372).
+    """Set ``non_inferiority`` on each comparison in place.
 
-    A treatment is non-inferior when its relative interval's lower bound lies above
-    ``-margin``, or with ``lower_is_better`` when its upper bound lies below ``margin``. The
-    interval is at 1 - alpha_per_comparison, so that is a one-sided test at
-    half of alpha_per_comparison. Without a finite bound there is no verdict.
+    The relative interval is at ``1 - alpha_per_comparison``, so reading one bound against the
+    margin is a one-sided test at half of ``alpha_per_comparison``.
     """
     if margin is None:
         return

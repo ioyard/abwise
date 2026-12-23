@@ -1,22 +1,4 @@
-"""Look ledger for Bayesian analyses: ``abwise analyze --method bayesian --state PATH``.
-
-A Bayesian posterior is a correct summary at every look, but the decision thresholds carry no
-error rate across looks (see "Repeated Bayesian looks" in docs/methods.md). One run cannot tell
-whether it is the experiment's only look, so the ledger makes it checkable between runs: each
-look's ``input_hash`` is recorded, and a run is flagged ``bayesian_repeated_looks`` once the
-experiment has been analyzed on more than one statistical payload. A re-run of a recorded payload
-(the same hash) is not a new look and is not appended.
-
-The flag is a diagnostic: it never changes an estimate or a recommendation's action.
-
-A look with fewer visitors than an earlier one is rejected unless forced: restated counts
-(deduplication, bot filtering) are legitimate, so ``--force`` records the look with its
-``mismatches`` and flags it ``state_mismatch``. Unlike a sequential history, the ledger carries no
-statistical state forward, so only the forced look is flagged, and later looks are compared with
-its counts. A changed metric, direction, control or set of arms is a different decision and cannot be forced.
-
-The module is light (standard library only) so ``abwise schema`` can import it.
-"""
+"""Look ledger for Bayesian analyses: ``abwise analyze --method bayesian --state PATH``."""
 
 from __future__ import annotations
 
@@ -45,7 +27,6 @@ if TYPE_CHECKING:
 BAYESIAN = "bayesian"
 
 _REQUIRED = ("state_schema_version", "method", "experiment_name", "created_at", "looks")
-# Recorded since #307; a ledger written before records neither, and is not checked on them.
 _OPTIONAL = ("primary_metric", "control_variant", PRIMARY_DIRECTION)
 _LOOK_FIELDS = (
     "look_number",
@@ -55,21 +36,14 @@ _LOOK_FIELDS = (
     "visitors",
     "recommendation_action",
 )
-# Recorded since #354, always together; a look written before records neither and was not forced.
 _FORCE_FIELDS = ("forced", "mismatches")
-_VERSION_FIELD = "abwise_version"  # Recorded since #470.
+_VERSION_FIELD = "abwise_version"
 
 
 class BayesianLookHistory(LookHistory):
-    """The recorded looks of one Bayesian experiment, read from (and written to) ``path``.
-
-    Use: ``load`` the file, ``check`` this look against it, pass the history to
-    ``engine.analyze`` (which asks ``repeated``), then ``record`` the result and write the
-    returned JSON to ``path``.
-    """
+    """The recorded looks of one Bayesian experiment, read from (and written to) ``path``."""
 
     def __init__(self, path: str, data: dict[str, Any] | None) -> None:
-        # Not LookHistory.__init__: a Bayesian look has no mSPRT tau to pin.
         self.path = path
         self._data = data
         self.mismatches: list[str] = []
@@ -81,22 +55,15 @@ class BayesianLookHistory(LookHistory):
 
     @property
     def compromised(self) -> bool:
-        """Whether this look was forced past a visitor decrease, or replays one that was.
-
-        Only the forced look: the ledger carries no statistical state to later looks.
-        """
+        """Whether this look was forced past a visitor decrease, or replays one that was."""
         return self.forced
 
     def check(self, inp: AnalysisInput, *, correction: str = "none", force: bool = False) -> None:
-        """Raise ``StateError`` unless this look continues the experiment in the ledger.
-
-        With ``force`` a visitor decrease is kept (``mismatches``, ``forced``) instead, to be
-        recorded with the look and flagged ``state_mismatch``. Every other mismatch still raises.
-        """
+        """Raise ``StateError`` unless this look continues the experiment in the ledger."""
         if self._data is None:
             return
         recorded = self._recorded_look(inp)
-        if recorded is not None:  # the hash covers all checks below but lower visitors, exempt here
+        if recorded is not None:
             self.replayed = True
             self.mismatches = list(recorded.get("mismatches", []))
             self.forced = recorded.get("forced", False)
@@ -151,7 +118,6 @@ class BayesianLookHistory(LookHistory):
         self.forced = bool(decreases)
 
     def _header_changes(self, inp: AnalysisInput) -> dict[str, str]:
-        """How this look's metric and control differ from the ledger's, where it records them."""
         assert self._data is not None
         now = {
             "primary_metric": inp.primary_metric,
@@ -164,8 +130,6 @@ class BayesianLookHistory(LookHistory):
         }
 
     def _visitor_decreases(self, inp: AnalysisInput) -> list[str]:
-        """Arms with fewer visitors than at a look since the last forced one (that look
-        included): a forced look restated the counts, so later looks continue from it."""
         start = max((i for i, look in enumerate(self.looks) if look.get("forced")), default=0)
         out = []
         for variant in inp.variants:
@@ -178,12 +142,10 @@ class BayesianLookHistory(LookHistory):
         return out
 
     def _arm_changes(self, inp: AnalysisInput) -> str | None:
-        """How this look's arms differ from the first recorded look's, or None."""
         recorded = set(self.looks[0]["visitors"])
         control = next(v.name for v in inp.variants if v.is_control)
         if control in recorded:
             return treatments_mismatch(recorded - {control}, inp)
-        # The ledger does not say which arm was the control, so list every arm.
         now = sorted(v.name for v in inp.variants)
         return f"arms: {sorted(recorded)} in the state file, {now} now"
 
@@ -231,13 +193,11 @@ class BayesianLookHistory(LookHistory):
                 "mismatches": list(self.mismatches),
             }
         )
-        # Never write a file the loader (and the schema) would reject at the next look.
         _validate(data, self.path)
         return json.dumps(data, indent=2) + "\n"
 
 
 def _validate(data: Any, path: str) -> None:
-    """Raise ``StateError`` unless ``data`` is a Bayesian state file this module reads."""
 
     def fail(msg: str) -> StateError:
         return StateError(f"State file {path} is not a usable Bayesian state file: {msg}")
@@ -246,7 +206,7 @@ def _validate(data: Any, path: str) -> None:
     method = data.get("method")
     if method != BAYESIAN:
         if method is None and "treatments" in data:
-            method = "sequential"  # sequential state files carry no method field
+            method = "sequential"
         if method in ("sequential", "group-sequential"):
             raise fail(
                 f"it records a {method} test; analyze it with --method {method}, or start a "
@@ -289,7 +249,6 @@ def _validate(data: Any, path: str) -> None:
 
 
 def _look_problem(look: Any, number: int) -> str | None:
-    """What is wrong with one recorded look, or None."""
     if not isinstance(look, dict):
         return " must be an object."
     if set(look) - {_VERSION_FIELD} not in (set(_LOOK_FIELDS), {*_LOOK_FIELDS, *_FORCE_FIELDS}):

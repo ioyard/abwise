@@ -34,7 +34,7 @@ def test_repeated_rows_warn_against_summing_daily_users(tmp_path, text, args):
     assert "appear in more than one row" in out
     assert "combine rows" not in out
     assert "do not sum them" in out
-    assert "docs/sql.md" in out
+    assert "https://github.com/ioyard/docs/blob/main/abwise/sql.md" in out
 
 
 def test_row_level_table_with_two_value_columns_suggests_ratio(tmp_path):

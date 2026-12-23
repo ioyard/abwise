@@ -19,7 +19,7 @@ make demo      # every bundled example, end to end
 
 - **Statistics changes** need a test against an independent reference (scipy, statsmodels or a textbook value), not just the code's own helpers. Bug fixes start with a failing regression test.
 - **CLI changes** must keep the docs current. `tests/test_docs.py` fails when:
-  - an `abwise` command or option is not mentioned in `README.md` or `docs/`;
+  - a visible `abwise` command or option has no `help` text;
   - a documented `abwise ...` example no longer runs;
   - a link or heading anchor is broken, or a `docs/` page is not linked from the README;
   - the README install command does not match the release state (pre-release or stable);

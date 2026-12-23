@@ -32,7 +32,6 @@ SCHEMA_NAMES: tuple[str, ...] = (
 )
 
 
-# Every flag `analyze` (and `--validate-only`) can put in `risk_flags`, and what it means.
 ANALYZE_RISK_FLAGS: dict[str, str] = {
     "srm_detected": (
         "The visitor split fails the SRM check (p < 0.001), over all users or, once an arm is "
@@ -155,7 +154,6 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
 }
 _RISK_FLAGS = {"type": "array", "items": {"type": "string", "enum": list(ANALYZE_RISK_FLAGS)}}
 
-# Every value of a comparison row's ``test``; tests/test_comparison_test.py keeps docs/methods.md in step.
 COMPARISON_TESTS: tuple[str, ...] = (
     "pooled_z",
     "fisher_exact",
@@ -173,7 +171,6 @@ COMPARISON_TESTS: tuple[str, ...] = (
 
 
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
-    """Return a JSON Schema accepting either ``schema`` or ``null``."""
     if {"type": "null"} in schema.get("anyOf", []):
         return schema
     if (
@@ -244,7 +241,6 @@ _ARM_COUNTS = {
 
 
 def _sequential_look_guardrails_schema() -> dict[str, Any]:
-    """``looks[].guardrails`` of a sequential state file (issue #484)."""
     return {
         "type": "object",
         "description": (
@@ -354,7 +350,6 @@ _LOOK_IDENTITY: dict[str, Any] = {
 
 
 def _sequential_look_schema() -> dict[str, Any]:
-    """One recorded look of a ``--state`` history (``looks[]`` and ``previous_looks[]``)."""
     return {
         "type": "object",
         "properties": {
@@ -529,7 +524,6 @@ def _sequential_look_schema() -> dict[str, Any]:
 
 
 def _sequential_state_settings_schema() -> dict[str, Any]:
-    """``analysis_settings.sequential_state``: this look's place in a ``--state`` history."""
     return {
         "type": "object",
         "description": (
@@ -758,7 +752,6 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
 
 
 def _group_sequential_look_schema() -> dict[str, Any]:
-    """One look recorded in a group-sequential state file."""
     interval = {"type": ["number", "null"]}
     return {
         "type": "object",
@@ -950,7 +943,6 @@ def _group_sequential_look_schema() -> dict[str, Any]:
 
 
 def _stopped_arms_schema() -> dict[str, Any]:
-    """The output's ``stopped_arms``: comparisons that stand as an earlier look left them."""
 
     def recorded(look: dict[str, Any], method: str) -> dict[str, Any]:
         comparison = look["properties"]["comparisons"]["additionalProperties"]
@@ -1041,7 +1033,6 @@ def _srm_since_stop_schema() -> dict[str, Any]:
 
 
 def _group_sequential_settings_schema() -> dict[str, Any]:
-    """``analysis_settings.group_sequential``: this look's boundary and history."""
     treatment_map = {"type": "object"}
     return {
         "type": "object",
@@ -1364,7 +1355,6 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
         "additionalProperties": False,
     }
     if not submetric:
-        # A quantile arm may give its values instead of visitors.
         schema["anyOf"] = [
             {"required": ["visitors"], "properties": {"visitors": {"type": "integer"}}},
             {"required": ["values"], "properties": {"values": {"type": "array"}}},
@@ -1872,7 +1862,6 @@ def _bayesian_arm_summary_schema() -> dict[str, Any]:
 
 
 def build_analyze_input_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise analyze`` JSON input payloads."""
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/analyze-input.json",
@@ -2425,7 +2414,6 @@ def build_analyze_input_schema() -> dict[str, Any]:
 
 
 def _srm_result_schema() -> dict[str, Any]:
-    """Schema for the SRM check, shared by ``analyze`` (its ``srm`` field) and ``srm``."""
     return {
         "type": "object",
         "properties": {
@@ -2503,7 +2491,6 @@ def _srm_result_schema() -> dict[str, Any]:
 
 
 def _reported(kind: str | list[str], description: str, **extra: Any) -> dict[str, Any]:
-    """A field of input_interpretation: also null, as a JSON input's own object can hold nulls."""
     kinds = [kind] if isinstance(kind, str) else kind
     return {"type": [*kinds, "null"], "description": description, **extra}
 
@@ -2716,7 +2703,6 @@ def _bootstrap_ci_schema() -> dict[str, Any]:
 
 
 def build_analyze_output_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise analyze`` JSON output payloads."""
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/analyze-output.json",
@@ -4537,7 +4523,6 @@ def build_analyze_output_schema() -> dict[str, Any]:
 
 
 def build_validate_output_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise analyze --validate-only`` JSON output payloads."""
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/validate-output.json",
@@ -4651,7 +4636,6 @@ def build_validate_output_schema() -> dict[str, Any]:
 
 
 def _clustering_output_schema() -> dict[str, Any]:
-    """The ``clustering`` block of ``duration`` and ``power`` output (null without ``--icc``)."""
     return _nullable(
         {
             "type": "object",
@@ -4708,7 +4692,6 @@ def _clustering_output_schema() -> dict[str, Any]:
 
 
 def build_duration_input_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise duration`` JSON/CSV input payloads."""
     schema: dict[str, Any] = {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/duration-input.json",
@@ -4963,7 +4946,6 @@ _PLANNING_CONFIG_UNUSED = {
 
 
 def build_duration_output_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise duration`` JSON output payloads."""
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/duration-output.json",
@@ -5095,7 +5077,6 @@ def build_duration_output_schema() -> dict[str, Any]:
 
 
 def build_power_output_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise power`` JSON output payloads."""
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/power-output.json",
@@ -5196,7 +5177,6 @@ def build_power_output_schema() -> dict[str, Any]:
 
 
 def build_srm_input_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise srm`` JSON input payloads."""
     count = {"type": "integer", "minimum": 0}
     weight = {"type": "number", "exclusiveMinimum": 0}
     return {
@@ -5262,7 +5242,6 @@ def build_srm_input_schema() -> dict[str, Any]:
 
 
 def build_srm_output_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise srm`` JSON output payloads."""
     srm = _srm_result_schema()
     return {
         "$schema": JSON_SCHEMA_DRAFT,
@@ -5284,7 +5263,6 @@ def build_srm_output_schema() -> dict[str, Any]:
 
 
 def build_doctor_output_schema() -> dict[str, Any]:
-    """Return the JSON Schema for ``abwise doctor`` JSON output payloads."""
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/v{SCHEMA_VERSION}/doctor-output.json",
@@ -5331,7 +5309,6 @@ def build_doctor_output_schema() -> dict[str, Any]:
 
 
 def build_sequential_state_schema() -> dict[str, Any]:
-    """Return the JSON Schema for the ``abwise analyze --state`` file."""
     return {
         "$schema": JSON_SCHEMA_DRAFT,
         "$id": f"https://ioyard.dev/abwise/schemas/state/v{STATE_SCHEMA_VERSION}/sequential-state.json",
@@ -5522,7 +5499,6 @@ def build_sequential_state_schema() -> dict[str, Any]:
 
 
 def build_group_sequential_state_schema() -> dict[str, Any]:
-    """Return the JSON Schema for the ``abwise analyze --method group-sequential --state`` file."""
     sequential = build_sequential_state_schema()["properties"]
     return {
         "$schema": JSON_SCHEMA_DRAFT,
@@ -5595,7 +5571,6 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
 
 
 def build_bayesian_state_schema() -> dict[str, Any]:
-    """Return the JSON Schema for the ``abwise analyze --method bayesian --state`` file."""
     sequential = build_sequential_state_schema()["properties"]
     look = {
         "type": "object",
@@ -5632,7 +5607,6 @@ def build_bayesian_state_schema() -> dict[str, Any]:
             "recommendation_action",
         ],
         "dependentRequired": {"forced": ["mismatches"], "mismatches": ["forced"]},
-        # A look is forced exactly when it records a mismatch.
         "if": {"properties": {"forced": {"const": True}}, "required": ["forced"]},
         "then": {"properties": {"mismatches": {"minItems": 1}}},
         "else": {"properties": {"mismatches": {"maxItems": 0}}},

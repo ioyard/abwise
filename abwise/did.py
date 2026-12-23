@@ -1,15 +1,8 @@
 """Difference-in-differences on a balanced unit x period panel (geo and switchback tests).
 
-The estimator is two-way fixed effects, ``y_it = a_i + g_t + tau * d_it + e_it``. On a balanced
-panel it reduces to least squares of the double-demeaned outcome on the double-demeaned
-treatment, so nothing here builds the dummy matrix.
-
-Standard errors are cluster-robust by unit with the CR2 small-sample correction, and the t test
-uses Bell-McCaffrey (Satterthwaite) degrees of freedom (Pustejovsky & Tipton, 2018). With a
-common treatment window this is the unpooled two-sample variance of each unit's mean change.
-
-The same model is refitted once per unit with that unit left out, to show whether one unit
-carries the result (MacKinnon, Nielsen & Webb, 2023).
+Two-way fixed effects ``y_it = a_i + g_t + tau * d_it + e_it``, with standard errors clustered by
+unit, the CR2 correction and Bell-McCaffrey degrees of freedom (Pustejovsky & Tipton, 2018).
+Leave-one-out refits follow MacKinnon, Nielsen & Webb (2023).
 """
 
 from __future__ import annotations
@@ -36,15 +29,11 @@ _EPS = float(np.finfo(float).eps)
 _MAX_MAGNITUDE = 1e150
 _FEW_UNITS = 5
 _FEW_DF = 4.0
-# Bell-McCaffrey df can land exactly on 4 (an alternating 3 vs 3 switchback does), so compare with
-# a relative tolerance, as stats.has_few_clusters does, or rounding in the weights decides the flag.
+# Bell-McCaffrey df can land exactly on 4, where rounding in the weights would decide the flag.
 _FEW_DF_TOLERANCE = 1e-9
-# Small randomized switchbacks often reach a few percent by chance; flag only more than that.
+# Small randomized switchbacks often reach a few percent by chance.
 _NEGATIVE_WEIGHT_SHARE = 0.05
 _DETECTABLE_SLOPE_POWER = 0.8
-# Leave-one-out refits a (units - 1) x periods panel for every unit, so its work grows with
-# units^2 x periods whatever the schedule. 3,200 units over 100 periods reach 1e9: about a minute
-# for a random switchback, which also rebuilds the design per schedule, and less for a geo panel.
 MAX_LEAVE_ONE_OUT_CELLS = 1_000_000_000
 _TREATED_WORDS = {"1": True, "true": True, "yes": True, "y": True}
 _UNTREATED_WORDS = {"0": False, "false": False, "no": False, "n": False}
@@ -80,7 +69,6 @@ def _period_text(value: Any) -> str:
 
 
 def _yyyymmdd(labels: Sequence[str]) -> list[datetime] | None:
-    """The labels as dates if every one is 8 digits that name a calendar date, else None."""
     if not all(len(label) == 8 and label.isascii() and label.isdigit() for label in labels):
         return None
     try:
@@ -90,14 +78,7 @@ def _yyyymmdd(labels: Sequence[str]) -> list[datetime] | None:
 
 
 def _period_keys(labels: Sequence[str]) -> list[Any]:
-    """Sort keys for period labels: all finite numbers, or all ISO 8601 dates or datetimes.
-
-    Numbers key on their exact decimal value, so labels a float cannot tell apart (2**53 and
-    2**53 + 1) stay distinct while "1" and "1.0" still name one period. A label whose exponent
-    Decimal cannot hold keeps its float value; Decimal and float compare and hash exactly.
-    Labels that are all 8-digit calendar dates (20261130, as in GA4's event_date) are dates,
-    so 20261130 -> 20261201 is one day apart, not 71.
-    """
+    """Sort keys for period labels: exact decimals, or ISO 8601 or YYYYMMDD dates."""
     numbers = [parse_number(label) for label in labels]
     if None not in numbers:
         if (dates := _yyyymmdd(labels)) is not None:
@@ -119,12 +100,7 @@ def _period_keys(labels: Sequence[str]) -> list[Any]:
 
 
 def _period_times(labels: Sequence[str], n_pre: int) -> np.ndarray:
-    """Times of all periods from the mean pre-period time, in average pre-period steps.
-
-    Evenly spaced pre-periods get 0, 1, 2, ... (centered) as they always have; uneven ones keep
-    their real gaps, so a slope is per average pre-period step either way. The gaps are
-    exact decimals, so huge, tiny or long-decimal labels neither overflow nor look uneven.
-    """
+    """Times of all periods from the mean pre-period time, in average pre-period steps."""
     keys = _period_keys(labels)
     if isinstance(keys[0], datetime):
         elapsed = [Decimal((k - keys[0]) // timedelta(microseconds=1)) for k in keys]
@@ -210,7 +186,7 @@ def build_panel(rows: Sequence[Mapping[str, Any]], columns: Mapping[str, str]) -
     key_of = dict(zip(distinct_labels, _period_keys(distinct_labels), strict=True))
     label_of: dict[Any, str] = {}
     for label in distinct_labels:
-        label_of.setdefault(key_of[label], label)  # "1" and "1.0" are one period
+        label_of.setdefault(key_of[label], label)
     ordered = sorted(label_of)
     period_index = {key: j for j, key in enumerate(ordered)}
     unit_names = list(dict.fromkeys(units))
@@ -258,7 +234,6 @@ def _check_leave_one_out_size(panel: Panel) -> None:
 
 
 def _demean(a: np.ndarray) -> np.ndarray:
-    """Remove unit and period means from a balanced (units, periods) array."""
     a = a - a.mean(axis=1, keepdims=True)
     return a - a.mean(axis=0, keepdims=True)
 
@@ -270,8 +245,7 @@ _ONE_MARKET = (
 
 
 def _design(panel: Panel) -> str:
-    """``common_timing`` (one treated group on one schedule, with a never-treated group and a
-    pre-period) or ``switchback``. Staggered adoption and unidentified designs are errors."""
+    """``common_timing`` or ``switchback``. Staggered adoption and unidentified designs raise."""
     d = panel.treated
     n_units, n_periods = d.shape
     if n_units < 4 or n_periods < 2:
@@ -305,28 +279,21 @@ def _design(panel: Panel) -> str:
     switches = changes.sum(axis=1)
     once = switches == 1
     if (switches <= 1).all():
-        # Each unit switches at most once: on (adoption) or off (rollback), never back. A unit
-        # treated throughout adopted before the first period.
         starts = np.where(once, np.argmax(changes, axis=1) + 1, 0)
         cohorts = once | d.all(axis=1)
     else:
-        # A rollout with an outage or a data glitch in a few cells is still a rollout: most
-        # units that switch do so once, all on or all off. A random switchback splits its
-        # single switches between on and off, so it rarely gets a majority either way.
+        # Most units that switch in a rollout do so once, all on or all off. A random switchback
+        # splits its single switches between on and off.
         on, off = once & ~d[:, 0], once & d[:, 0]
         adoption = on.sum() >= off.sum()
         cohorts = on if adoption else off
         if 2 * cohorts.sum() <= (switches > 0).sum():
             return "switchback"
-        # Read every other unit through its outage: it launched in its first treated period if
-        # at most a quarter of its periods from then on are gaps. It belongs to another cohort
-        # unless the launch of a unit that switches once fits its cells at least as well.
         a, periods = (d if adoption else ~d), np.arange(n_periods)
         starts = np.argmax(a, axis=1)
         gaps = (~a & (periods >= starts[:, None])).sum(axis=1)
         misfits = (a != (periods >= starts[cohorts][0])).sum(axis=1)
         other = (4 * gaps <= n_periods - starts) & (misfits > gaps)
-        # In a rollback, units off from the first period are controls, not an earlier cohort.
         cohorts = cohorts | (other & (adoption | (starts > 0)))
     launches = sorted({int(j) for j in starts[cohorts]})
     if len(launches) > 1:
@@ -354,8 +321,6 @@ def _design(panel: Panel) -> str:
 
 @dataclass(frozen=True)
 class _Weights:
-    """What the treatment schedule alone determines, whatever the outcomes are."""
-
     d: np.ndarray  # double-demeaned treatment
     s: float  # sum of d squared
     c: np.ndarray  # CR2 adjustment of each unit's score
@@ -373,7 +338,7 @@ class _Fit:
 
 
 def _design_weights(panel: Panel) -> _Weights:
-    """CR2 weights, Bell-McCaffrey df and negative-weight share; unidentified effects raise."""
+    """CR2 weights, Bell-McCaffrey df and negative-weight share."""
     d = _demean(panel.treated.astype(float))
     n_units = d.shape[0]
     s = float(np.sum(d * d))
@@ -418,21 +383,14 @@ def _design_weights(panel: Panel) -> _Weights:
 def _changes(panel: Panel) -> tuple[np.ndarray, float]:
     """Each unit's outcome relative to its first period, and the rounding noise in those values.
 
-    Subtracting the first value is absorbed by the unit fixed effect and keeps precision when
-    units sit at large, different levels.
+    The unit fixed effect absorbs the first value, which keeps precision at large levels.
     """
     changes = panel.outcome - panel.outcome[:, :1]
-    # Rounding already in the stored values, plus that of the arithmetic on their changes.
     largest = float(np.abs(panel.outcome).max())
     return changes, _EPS * (largest + 16.0 * float(np.abs(changes).max()))
 
 
 def _no_residual_variation(panel: Panel) -> bool:
-    """Do all units move identically over time (a constant outcome included)?
-
-    Unit and period effects then explain every value, so no standard error can exist. This
-    needs no look at the treatment, which makes it safe for ``validate_panel``.
-    """
     changes, noise = _changes(panel)
     return bool(np.ptp(changes, axis=0).max() <= noise)
 
@@ -477,14 +435,10 @@ def _detectable_ratio(df: float, alpha: float) -> float:
 
 
 def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
-    """Did the treated and never-treated groups move in parallel before treatment?
+    """Test that the treated and never-treated groups moved in parallel before treatment.
 
-    Two tests on unit-level pre-period data: an unequal-variance t test of each unit's linear
-    slope (the same CR2 errors and Bell-McCaffrey df as the effect), and,
-    when there are enough units, a Hotelling T^2 test that the group gap is the same in every
-    pre-period (which also catches a one-period jump). The p-value is Bonferroni-adjusted.
-
-    The minimum detectable slope is for the slope test alone, at the level the adjustment leaves it.
+    An unequal-variance t test of each unit's linear slope and, with enough units, a Hotelling T^2
+    test that the group gap is constant. The p-value is Bonferroni-adjusted.
     """
     ever = panel.treated.any(axis=1)
     live = panel.treated[ever][0]
@@ -584,12 +538,11 @@ def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
 
 
 def _normalise(panel: Panel, alpha: float) -> tuple[Panel, float]:
-    """Check ``alpha`` and the outcomes; return the panel rescaled to near 1, and the scale."""
     if not 0.0 < alpha < 1.0:
         raise ValueError(f"alpha must be between 0 and 1, got {alpha!r}.")
     check_alpha_floor(alpha)
     largest = float(np.abs(panel.outcome).max())
-    if not largest <= _MAX_MAGNITUDE:  # also catches NaN
+    if not largest <= _MAX_MAGNITUDE:
         raise ValueError(f"Outcomes must be finite and at most {_MAX_MAGNITUDE:g} in magnitude.")
     # Work near 1 so that squares neither underflow nor overflow. A power of two is exact.
     scale = math.ldexp(1.0, math.frexp(largest)[1] - 1) if largest > 0.0 else 1.0
@@ -597,7 +550,6 @@ def _normalise(panel: Panel, alpha: float) -> tuple[Panel, float]:
 
 
 def _pre_trend_report(panel: Panel, design: str, alpha: float, scale: float) -> dict[str, Any]:
-    """The ``pre_trend`` object, with its slopes and bias in the outcome's own unit."""
     if design != "common_timing":
         return {
             "status": "not_applicable",
@@ -648,7 +600,6 @@ def _risk_flags(
     summary: Mapping[str, Any], pre_trend: Mapping[str, Any], df: float, zero_variance: bool
 ) -> list[str]:
     smallest = min(summary["n_ever_treated_units"], summary["n_never_treated_units"])
-    # Only a common_timing design has a treatment start.
     few_in_a_group = summary["treatment_start"] is not None and smallest < _FEW_UNITS
     flags = []
     if pre_trend["status"] == "failed":
@@ -665,12 +616,7 @@ def _risk_flags(
 
 
 def validate_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
-    """The ``abwise did --validate-only`` result (``abwise schema did-validate-output``).
-
-    Checks that the effect is identified and runs the diagnostics that need no effect estimate.
-    ``zero_variance`` is raised here only when all units move identically over time;
-    ``analyze_panel`` also raises it when the model fits the panel exactly with the treatment.
-    """
+    """The ``abwise did --validate-only`` result, without an effect estimate."""
     from . import __version__
 
     _check_leave_one_out_size(panel)
@@ -693,7 +639,6 @@ def validate_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
 
 
 def _inference(fit: _Fit, alpha: float) -> dict[str, Any]:
-    """The estimate with its standard error, t test and interval, on the fitted panel's scale."""
     result: dict[str, Any] = {
         "estimate": fit.estimate,
         "standard_error": 0.0 if fit.zero_variance else fit.standard_error,
@@ -723,19 +668,7 @@ def _opposite_signs(a: float, b: float) -> bool:
 
 
 def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dict[str, Any]:
-    """Refit without each unit in turn: does the result rest on one unit?
-
-    ``panel`` is in the outcome's unit, not rescaled: each reduced panel gets its own scale, since
-    the dropped unit may be the one that set it. ``effect`` is the full-panel effect. A unit is skipped when the panel
-    without it no longer identifies the effect with a cluster-robust standard error (for one
-    treatment window, fewer than 2 treated or 2 never-treated units left) or has an unsupported
-    design.
-
-    The design and its weights depend on the treatment alone, so they are built once per distinct
-    schedule of the dropped unit and reordered for each unit that shares it. Units are visited
-    one schedule at a time, so only one schedule's weights are held: a random switchback, where
-    nearly every unit has its own schedule, would otherwise keep one (N-1) x T matrix per unit.
-    """
+    """Refit without each unit in turn (MacKinnon, Nielsen & Webb, 2023)."""
     n_units = len(panel.units)
     _, schedule = np.unique(panel.treated, axis=0, return_inverse=True)
     schedule = schedule.reshape(-1)  # NumPy 2.0.0 returns (n, 1)
@@ -759,7 +692,6 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
                 built = None
         if built is None:
             continue
-        # Unit ``first`` takes unit i's place among the rows built without ``first``.
         rows = np.where(np.arange(n_units) == first, i, np.arange(n_units))[keep]
         rows = rows - (rows > first)
         weights = replace(built, d=built.d[rows], c=built.c[rows])
@@ -785,9 +717,8 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
         influential = refits[int(np.argmax([abs(e - estimate) for e in estimates]))]
     overturning = []
     if significant:
-        # A refit has one unit fewer, so it loses significance easily: with 3 treated units it
-        # usually does even when the dropped unit is typical. Count it only when the estimate
-        # itself moved inside the full panel's margin, or flipped sign.
+        # A refit has one unit fewer, so it loses significance easily. Count it only when the
+        # estimate moved inside the full panel's margin or flipped sign.
         margin = effect["ci_high"] - estimate
         for refit in refits:
             flipped = _opposite_signs(refit["estimate"], estimate)
@@ -795,8 +726,7 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
             if flipped or moved:
                 overturning.append(refit["unit"])
     elif effect["p_value"] is not None:
-        # The other direction: an inconclusive result that one unit decides (#310). Dropping
-        # one of many ordinary units nudges a borderline p-value below alpha by chance, so a
+        # Dropping an ordinary unit nudges a borderline p-value below alpha by chance, so a
         # significant refit counts only when its interval also excludes the full-panel estimate.
         for refit in refits:
             low, high = refit["ci_low"], refit["ci_high"]
@@ -850,7 +780,6 @@ def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
     pre_trend = _pre_trend_report(panel, design, alpha, scale)
     flags = _risk_flags(summary, pre_trend, fit.df, fit.zero_variance)
 
-    # Back to the outcome's unit.
     in_unit = ("estimate", "standard_error", "ci_low", "ci_high")
     for name in (*in_unit, "treated_mean", "counterfactual_mean"):
         if effect[name] is not None:

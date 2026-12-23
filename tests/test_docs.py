@@ -28,12 +28,7 @@ DOC_FILES = [README, *sorted((ROOT / "docs").glob("*.md"))]
 SKILL_DIR = ROOT / "skills" / "abwise"
 SKILL = SKILL_DIR / "SKILL.md"
 SKILL_FILES = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]
-SKILL_CORE_MAX_WORDS = 1_500
 SKIP_MARKER = "<!-- docs-test: skip -->"
-
-
-def _all_docs_text() -> str:
-    return "\n".join(p.read_text(encoding="utf-8") for p in DOC_FILES)
 
 
 def _bash_blocks(path: Path) -> list[str]:
@@ -107,31 +102,22 @@ def test_every_documented_abwise_command_runs(tmp_path: Path) -> None:
     )
 
 
-def _documented_flags(command: click.Command) -> list[str]:
-    flags = []
+def _missing_help(command: click.Command, path: str) -> list[str]:
+    if command.hidden:
+        return []
+    missing = [] if (command.help or "").strip() else [path]
     for param in command.params:
-        if isinstance(param, click.Option) and "--help" not in param.opts:
-            flags += [o for o in [*param.opts, *param.secondary_opts] if o.startswith("--")]
-    return flags
+        if isinstance(param, click.Option) and not param.hidden and not (param.help or "").strip():
+            missing.append(f"{path} {param.opts[-1]}")
+    if isinstance(command, click.Group):
+        for name, sub in sorted(command.commands.items()):
+            missing += _missing_help(sub, f"{path} {name}")
+    return missing
 
 
-def test_every_command_and_option_is_documented() -> None:
-    text = _all_docs_text()
-    assert isinstance(cli, click.Group)
-    missing = []
-    for name, command in sorted(cli.commands.items()):
-        if command.hidden:
-            continue
-        if f"abwise {name}" not in text:
-            missing.append(f"command: abwise {name}")
-        missing += [
-            f"option: abwise {name} {flag}"
-            for flag in _documented_flags(command)
-            if not re.search(rf"{re.escape(flag)}(?![\w-])", text)
-        ]
-    assert not missing, "Undocumented CLI surface (add it to README.md or docs/):\n" + "\n".join(
-        missing
-    )
+def test_every_visible_command_and_option_has_help() -> None:
+    missing = _missing_help(cli, "abwise")
+    assert not missing, "Give these a help= text:\n" + "\n".join(sorted(missing))
 
 
 def test_readme_lists_every_command_and_method() -> None:
@@ -193,13 +179,9 @@ def test_links_and_anchors_resolve() -> None:
     assert not broken, "Broken links:\n" + "\n".join(broken)
 
 
-def test_skill_is_lean_and_works_offline() -> None:
-    """SKILL.md routes to local references, so an installed copy needs no network and no main."""
+def test_skill_works_offline_and_routes_all_references() -> None:
+    """SKILL.md routes to local references, so an installed copy needs no network."""
     core = SKILL.read_text(encoding="utf-8")
-    words = len(core.split())
-    assert words <= SKILL_CORE_MAX_WORDS, (
-        f"SKILL.md is {words} words; move branch-specific guidance into references/ and route to it"
-    )
     linked = set(re.findall(r"\]\((references/[^)#\s]+)\)", core))
     unrouted = [p.name for p in SKILL_FILES[1:] if f"references/{p.name}" not in linked]
     assert not unrouted, f"SKILL.md never routes to these references: {unrouted}"

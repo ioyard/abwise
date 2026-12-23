@@ -1,12 +1,4 @@
-"""Repeated A/A resampling (``analyze --aa --aa-resamples N``) on row-level input.
-
-One A/A run cannot show whether an analysis is calibrated on a dataset: a calibrated test
-flags ``alpha`` of them anyway, and a miscalibrated one passes most. This reassigns the rows
-to arms at random ``N`` times, reruns the configured analysis on each reassignment, and
-reports how often each comparison came out significant (with a binomial interval) and
-whether its p-values are smaller than uniform (Kohavi, Tang & Xu 2020, ch. 19). Each
-reassignment is one look, so this cannot validate a sequential stopping rule.
-"""
+"""Repeated A/A resampling on row-level input (Kohavi, Tang & Xu 2020, ch. 19)."""
 
 from __future__ import annotations
 
@@ -25,7 +17,6 @@ from .table import Table, UsageOptionError
 Rows = Sequence[dict[str, Any]]
 
 MIN_AA_RESAMPLES = 100
-# Rows reassigned plus posterior draws, summed over the resamples: a minute or two of CPU.
 MAX_AA_RESAMPLE_WORK = 1_000_000_000
 INTERVAL_LEVEL = 0.95
 # Standard normal quantile at 0.975, for the two-sided 95% Wilson interval.
@@ -41,13 +32,7 @@ VERDICT_LEVEL = 0.025
 def split_resample_seed(
     payload: dict[str, Any], fallback: Any = None
 ) -> tuple[dict[str, Any], int]:
-    """The resampling seed, and the payload without it when only the resampling uses it.
-
-    ``random_seed`` (``--random-seed``, else ``fallback``, the ``[tool.abwise]`` seed, which
-    method scoping drops from ``fixed`` and ``sequential`` payloads; default 7) also seeds the
-    reassignments. The engine rejects a seed the analysis itself would not use (e.g. ``fixed``
-    without a bootstrap), so such a seed is taken out of the payload here.
-    """
+    """The resampling seed, and the payload without it when only the resampling uses it."""
     raw = payload.get("random_seed")
     if raw is None:
         raw = fallback
@@ -83,11 +68,7 @@ def check_resample_input(inp: AnalysisInput) -> None:
 
 
 def check_resample_budget(inp: AnalysisInput, rows: int, resamples: int) -> None:
-    """Reject a resampling run that would take more than a minute or two of CPU.
-
-    Each resample reruns the analysis: it reassigns every row, and a Bayesian run also draws
-    ``samples`` posterior values per arm.
-    """
+    """Reject a resampling run that would take more than a minute or two of CPU."""
     draws = inp.samples * len(inp.variants) if inp.method == "bayesian" else 0
     work = rows + draws
     if resamples * work <= MAX_AA_RESAMPLE_WORK:
@@ -129,10 +110,8 @@ def wilson_interval(successes: int, trials: int) -> tuple[float, float]:
 def ks_below_uniform(p_values: np.ndarray) -> tuple[float, float]:
     """One-sided Kolmogorov-Smirnov test that p-values are no smaller than Uniform(0, 1).
 
-    Returns ``D+ = max(r_i / n - p_(i))`` and its p-value by the Maag & Dicaire (1971)
-    approximation ``exp(-(6 n D+ + 1)^2 / (18 n))``. One-sided, because only p-values that
-    are too small produce false positives. ``r_i`` is the rank of ``p_(i)``, with tied values
-    sharing their mid-rank.
+    ``D+ = max(r_i / n - p_(i))``, ties at their mid-rank, with the Maag & Dicaire (1971)
+    approximation ``exp(-(6 n D+ + 1)^2 / (18 n))``.
     """
     x = np.sort(np.asarray(p_values, dtype=float))
     n = x.size
@@ -143,16 +122,9 @@ def ks_below_uniform(p_values: np.ndarray) -> tuple[float, float]:
 
 
 def null_p_value(comp: ComparisonResult) -> float:
-    """The comparison's unadjusted p-value; for Bayesian ones, ``2 * min(P, 1 - P)``.
-
-    With ``P`` the probability that the treatment beats control, single-run ``--aa`` flags a
-    Bayesian comparison by ``decision._is_bayesian_aa_flagged`` on this tail. It is not
-    a frequentist p-value in general (small or sparse arms can push it below uniform), which
-    is what resampling it measures.
-    """
+    """The comparison's unadjusted p-value; for Bayesian ones, ``2 * min(P, 1 - P)``."""
     prob = comp.probability_beats_control
     if prob is not None:
-        # Identical zero-variance arms, or no events in either: --aa does not flag them.
         if is_exact_null(comp):
             return 1.0
         return min(1.0, 2.0 * min(prob, 1.0 - prob))
@@ -213,7 +185,6 @@ def _summarize_comparison(
         "ci_low": ci_low,
         "ci_high": ci_high,
         "inflation_p_value": upper,
-        # Set across all treatments in resample_aa; "inflated" needs the Holm step.
         "calibration": "conservative" if lower < VERDICT_LEVEL else "consistent",
         "p_value_quantiles": [
             {"quantile": q, "p_value": float(v)}
@@ -271,17 +242,7 @@ def resample_aa(
     resamples: int,
     seed: int,
 ) -> dict[str, Any]:
-    """Reassign ``rows`` to arms ``resamples`` times and summarize ``analyze_rows`` on each.
-
-    ``inp`` is the analysis of the real assignment. Each reassignment shuffles the analyzed
-    rows into arms of fixed sizes from the expected split (complete randomization). The arm
-    labels stay in place, in the original arm order, and the outcome rows move, so every arm
-    keeps its name, order and control flag, and a control inferred from that order stays the
-    control. ``analyze_rows(rows, seed)`` must run the configured analysis with ``aa_mode``
-    on, seeding its own draws (posterior samples, bootstrap, CUPED folds) with ``seed``: each
-    resample gets a distinct seed derived from ``seed``, so their Monte Carlo draws are
-    independent.
-    """
+    """Reassign ``rows`` to arms ``resamples`` times and summarize ``analyze_rows`` on each."""
     check_resample_input(inp)
     table = Table.from_rows(rows)
     roles = inp.input_interpretation["column_roles"]
@@ -289,7 +250,6 @@ def resample_aa(
     control_col = roles.get("is_control")
     names, codes = _column_codes(table, variant_col)
     keep = codes < len(names)
-    # Rows with a blank outcome are not analyzed, so they are not reassigned either.
     keep &= ~table.blank_rows(
         roles[r] for r in ("outcome", "numerator", "denominator") if r in roles
     )
@@ -299,7 +259,6 @@ def resample_aa(
         codes = codes[kept]
     flags = table.columns[control_col].flags() if control_col is not None else None
 
-    # One row per arm carries its variant name (and control flag) into the reassigned rows.
     carriers: list[int] = []
     for variant in inp.variants:
         arm_rows = np.flatnonzero(codes == names.index(variant.name))

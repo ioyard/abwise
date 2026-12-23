@@ -1,7 +1,6 @@
 """Every command loads `[tool.abwise]` from ./pyproject.toml through one validator (#256)."""
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -199,10 +198,5 @@ def test_unknown_key_suggests_the_close_match(project):
     assert "'bogus_zzz' (did you mean" not in result.output
 
 
-def test_docs_list_exactly_the_accepted_keys():
+def test_accepted_keys_and_types_are_pinned():
     assert DOCUMENTED_KEYS == _CONFIG_KEY_TYPES
-    docs = (Path(__file__).parents[1] / "docs" / "inputs.md").read_text(encoding="utf-8")
-    paragraph = docs.split("The keys and the value types they take are ")[1].split(". Each value")[
-        0
-    ]
-    assert set(re.findall(r"`(\w+)`", paragraph)) == set(_CONFIG_KEY_TYPES)

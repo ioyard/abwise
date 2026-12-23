@@ -1,8 +1,4 @@
-"""Payload parsing and input validation for ``abwise analyze``.
-
-Turns a raw JSON payload into an :class:`AnalysisInput` and rejects malformed or
-inconsistent input before any statistics run.
-"""
+"""Payload parsing and input validation for ``abwise analyze``."""
 
 from __future__ import annotations
 
@@ -64,19 +60,12 @@ _METRICS_TEXT = "'conversion_rate', 'arpu', 'ratio', or 'quantile'"
 _METHODS = {"bayesian", "sequential", "fixed", "group-sequential"}
 
 
-# Posterior draws held in memory at once (samples x arms). 20M float64 draws is about 160 MB
-# per array; the default of 50,000 samples is far below this.
+# Samples x arms held in memory at once: 20M float64 draws is about 160 MB per array.
 MAX_POSTERIOR_DRAWS = 20_000_000
-# Stratified analysis reports every stratum pair per treatment, so output and run time grow with
-# strata squared. 316 strata and one treatment stay under this, and with the posterior-draw cap
-# above the slowest Bayesian run it allows takes under a minute.
+# Output and run time grow with the number of strata squared.
 MAX_INTERACTION_CONTRASTS = 50_000
-# Largest prior pseudo-count (Beta alpha/beta, NIG kappa0/alpha0). A stronger prior swamps any
-# realistic experiment; a symmetric Beta(1e29, 1e29) already ties 4% of its posterior draws.
+# Largest prior pseudo-count: a symmetric Beta(1e29, 1e29) ties 4% of its posterior draws.
 MAX_PRIOR_PSEUDO_COUNT = 1e15
-# A floor against degenerate estimates (1 or 2 draws can only give 0, 0.5 or 1), not a
-# guarantee of stable decisions: a probability or loss near its cutoff can still flip between
-# seeds at 1,000 draws, so results near a threshold need more draws (docs/methods.md).
 MIN_POSTERIOR_SAMPLES = 1_000
 
 
@@ -90,12 +79,10 @@ _RATIO_FIELDS = (
 
 
 def _is_finite_number(value: object) -> TypeGuard[int | float]:
-    # JSON fields must already be numbers: parse_number would also read numeric text.
     return isinstance(value, (int, float)) and parse_number(value) is not None
 
 
 def _check_revenue_sums(variant: VariantInput, label: str) -> None:
-    """ARPU sums must be finite, small enough to square, and possible for ``visitors`` users."""
     for field_name in ("revenue_sum", "revenue_sum_squares"):
         value = getattr(variant, field_name)
         if not _is_finite_number(value):
@@ -104,7 +91,6 @@ def _check_revenue_sums(variant: VariantInput, label: str) -> None:
     total = float(cast(float, variant.revenue_sum))
     total_sq = float(cast(float, variant.revenue_sum_squares))
     if not sum_of_squares_is_feasible(variant.visitors, total, total_sq):
-        # Used to be clamped to zero variance, which gave a confidently wrong interval.
         floor = total * total / variant.visitors
         cause = (
             "If every user spent about the same, export the sums with more significant digits."
@@ -120,7 +106,6 @@ def _check_revenue_sums(variant: VariantInput, label: str) -> None:
 
 
 def _check_arpu_comparisons(variants: list[VariantInput], label: str) -> None:
-    """Each treatment against the control must have a variance its revenue sums can resolve."""
     control = next(v for v in variants if v.is_control)
     for treatment in variants:
         if treatment is not control:
@@ -128,7 +113,6 @@ def _check_arpu_comparisons(variants: list[VariantInput], label: str) -> None:
 
 
 def _check_ratio_comparisons(variants: list[VariantInput], label: str) -> None:
-    """Each treatment against the control must have a variance its ratio sums can resolve."""
     control = next(v for v in variants if v.is_control)
     for treatment in variants:
         if treatment is not control:
@@ -156,26 +140,22 @@ def python_scalars(value: Any) -> Any:
 
 
 def _is_bool(value: object) -> bool:
-    """A Python or numpy boolean (``numpy.bool_`` is not a ``bool`` subclass)."""
     return isinstance(value, bool) or (
         type(value).__module__ == "numpy" and type(value).__name__ in {"bool", "bool_"}
     )
 
 
 def _is_integer(value: object) -> bool:
-    """A true integer (Python or numpy), not a bool."""
     return isinstance(value, numbers.Integral) and not _is_bool(value)
 
 
 def _is_count(value: object) -> bool:
-    """An integer count, or an integral float (JSON Schema "integer" admits 10.0)."""
     return _is_integer(value) or (
         isinstance(value, float) and not _is_bool(value) and value.is_integer()
     )
 
 
 def _parse_thresholds(raw: dict[str, Any]) -> DecisionThresholds:
-    """Bayesian thresholds from ``decision_policy``; null means default."""
     prob_raw = raw.get("bayes_prob_beats_control")
     return DecisionThresholds(
         bayes_prob_beats_control=0.95 if prob_raw is None else prob_raw,
@@ -185,30 +165,23 @@ def _parse_thresholds(raw: dict[str, Any]) -> DecisionThresholds:
 
 
 def _check_optional_flag(value: object, where: str) -> None:
-    """``is_control`` on a stratum or sub-metric row: a boolean, or null to inherit it.
-
-    Read for truthiness, ``"false"`` meant True and ``0`` matched False in later strata.
-    """
     if value is not None and not _is_bool(value):
         raise ValueError(f"{where}: is_control must be true, false or null, got {value!r}.")
 
 
 def _as_int_if_integral(value: Any) -> Any:
-    """``7.0`` -> ``7`` for settings numpy needs as a real int; anything else unchanged."""
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value
 
 
 def _with_variant_name(row: Any) -> Any:
-    """A JSON variant row with its name stripped, the ``variant_name`` rule CSV and XLSX use."""
     if isinstance(row, dict) and isinstance(row.get("name"), str):
         return {**row, "name": variant_name(row["name"])}
     return row
 
 
 def _check_variant_fields(variant: VariantInput, label: str) -> None:
-    """The field types the schema promises, checked before any arithmetic on them."""
     if not isinstance(variant.name, str) or not variant.name.strip():
         raise ValueError(f"{label}variant name must be a non-empty string, got {variant.name!r}.")
     check_arm_name(variant.name, label)
@@ -230,7 +203,6 @@ def _check_variant_fields(variant: VariantInput, label: str) -> None:
 
 
 def _check_counts(variant: VariantInput, label: str) -> None:
-    """Visitors and conversions must be small enough to square without overflow."""
     for field_name in ("visitors", "conversions"):
         check_count_magnitude(
             getattr(variant, field_name), f"{label}{field_name} for {variant.name}"
@@ -238,7 +210,6 @@ def _check_counts(variant: VariantInput, label: str) -> None:
 
 
 def _split_arms(variants: list[VariantInput]) -> tuple[VariantInput, list[VariantInput]]:
-    """The control and the treatments, in input order."""
     return next(v for v in variants if v.is_control), [v for v in variants if not v.is_control]
 
 
@@ -273,7 +244,6 @@ def parse_payload(payload: dict) -> AnalysisInput:
         raise ValueError(f"Invalid input structure: {exc}") from exc
 
 
-# Variant fields only row-level connectors set: raw sums cannot resolve them far from zero.
 _ROW_ONLY_FIELDS = ("revenue_centred_ss", "ratio_centred_sums")
 
 _CUPED_FIELDS = (
@@ -313,7 +283,6 @@ def _check_fields(row: dict[str, Any], cls: type, where: str) -> None:
 
 
 def _variant(row: Any, path: str) -> VariantInput:
-    """A variant from JSON, which may not carry the moments only raw rows can give."""
     if not isinstance(row, dict):
         raise ValueError(f"{path} must be a JSON object.")
     for key in _ROW_ONLY_FIELDS:
@@ -384,7 +353,6 @@ _DECISION_POLICY_KEYS = frozenset({"enabled", "must_not_break_strata", *BAYESIAN
 
 
 def _parse_must_not_break_strata(raw: Any, strata: list[StratumInput]) -> tuple[str, ...]:
-    """The named strata, each one of the input's, as a tuple."""
     if raw is None:
         return ()
     field = "decision_policy.must_not_break_strata"
@@ -444,13 +412,11 @@ _ALLOWED_PAYLOAD_KEYS = frozenset(
 
 
 def _quantile_count(row: Any) -> int | None:
-    """A quantile arm's count is its number of values (``None`` without a non-empty list)."""
     values = row.get("values") if isinstance(row, dict) else None
     return len(values) if isinstance(values, list) and values else None
 
 
 def _with_quantile_visitors(rows: list[Any]) -> list[Any]:
-    """Quantile arms may leave ``visitors`` out: it defaults to the number of values."""
     return [
         {**row, "visitors": _quantile_count(row)}
         if isinstance(row, dict) and row.get("visitors") is None and _quantile_count(row)
@@ -602,7 +568,6 @@ def _uses_random_seed(
     *,
     cross_fit_cuped: CrossFitCupedPayload | None = None,
 ) -> bool:
-    """Posterior sampling (bayesian), bootstrap CI, or cross-fitted CUPED consumes the seed."""
     return (
         method == "bayesian"
         or bool(input_interpretation.get("bootstrap_ci"))
@@ -617,7 +582,6 @@ def _reject_unused_sampling_settings(
     *,
     cross_fit_cuped: CrossFitCupedPayload | None = None,
 ) -> None:
-    """Mirror the CLI: explicit settings the chosen method would ignore are errors."""
     if method == "bayesian":
         return
     if payload.get("samples") is not None:
@@ -678,7 +642,6 @@ _ROLLUP_PREFIXES = (
 
 
 def _looks_like_rollup_name(name: str) -> bool:
-    """True when ``name`` resembles a spreadsheet total/subtotal label."""
     normalized = " ".join(name.strip().lower().split())
     return normalized in _ROLLUP_EXACT_NAMES or normalized.startswith(_ROLLUP_PREFIXES)
 
@@ -715,7 +678,6 @@ def _matrix_equals_sum(candidate: Any, others: list[Any]) -> bool:
 
 
 def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> bool:
-    """True when ``candidate`` equals the arithmetic sum of ``others`` across active fields."""
     if not _is_integer(candidate.visitors) or any(not _is_integer(v.visitors) for v in others):
         return False
     if not _is_integer(candidate.conversions) or any(
@@ -766,11 +728,6 @@ def _variant_equals_sum(candidate: VariantInput, others: list[VariantInput]) -> 
 
 
 def _reject_rollup_variants(inp: AnalysisInput) -> None:
-    """Reject a grand-total/subtotal row parsed as a variant when >= 3 variants exist.
-
-    Requires the rollup-named variant to match the sum of the other variants across every
-    stratum (when stratified) and every secondary metric or statistical guardrail.
-    """
     variants = inp.variants
     if len(variants) < 3:
         return
@@ -815,7 +772,6 @@ def _reject_rollup_strata(
     per_stratum_maps: list[dict[str, VariantInput]],
     primary_variants: list[VariantInput],
 ) -> None:
-    """Reject a total/subtotal stratum whose counts equal the sum of the other strata in every arm."""
     if len(strata) < 2:
         return
     for idx, stratum in enumerate(strata):
@@ -974,8 +930,6 @@ def _aggregate_variants_from_strata(strata: list[StratumInput]) -> list[VariantI
     return aggregated
 
 
-# ``input_interpretation`` keys that carry row-level results from connectors to the engine.
-# Only the Python carrier type is accepted, so JSON input can never supply them.
 _INTERNAL_CARRIERS: dict[str, tuple[type, str]] = {
     "_cuped_cross_fit": (CrossFitCupedPayload, "cross-fitting"),
     "_cuped_row_moments": (RowCupedMomentsPayload, "CUPED moments"),
@@ -993,7 +947,6 @@ def _reserved_key_error(key: str) -> ValueError:
 
 
 def _unit_risk_flags(interpretation: dict[str, Any]) -> list[str]:
-    """``duplicate_units`` and ``cross_arm_units`` from a ``--columns unit=`` check."""
     checks = interpretation.get("unit_checks")
     if not isinstance(checks, dict):
         return []
@@ -1006,7 +959,6 @@ def _unit_risk_flags(interpretation: dict[str, Any]) -> list[str]:
 
 
 def _blank_outcome_imbalance(interpretation: dict[str, Any]) -> dict[str, Any] | None:
-    """The blank-outcome balance check dict when it failed (``passed is False``), else None."""
     check = interpretation.get("blank_outcome_check")
     if isinstance(check, dict) and check.get("passed") is False:
         return check
@@ -1014,13 +966,6 @@ def _blank_outcome_imbalance(interpretation: dict[str, Any]) -> dict[str, Any] |
 
 
 def _input_risk_flags(interpretation: dict[str, Any]) -> list[str]:
-    """Risk flags about how the input was read: unit checks, skipped rows, a guessed control.
-
-    ``blank_unit_ids`` warns that some rows could not be unit-checked, and ``blank_outcomes``
-    that rows with a blank outcome were skipped; neither gates a recommendation on its own,
-    whereas ``blank_outcome_imbalance`` (blank rate differs across arms at p < 0.001) gates
-    like ``_unit_risk_flags``.
-    """
     flags = _unit_risk_flags(interpretation)
     checks = interpretation.get("unit_checks")
     if isinstance(checks, dict) and checks.get("blank_units"):
@@ -1181,8 +1126,6 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         )
     for key, allowed in (("method", _METHODS), ("primary_metric", SUPPORTED_METRICS)):
         value = payload.get(key)
-        # null means the default; anything else must be one of the schema's strings. Falsy
-        # junk such as "" or 0 used to fall back to the default silently.
         if value is not None and (not isinstance(value, str) or value not in allowed):
             raise ValueError(f"{key} must be one of: {', '.join(sorted(allowed))}; got {value!r}.")
     primary_metric = payload.get("primary_metric") or "conversion_rate"
@@ -1193,7 +1136,6 @@ def _parse_payload(payload: dict) -> AnalysisInput:
             "'variants' is empty: omit it (or set it to null) to aggregate the arms from "
             "'strata', or list at least 2 arms."
         )
-    # Checked even where the field would be ignored, so a malformed one is never silent.
     if payload.get("input_interpretation") is not None:
         if not isinstance(payload["input_interpretation"], dict):
             raise ValueError("'input_interpretation' must be a JSON object or null.")
@@ -1330,7 +1272,6 @@ def _parse_payload(payload: dict) -> AnalysisInput:
             raise ValueError("'decision_policy' must be a JSON object.")
         unknown_policy = sorted(set(decision_policy_payload) - _DECISION_POLICY_KEYS)
         if unknown_policy:
-            # A typo here used to enable recommendations at the default thresholds, silently.
             hint = (
                 " Put threshold fields directly in decision_policy, not under 'thresholds' "
                 "(that nesting is the output shape, analysis_settings.decision_policy)."
@@ -1342,7 +1283,6 @@ def _parse_payload(payload: dict) -> AnalysisInput:
                 f"Expected any of: {', '.join(sorted(_DECISION_POLICY_KEYS))}.{hint}"
             )
         if method != "bayesian":
-            # Only Bayesian recommendations read these: elsewhere they would do nothing.
             unused = [
                 f"decision_policy.{k}"
                 for k in BAYESIAN_POLICY_KEYS
@@ -1356,7 +1296,6 @@ def _parse_payload(payload: dict) -> AnalysisInput:
                 )
         enabled = decision_policy_payload.get("enabled", True)
         if not isinstance(enabled, bool):
-            # bool("false") is True: a quoted flag used to switch recommendations on.
             raise ValueError(f"decision_policy.enabled must be true or false, got {enabled!r}.")
         if enabled:
             thresholds = (
@@ -1429,7 +1368,6 @@ def _parse_stopped_arms(raw: Any) -> list[str]:
 
 
 def _check_quantile_values(variant: VariantInput, label: str) -> None:
-    """A quantile arm's ``values``: a non-empty list of finite numbers, one per visitor."""
     values = variant.values
     what = f"{label}values for {variant.name}"
     if not isinstance(values, list) or not values:
@@ -1459,7 +1397,6 @@ def _validate_quantile_level(
     variants: list[VariantInput],
     label: str = "",
 ) -> None:
-    """The level a quantile metric needs, the method it supports, and enough values per arm."""
     prefix = f"{label}: " if label else ""
     if metric != "quantile":
         if quantile is not None:
@@ -1479,8 +1416,6 @@ def _validate_quantile_level(
             "--method fixed (or method: 'fixed'), and analyze the data once, at the planned end."
         )
     for variant in variants:
-        # Too few values, or ties around the quantile, are input errors: report them here,
-        # naming the metric, so --validate-only catches them too.
         quantile_and_variance(
             variant.values, float(quantile), label=f"{label or 'Primary metric'} ({variant.name})"
         )
@@ -1570,7 +1505,6 @@ def _resolve_submetric_variants(
 
 
 def _validate_sequential_tau(value: object, method: str, label: str = "") -> None:
-    """An explicit tau must be a positive finite number, and only sequential mode uses it."""
     if value is None:
         return
     prefix = f"{label}: " if label else ""
@@ -1717,12 +1651,7 @@ def _validate_rope(inp: AnalysisInput) -> None:
 def non_inferiority_conflict(
     *, method: str, correction: str, strata: str | None, rope: bool, cli: bool
 ) -> str | None:
-    """Why a non-inferiority margin cannot run with these settings, or None when it can.
-
-    The CLI reports the reason as a usage error naming its flags (``cli=True``); the engine
-    as a ``ValueError`` naming the JSON fields. ``strata`` names what made the analysis
-    stratified, or is None when it is not.
-    """
+    """Why a non-inferiority margin cannot run with these settings, or None when it can."""
     name = "--non-inferiority-margin" if cli else "non_inferiority_margin"
     if method not in {"fixed", "sequential"}:
         allowed, other = (
@@ -1776,10 +1705,7 @@ def _validate_primary_direction(inp: AnalysisInput) -> None:
 
 
 def stopped_arms_conflict(*, method: str, correction: str, cli: bool) -> str | None:
-    """Why no arm can be stopped under these settings, or None when one can (issue #627).
-
-    ``cli`` as for ``non_inferiority_conflict``.
-    """
+    """Why no arm can be stopped under these settings, or None when one can."""
     name = "--stopped-arm" if cli else "stopped_arms"
     if method == "bayesian":
         return (
@@ -1826,7 +1752,6 @@ def _ordered_stratum_variants(
     stratum: StratumInput,
     primary_by_name: dict[str, VariantInput] | None = None,
 ) -> list[VariantInput]:
-    """Align a stratum's variants to primary_variants order, inheriting expected_share if omitted."""
     p_map = (
         primary_by_name if primary_by_name is not None else {v.name: v for v in primary_variants}
     )
@@ -1989,7 +1914,6 @@ def validate_input(inp: AnalysisInput) -> None:
 
     if not _is_integer(inp.samples):
         raise ValueError(f"samples must be a positive integer, got {inp.samples!r}.")
-    # The Bayesian minimum runs first so zero and negative counts also name it (exit 1).
     if inp.method == "bayesian" and inp.samples < MIN_POSTERIOR_SAMPLES:
         raise ValueError(
             f"samples={inp.samples:,} is below the minimum of {MIN_POSTERIOR_SAMPLES:,} "
@@ -2148,8 +2072,6 @@ def validate_input(inp: AnalysisInput) -> None:
 
 
 def _hashed(item: Any) -> Any:
-    """``asdict(item)`` without unset quantile fields or guardrail ``test``, so hashes of inputs
-    from before they existed are unchanged."""
     out = asdict(item)
     for key in ("values", "quantile", "test", *_ROW_ONLY_FIELDS):
         if out.get(key) is None:
@@ -2163,11 +2085,8 @@ def _hashed(item: Any) -> Any:
 
 
 def compute_input_hash(inp: AnalysisInput) -> str:
-    """Deterministic SHA-256 hash of the canonicalized statistical input payload.
-
-    Excludes ``look_id`` and ``input_interpretation`` so identical data with different
-    look identifiers or source paths produces the same hash, and ``stopped_arms``, which the
-    state file remembers, so a retried look is the same with or without it.
+    """SHA-256 of the canonical statistical input, without ``look_id``, ``input_interpretation`` and
+    ``stopped_arms``.
     """
     priors_canonical: dict[str, Any] | None = None
     if inp.priors is not None:
@@ -2194,7 +2113,6 @@ def compute_input_hash(inp: AnalysisInput) -> str:
     rope_canonical = [float(inp.rope[0]), float(inp.rope[1])] if inp.rope is not None else None
     policy_canonical = asdict(inp.decision_policy)
     if not inp.decision_policy.must_not_break_strata:
-        # Unset, it stays out of the hash, so existing inputs keep the hashes they had.
         del policy_canonical["must_not_break_strata"]
     if (
         inp.decision_policy.thresholds is not None
@@ -2225,17 +2143,14 @@ def compute_input_hash(inp: AnalysisInput) -> str:
         "rope": rope_canonical,
     }
     if inp.secondary_correction not in (None, "per_metric"):
-        # Only the opt-in enters the hash, so per-metric runs keep the hashes they had.
         canonical_payload["secondary_correction"] = inp.secondary_correction
     if inp.lower_is_better:
-        # Only "decrease" enters the hash, so existing inputs keep the hashes they had.
         canonical_payload["primary_direction"] = inp.primary_direction
     if inp.relative_rope is not None:
         canonical_payload["relative_rope"] = [float(v) for v in inp.relative_rope]
     if inp.quantile is not None:
         canonical_payload["quantile"] = inp.quantile
     if inp.non_inferiority_margin is not None:
-        # Opt-in only, like secondary_correction, so runs without a margin keep their hashes.
         canonical_payload["non_inferiority_margin"] = inp.non_inferiority_margin
     if inp.planned_n_total is not None:
         canonical_payload["planned_n_total"] = inp.planned_n_total
@@ -2250,7 +2165,6 @@ def compute_input_hash(inp: AnalysisInput) -> str:
             "arms": inp.cross_fit_cuped.arms,
         }
     if inp.cuped_row_moments is not None:
-        # The uncentred sums on the variants cannot tell apart large-offset covariates.
         canonical_payload["cuped_row_moments"] = asdict(inp.cuped_row_moments)
     canonical_json = json.dumps(
         canonical_payload,
@@ -2285,7 +2199,6 @@ def _validate_correction(method: str, correction: str | None) -> None:
 
 
 def _validate_group_sequential_scope(inp: AnalysisInput) -> None:
-    """Reject what ``group-sequential`` does not cover yet, rather than analyze it wrongly."""
     unsupported = [
         name
         for name, used in (

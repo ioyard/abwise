@@ -1,21 +1,30 @@
 # SRM and data-quality gates
 
-Read this when `srm.passed` is `false`, a data-quality flag is in `risk_flags`, or you run an A/A check.
+Read this when `srm.passed` is `false`, a data-quality flag appears in `risk_flags`, or you run an A/A check.
 
-## Size and localise a failed SRM check
+## Diagnosing a failed SRM check
 
-- Size: per arm (`srm.variants` names them, in order), `srm.observed - srm.expected` (and its share of `expected`) says which arm lost or gained users; lead the report with it ("treatment is 4% short").
-- Localise: rerun the full analysis with `--stratum-column` on platform, browser, country, app version or exposure day and read `stratified.strata[].srm`; a mismatch confined to one stratum points at the cause (`--validate-only` only raises `stratum_srm_detected`, without naming the stratum). Each stratum's `srm.passed` uses `p < 0.001 / S` for `S` strata, so compare `srm.p_value` across strata to localise. Every stratum uses the same expected split, so a stratum run at a different split fails and blocks; after a mid-test ramp check each day with `abwise srm` against the split live that day.
-- Small arms: when an arm expects fewer than 1,000 visitors (a canary, an early ramp check), `srm.test` is `exact_binomial` or `monte_carlo` rather than `chi_square`; the exact test keeps false alarms at or below the cutoff and the Monte Carlo test keeps them near it (within Monte Carlo error, about 30% at the 100-strata cutoff), so a failure there is as strong evidence as at large counts. `p <= 1e-06` in `srm.reason` is the Monte Carlo floor: no simulated split was as extreme.
-- Name the likely stage (Fabijan et al. 2019) and what to check there: **assignment** (bucketing bug, ramp that changed the split, users re-entering under a new id; `duplicate_units` / `cross_arm_units` point here), **execution** (one arm redirects, crashes or loads slower, so fewer of its users are logged), **log processing** (bot filtering, deduplication or late data hitting one arm), **analysis** (a filter or join on something the treatment affects, a wrong `--expected-split`), **interference** (overlapping experiments or variants).
+1. **Size the shortfall.** Using `srm.variants`, compute `srm.observed - srm.expected` (and its share of `expected`) per arm and lead with it (for example, "treatment is 4% short").
+2. **Localise by stratum.** Rerun full `analyze` with `--stratum-column` on platform, browser, country, app version, or exposure day and inspect `stratified.strata[].srm` (`--validate-only` raises `stratum_srm_detected` without naming the stratum). Each stratum uses `p < 0.001 / S`, so compare `srm.p_value` across strata.
+3. **Account for traffic ramps.** Stratified SRM applies one expected split to every stratum. After a mid-test split change, run `abwise srm` per day or phase against the split live then.
+4. **Small arms:** below 1,000 expected visitors per arm, `srm.test` switches to `exact_binomial` or `monte_carlo` (where `p <= 1e-06` is the Monte Carlo floor). A failure is still valid evidence.
+5. **Name the likely stage** (Fabijan et al. 2019):
+   - **Assignment:** bucketing bug, split change, or users re-entering under new IDs (`duplicate_units` or `cross_arm_units` point here).
+   - **Execution:** redirects, crashes, or slower loads dropping events in one arm.
+   - **Log processing:** bot filtering, deduplication, or late data hitting arms unevenly.
+   - **Analysis:** a post-assignment filter or join, or the wrong `--expected-split`.
+   - **Interference:** overlapping experiments or variants.
 
-## Flags on row-level data
+Recommend fixing the cause and re-running SRM. Reweighting counts hides the bias without removing it.
 
-- **Raw row-level exports:** add `unit=<user id column>` to `--columns` so duplicate users and users exposed to both arms raise `duplicate_units` / `cross_arm_units`; treat either as a data-quality gate, like SRM. `blank_unit_ids` means some rows had no unit id (blank, or `NULL`/`None`/`nan` text) and were not checked; report it, but it is not a gate. Ids are stripped, so a padded `a ` still matches `a`. `blank_outcomes` means rows with a blank outcome were skipped (counts per arm in `input_interpretation.blank_outcomes`); report it, and fill blanks with 0 before analysis only if a blank really means 0. When blank rates differ across arms (`p < 0.001` in `input_interpretation.blank_outcome_check`), `blank_outcome_imbalance` is raised and acts as a data-quality gate (gates `--recommend` to `investigate_data_quality` and fails `--aa`).
-- `covariate_leakage_suspected` means a CUPED covariate copies the outcome column (`cuped.covariates_equal_to_outcome`) or the covariates explain at least 99% of the outcome's variance, as a value measured after assignment would: check that every `--covariate-column` predates assignment.
+## Row-level flags
 
-## A/A calibration
+- **Unit IDs (`unit=`):** `duplicate_units` and `cross_arm_units` are hard data-quality gates, like SRM. `blank_unit_ids` is diagnostic (those rows were skipped by the unit checks); report it.
+- **Blank outcomes:** `blank_outcomes` is diagnostic (skipped rows are counted in `input_interpretation.blank_outcomes`). Fill blanks with `0` before analysis only when blank genuinely means zero. `blank_outcome_imbalance` (`p < 0.001` across arms) is a hard gate.
+- **Covariate leakage:** `covariate_leakage_suspected` fires when a CUPED covariate equals the outcome or explains at least 99% of outcome variance. Confirm every `--covariate-column` predates assignment.
 
-- `--aa` also fails when a secondary metric or statistical guardrail differs from control, in either direction, at `alpha / K` over the `K` such comparisons. `aa_check.flagged_metrics` lists each `kind`, `name` and `treatment`: check that metric's logging in both arms. Threshold guardrails have no test and cannot fail it, so read their `guardrails[].passed` yourself.
-- On row-level pre-period data, add `--aa-resamples 1000` to measure the analysis's false-positive rate on that data (`aa_check.resampling`; an inflated rate adds `aa_resampling_failed`), e.g. before trusting a t-test on `heavy_tailed_revenue`.
-- Resampling reassigns each row on its own, so it only measures the design you ran when the rows are what was randomized. For a cluster-randomized test (whole accounts or households assigned), member rows can pass even when the real false-positive rate is several times `alpha`, with or without a member-level `unit=` column. Aggregate to one row per cluster with `numerator=`, `denominator=` and `unit=<cluster id>` (see `docs/methods.md`, "Cluster-randomized tests") before `--aa-resamples`.
+## A/A checks and resampling
+
+- `--aa` checks SRM, covariate balance, and null differences on primary, secondary, and statistical guardrail metrics (`alpha / K` across `K` secondary and guardrail comparisons; `aa_check.flagged_metrics` lists failures). Threshold guardrails have no test and cannot fail `--aa`, so inspect `guardrails[].passed` directly.
+- On row-level pre-period data, `--aa-resamples 1000` measures empirical false-positive rate (for example, before trusting a t-test on `heavy_tailed_revenue`).
+- Resampling permutes individual rows, so it only reflects the true design when rows match the randomization unit. For cluster-randomized tests, aggregate to one row per cluster (`numerator=`, `denominator=`, `unit=<cluster id>`) before running `--aa-resamples`; member-level rows can pass even when true false positives are several times `alpha`.

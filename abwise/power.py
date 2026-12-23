@@ -1,13 +1,4 @@
-"""Power analysis for a fixed sample size: achieved power, or the minimum detectable effect.
-
-``abwise duration`` answers "how many users do I need?". This module answers the other two
-questions with the same formulas, so the three always agree:
-
-- given a sample size (``n_per_variant`` or ``n_total`` with ``expected_split``) and
-  ``relative_mde`` or ``absolute_mde`` -> the power of the test (worst-case treatment arm);
-- given a sample size and a target ``power`` -> the smallest detectable relative lift, or the
-  smallest difference in means when an ARPU baseline is 0 and no relative lift exists.
-"""
+"""Achieved power, or the minimum detectable effect, for a fixed sample size."""
 
 from __future__ import annotations
 
@@ -47,10 +38,10 @@ _ND = NormalDist()
 
 @dataclass
 class PowerResult:
-    solved_for: str  # "power", "relative_mde", or "absolute_mde" (at a zero baseline)
-    method: str  # "fixed" or "sequential"
+    solved_for: str
+    method: str
     power: float
-    relative_mde: float | None  # None when the baseline is 0
+    relative_mde: float | None
     absolute_mde: float
     n_per_variant: int
     n_by_variant: list[int]
@@ -69,17 +60,15 @@ def _fixed_power_conversion(
     variance_factor: float = 1.0,
     pooled: bool = True,
 ) -> float:
-    """Power of the two-sided two-proportion z-test (both rejection tails).
-
-    ``pooled=False`` is the Wald test with unpooled variances that CUPED analysis runs on
-    residual arm moments, and the ratio metric on a cluster-randomized test.
+    """Power of the two-sided two-proportion z-test (both rejection tails); ``pooled=False`` is the
+    Wald test with unpooled variances.
     """
     if not pooled:
         se = math.sqrt((p1 * (1 - p1) / n_c + p2 * (1 - p2) / n_t) * variance_factor)
         crit = _z(1 - alpha_adj / 2) * se
         delta = abs(p2 - p1)
         return _ND.cdf((delta - crit) / se) + _ND.cdf((-delta - crit) / se)
-    if n_c == n_t:  # equal arms: keep the pre-split expression so results are bit-identical
+    if n_c == n_t:
         p_bar = 0.5 * (p1 + p2)
         if variance_factor == 1.0:
             null_term = _z(1 - alpha_adj / 2) * math.sqrt(2 * p_bar * (1 - p_bar))
@@ -99,7 +88,7 @@ def _fixed_power_conversion(
 
 def _fixed_power_means(n_c: int, n_t: int, delta: float, sd: float, alpha_adj: float) -> float:
     """Power of the two-sided two-sample z-test for means with equal arm variances."""
-    if n_c == n_t:  # equal arms: keep the pre-split expression so results are bit-identical
+    if n_c == n_t:
         shift = abs(delta) * math.sqrt(n_c / (2.0 * sd * sd))
     else:
         shift = abs(delta) / (sd * math.sqrt(1.0 / n_c + 1.0 / n_t))
@@ -115,7 +104,6 @@ def _largest_lift_below_one(baseline_rate: float) -> float:
 
 
 def _float_bits(x: float) -> int:
-    """The bit pattern of a non-negative float, which orders like the float."""
     return struct.unpack("<q", struct.pack("<d", x))[0]
 
 
@@ -206,7 +194,6 @@ def power_analysis(
     if sequential_tau is not None:
         validate_sequential_tau(sequential_tau)
 
-    # At a zero ARPU baseline no relative lift exists, so the MDE is solved as a difference.
     absolute = absolute_mde is not None or (
         power is not None and metric == "arpu" and baseline_mean == 0
     )
@@ -238,7 +225,6 @@ def power_analysis(
                         p2,
                         alpha_adj,
                         variance_factor=vf,
-                        # CUPED and the clustered ratio metric both run an unpooled test.
                         pooled=not scaled,
                     )
                     for n_t in treatment_ns
@@ -274,18 +260,15 @@ def power_analysis(
         def tau_at(mde: float) -> float:
             if sequential_tau is not None:
                 return sequential_tau
-            # The analysis default at the planned means, so the plan is for the test that runs.
             mu1, mu2, _, _ = arpu_effect(mde)
             return default_sequential_tau("arpu", mu1, mu2)
 
         def effect(mde: float) -> tuple[float, float]:
             _, _, delta, sd = arpu_effect(mde)
             sd_eff = sd * math.sqrt(vf) if scaled else sd
-            # In units of sd_eff the power is unit-free, and sd_eff**2 cannot under- or
-            # overflow (#160: a mean of 1e160 used to give power NaN).
+            # In units of sd_eff the power is unit-free, and sd_eff**2 cannot under- or overflow.
             z_delta = delta / sd_eff
             if method == "fixed":
-                # analyze runs Welch's t on means; a clustered test is a ratio metric (z).
                 achieved = min(
                     _fixed_power_means(n_c, n_t, z_delta, 1.0, alpha_adj)
                     if cluster_design is not None
@@ -302,20 +285,15 @@ def power_analysis(
             return achieved, delta
 
         if baseline_mean == 0:
-            # A difference up to 1e6 sd, as a lift up to +1e6x elsewhere.
             sd = _arpu_sd(baseline_mean, baseline_sd, baseline_cv)
             max_mde = min(1e6 * sd, sys.float_info.max * (1 - 1e-12))
         else:
-            # Search no further than a planned mean the float range holds (a 1e303 baseline
-            # cannot grow by +1e6x).
             max_mde = min(1e6, sys.float_info.max / abs(baseline_mean) * (1 - 1e-12) - 1)
 
     unchecked_effect = effect
 
     def checked(achieved: float) -> float:
         if not math.isfinite(achieved):
-            # A NaN power compares False with everything, so the MDE bisection used to run to
-            # max_mde and report it as the answer.
             raise ValueError(
                 "Power is not computable for these inputs; check that the baseline values "
                 "and lift are on a sensible scale."
@@ -352,27 +330,24 @@ def power_analysis(
                 f"No {up_to} reaches power {power:.0%} with {size_desc}; increase the sample size."
             )
 
-        # Power rises with the lift, so bisect for the smallest float that reaches it.
-        # Non-negative doubles sort like their bit patterns, so halving the gap between
-        # patterns ends on two adjacent floats in at most 64 steps at any scale; halving the
-        # value from max_mde gave up near 1e6 / 2**200 and overstated a tiny-SD MDE (#524).
+        # Non-negative doubles sort like their bit patterns, so bisecting on the patterns ends on
+        # two adjacent floats in at most 64 steps at any scale.
         def reaches_power(mde: float) -> bool | None:
             """Whether ``mde`` reaches the target, or None for a lift too small to plan."""
             try:
                 achieved, _ = unchecked_effect(mde)
-            except ValueError:  # the rate or mean does not move in floating point
+            except ValueError:
                 return None
             return checked(achieved) >= power
 
         lo, hi = 0, _float_bits(max_mde)
-        lo_plannable = True  # a zero lift has power alpha, below the target
+        lo_plannable = True
         while hi - lo > 1:
             mid = (lo + hi) // 2
             reached = reaches_power(_bits_float(mid))
             if reached:
                 hi = mid
             else:
-                # Too-small lifts form an interval at 0, so they sit below hi like misses do.
                 lo, lo_plannable = mid, reached is not None
         if not lo_plannable:
             raise ValueError(
@@ -398,7 +373,6 @@ def power_analysis(
         assumptions["baseline_rate"] = baseline
     else:
         assumptions["baseline_mean"] = baseline
-        # At the solved lift: re-deriving it at +100% overflowed a mean near the float max.
         assumptions["baseline_sd"] = arpu_effect(mde)[3]
     if method == "sequential":
         assumptions["sequential_tau"] = tau_at(mde)

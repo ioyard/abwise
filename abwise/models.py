@@ -24,14 +24,10 @@ class VariantInput:
     covariate_sums: list[float] | None = None
     covariate_gram: list[list[float]] | None = None
     outcome_covariate_sums: list[float] | None = None
-    # Row-level observations for a quantile metric, one per randomization unit.
     values: list[float] | None = None
-    # Centred sum of squared revenue, set only from raw rows (``RowArpuMomentsPayload``), never
-    # from JSON: ``revenue_sum_squares`` cannot resolve it when values sit far from zero.
+    # Centred sum of squares from raw rows only, never from JSON.
     revenue_centred_ss: float | None = None
-    # Centred ratio sums ``(s_yy, s_xx, s_xy)`` of numerator and denominator, set only from raw
-    # rows (``RowRatioMomentsPayload``), never from JSON: the raw sums cannot resolve them when
-    # values sit far from zero (issue #402).
+    # Centred ``(s_yy, s_xx, s_xy)`` of numerator and denominator, from raw rows only.
     ratio_centred_sums: tuple[float, float, float] | None = None
 
 
@@ -44,20 +40,13 @@ class GuardrailInput:
     max_relative_change: float = 0.0
     metric: str | None = None
     variants: list[VariantInput] | None = None
-    # mSPRT mixing scale for this statistical guardrail, in its metric's unit; None means the
-    # default for its own data. Never the primary metric's sequential_tau.
     sequential_tau: float | None = None
-    # Statistical guardrails only: "harm" (the default when None) fails on a proven
-    # regression; "non_inferiority" passes only when the data rule one out (issue #172).
     test: str | None = None
-    # Quantile level in (0, 1) when metric is 'quantile' (0.95 for a p95).
     quantile: float | None = None
 
 
-DIRECTIONS = ("increase", "decrease")  # of the primary metric
+DIRECTIONS = ("increase", "decrease")
 GUARDRAIL_TESTS = ("harm", "non_inferiority")
-# Starts the part of a recommendation's rationale that says an inconclusive non-inferiority
-# guardrail held the ship decision (issue #172); the report looks for it.
 GUARDRAIL_HOLD_NOTE = "Not shipped: the non-inferiority guardrail(s)"
 
 
@@ -66,9 +55,7 @@ class SecondaryMetricInput:
     name: str
     metric: str
     variants: list[VariantInput]
-    # As GuardrailInput.sequential_tau.
     sequential_tau: float | None = None
-    # As GuardrailInput.quantile.
     quantile: float | None = None
 
 
@@ -76,7 +63,6 @@ DEFAULT_MAX_EXPECTED_LOSS = 0.001
 DEFAULT_MAX_RELATIVE_EXPECTED_LOSS = 0.01
 
 
-# The decision_policy fields only Bayesian recommendations read.
 BAYESIAN_POLICY_KEYS = (
     "bayes_prob_beats_control",
     "max_expected_loss",
@@ -86,13 +72,7 @@ BAYESIAN_POLICY_KEYS = (
 
 @dataclass
 class DecisionThresholds:
-    """Bayesian ship thresholds.
-
-    Expected loss is capped either absolutely (``max_expected_loss``, in metric units) or
-    relative to ``|control value|`` (``max_relative_expected_loss``), never both. With
-    neither set, ``conversion_rate`` uses the absolute default (``0.001``) and ``arpu`` /
-    ``ratio`` use the relative default (``0.01``, i.e. 1% of ``|control value|``).
-    """
+    """Bayesian ship thresholds; at most one of the two expected-loss caps is set."""
 
     bayes_prob_beats_control: float = 0.95
     max_expected_loss: float | None = None
@@ -104,7 +84,6 @@ class DecisionPolicy:
     enabled: bool = False
     thresholds: DecisionThresholds | None = None
     source: str = "none"
-    # Strata where a significant regression excludes the treatment from shipping.
     must_not_break_strata: tuple[str, ...] = ()
 
 
@@ -136,11 +115,7 @@ class StratumInput:
 
 @dataclass(frozen=True)
 class CrossFitCupedPayload:
-    """Internal carrier for row-level K-fold cross-fitted CUPED moments.
-
-    Instantiated only by row-level connectors, never by JSON deserialization, so
-    untrusted JSON input cannot inject arbitrary adjusted arm moments.
-    """
+    """Cross-fitted CUPED moments. Set by row-level connectors only, never from JSON."""
 
     folds: int
     seed: int
@@ -150,12 +125,10 @@ class CrossFitCupedPayload:
 
 @dataclass(frozen=True)
 class RowCupedMomentsPayload:
-    """Internal carrier for centred CUPED moments computed from raw rows.
+    """Centred CUPED moments of raw rows. Set by row-level connectors only, never from JSON.
 
-    Instantiated only by row-level connectors, never by JSON deserialization, so
-    untrusted JSON input cannot override the moments its aggregates imply. The covariate
-    origin is shared by all arms; each arm holds ``n``, ``s_yy``, ``x_offset`` (its covariate
-    mean minus the origin), ``s_xx`` and ``s_xy``.
+    Each arm holds ``n``, ``s_yy``, ``x_offset`` (covariate mean minus the shared origin), ``s_xx``
+    and ``s_xy``.
     """
 
     covariate_origin: list[float]
@@ -164,11 +137,7 @@ class RowCupedMomentsPayload:
 
 @dataclass(frozen=True)
 class RowArpuMomentsPayload:
-    """Internal carrier for each arm's centred sum of squared revenue, computed from raw rows.
-
-    Instantiated only by row-level connectors, never by JSON deserialization. ``arms`` maps a
-    variant name to its centred sum of squares; ``strata`` maps a stratum name to the same.
-    """
+    """Each arm's centred sum of squared revenue. Set by row-level connectors only, never from JSON."""
 
     arms: dict[str, float]
     strata: dict[str, dict[str, float]]
@@ -176,12 +145,7 @@ class RowArpuMomentsPayload:
 
 @dataclass(frozen=True)
 class RowRatioMomentsPayload:
-    """Internal carrier for each arm's centred ratio sums, computed from raw rows.
-
-    Instantiated only by row-level connectors, never by JSON deserialization. ``arms`` maps a
-    variant name to its ``(s_yy, s_xx, s_xy)`` centred sums of squares and cross products of
-    numerator and denominator; ``strata`` maps a stratum name to the same.
-    """
+    """Each arm's centred ``(s_yy, s_xx, s_xy)``. Set by row-level connectors only, never from JSON."""
 
     arms: dict[str, tuple[float, float, float]]
     strata: dict[str, dict[str, tuple[float, float, float]]]
@@ -189,15 +153,10 @@ class RowRatioMomentsPayload:
 
 @dataclass(frozen=True)
 class RowWinsorization:
-    """Internal carrier for the ``--winsorize`` capping a row-level connector applied.
-
-    Instantiated only by row-level connectors, never by JSON deserialization, so a ``--state``
-    file records the capping that happened, not an ``input_interpretation`` the input claims.
-    """
+    """The ``--winsorize`` capping applied. Set by row-level connectors only, never from JSON."""
 
     quantile: float
     covariates: bool
-    # The outcome cap a state file may keep for later looks, or None (connectors._cap_to_keep).
     cap: float | None
 
 
@@ -211,17 +170,13 @@ class AnalysisInput:
     method: str
     variants: list[VariantInput]
     primary_metric: str = "conversion_rate"
-    # "decrease" when a lower primary metric is better (issue #618); never inferred.
     primary_direction: str = "increase"
     alpha: float = 0.05
     sequential_tau: float | None = None
-    # Quantile level in (0, 1) when primary_metric is 'quantile'.
     quantile: float | None = None
-    # None means the method's default: bonferroni for sequential/fixed, none for bayesian.
     correction: str | None = None
     guardrails: list[GuardrailInput] = field(default_factory=list)
     secondary_metrics: list[SecondaryMetricInput] = field(default_factory=list)
-    # None means 'per_metric': each secondary metric is its own family under `correction`.
     secondary_correction: str | None = None
     decision_policy: DecisionPolicy = field(default_factory=DecisionPolicy)
     random_seed: int = 7
@@ -232,17 +187,13 @@ class AnalysisInput:
     priors: BayesianPriors | None = None
     rope: tuple[float, float] | None = None
     relative_rope: tuple[float, float] | None = None
-    # Relative non-inferiority margin, a fraction of the control (fixed and sequential only, issue #372).
     non_inferiority_margin: float | None = None
-    # Visitors across all arms the single read was planned for (fixed and bayesian only).
     planned_n_total: int | None = None
     strata: list[StratumInput] = field(default_factory=list)
     covariate_names: list[str] | None = None
     cross_fit_cuped: CrossFitCupedPayload | None = None
     winsorization: RowWinsorization | None = None
     cuped_row_moments: RowCupedMomentsPayload | None = None
-    # Treatments switched off mid-test (--state only, issue #627). ``engine.analyze`` adds the
-    # ones the state file records, so from there on it lists them all.
     stopped_arms: list[str] = field(default_factory=list)
 
     @property
@@ -261,36 +212,23 @@ class AnalysisSettings:
     alpha: float
     multiple_comparisons: dict[str, Any]
     sequential_tau: float | None
-    # None when the method does no posterior sampling (and, for the seed, no bootstrap).
     samples: int | None
     random_seed: int | None
     priors: dict[str, Any]
     decision_policy: dict[str, Any]
     input_interpretation: dict[str, Any]
     input_hash: str
-    # The abwise release that computed this result; never part of input_hash.
     abwise_version: str
-    # The look's place in a --state history (sequential only); None without --state.
     sequential_state: dict[str, Any] | None = None
-    # The look's boundary and place in a group-sequential --state history; None otherwise.
     group_sequential: dict[str, Any] | None = None
-    # Absolute path of the pyproject.toml whose [tool.abwise] was applied; set by the CLI.
     config_source: str | None = None
-    # Caller-supplied identifier for this look (from JSON look_id or --look-id).
     look_id: str | None = None
-    # Whether this run repeated a look of its --state file, so nothing was recorded.
     replayed_look: bool = False
-    # UTC ISO-8601 timestamp (YYYY-MM-DDTHH:MM:SSZ) set by the CLI; None in pure-Python analyze().
     run_at: str | None = None
-    # Configured Region of Practical Equivalence [low, high] on absolute lift.
     rope: list[float] | None = None
-    # Configured Region of Practical Equivalence [low, high] on relative lift.
     relative_rope: list[float] | None = None
-    # The non-inferiority test (fixed and sequential): margin, scale and one-sided level; None unset.
     non_inferiority: dict[str, Any] | None = None
-    # The planned total visitors behind before_/past_planned_sample; None unset.
     planned_n_total: int | None = None
-    # Which way the primary metric improves: "increase" or "decrease".
     primary_direction: str = "increase"
 
 
@@ -301,9 +239,7 @@ class RatioComponentLift:
     control_mean: float
     treatment_mean: float
     absolute_lift: float
-    # None when the control mean is 0 (or within summation rounding of 0).
     relative_lift: float | None
-    # Unpooled standard error of absolute_lift: sqrt(s_c^2 / n_c + s_t^2 / n_t).
     standard_error: float
 
 
@@ -311,7 +247,7 @@ class RatioComponentLift:
 class RatioDenominatorLift(RatioComponentLift):
     """The denominator side, with each arm's Kish effective number of rows (clusters)."""
 
-    # (sum d)^2 / sum d^2 over the arm's row denominators d; few_clusters below 20.
+    # Kish: (sum d)^2 / sum d^2 over the arm's row denominators d.
     control_effective_clusters: float
     treatment_effective_clusters: float
 
@@ -324,15 +260,10 @@ class RatioComponents:
 
 @dataclass
 class NonInferiorityResult:
-    """A treatment's non-inferiority verdict against a relative margin (issue #372).
+    """A treatment's non-inferiority verdict against a relative margin.
 
-    ``non_inferior`` is True when ``deciding_bound`` (the comparison's ``relative_ci_low``, at
-    1 - alpha_per_comparison, so a one-sided test at half that) lies above ``-margin``, or, when
-    a lower metric is better, its ``relative_ci_high`` lies below ``margin``; None,
-    with ``null_reason``, when there is no finite bound to decide on.
-
-    With a sequential ``--state`` history, ``non_inferior_look`` is the look the verdict was
-    first shown at, if it stands, and ``deciding_bound`` is that look's bound.
+    True when ``relative_ci_low`` is above ``-margin`` (or ``relative_ci_high`` below ``margin``
+    when lower is better), one-sided at half of ``alpha_per_comparison``. None without a bound.
     """
 
     margin: float
@@ -350,10 +281,7 @@ class ComparisonResult:
     control_rate: float
     treatment_rate: float
     absolute_lift: float
-    # None when the control is 0: a change relative to 0 is undefined.
     relative_lift: float | None
-    # The test behind p_value, such as "pooled_z" (named in schemas.COMPARISON_TESTS); None
-    # exactly when p_value is, so always for Bayesian.
     test: str | None = None
     p_value: float | None = None
     raw_p_value: float | None = None
@@ -367,27 +295,18 @@ class ComparisonResult:
     probability_in_rope: float | None = None
     probability_above_rope: float | None = None
     probability_below_rope: float | None = None
-    # Interval relation to the configured ROPE (absolute or relative), or None when unset:
-    # "above_rope", "below_rope", "equivalent", "futile", "inconclusive", or "undefined".
     rope_status: str | None = None
-    # Primary fixed and sequential comparisons with a non_inferiority_margin only; None otherwise.
     non_inferiority: NonInferiorityResult | None = None
     probability_best: float | None = None
     multi_arm_expected_loss: float | None = None
     ci_low: float | None = None
     ci_high: float | None = None
-    # Level of both intervals (0.975); None exactly when ci_low and ci_high are.
     ci_level: float | None = None
     relative_ci_low: float | None = None
     relative_ci_high: float | None = None
-    # The mSPRT mixing scale this comparison used (given or default); None unless sequential.
     sequential_tau: float | None = None
-    # Ratio metrics only: which side of the ratio moved (per-unit means of each side).
     ratio_components: RatioComponents | None = None
-    # The quantile level compared (0.95 for a p95); None unless metric is 'quantile'.
     quantile: float | None = None
-    # Why the test fields are null when the comparison is not tested (issue #243); as
-    # InteractionContrast.null_reason.
     null_reason: str | None = None
 
 
@@ -396,7 +315,6 @@ class BayesianArmSummary:
     variant: str
     is_control: bool
     probability_best: float
-    # None when an arm's posterior mean has no expected value, so the loss diverges (#549).
     multi_arm_expected_loss: float | None
 
 
@@ -406,18 +324,15 @@ class GuardrailResult:
     direction: str
     control: float
     treatment: float
-    relative_change: float | None  # None when the control is 0
+    relative_change: float | None
     max_relative_change: float
     passed: bool
     reason: str
     variant: str | None = None
     mode: str = "threshold"
     comparison: ComparisonResult | None = None
-    # Statistical guardrails only: the test that set ``passed`` and what the data showed,
-    # "regressed", "non_inferior" or "inconclusive" (issue #172).
     test: str | None = None
     outcome: str | None = None
-    # Statistical guardrails only: decision.metric_diagnostics of this variant and the control.
     diagnostics: list[str] | None = None
 
 
@@ -427,23 +342,12 @@ class SecondaryMetricResult:
     metric: str
     comparisons: list[ComparisonResult]
     bayesian_arms: list[BayesianArmSummary] | None = None
-    # decision.metric_diagnostics over every arm.
     diagnostics: list[str] = field(default_factory=list)
 
 
 @dataclass
 class DecisionEvidence:
-    """The statistic a recommendation was decided on, labelled with what kind of number it is.
-
-    ``kind`` is ``probability_beats_control`` (a Bayesian posterior probability),
-    ``p_value`` (fixed-horizon, adjusted), ``always_valid_p_value`` (sequential, adjusted),
-    ``repeated_p_value`` (group-sequential, adjusted), ``srm_p_value`` (the SRM check's
-    p-value, from the test ``srm.test`` names), ``relative_ci_low`` or, when a lower metric is better,
-    ``relative_ci_high`` (the deciding bound of a non-inferiority decision, not a
-    probability), or ``rule`` (a read below the planned sample, or a failed guardrail, unit
-    check or balance check, decided the action, not one statistic; ``value`` is ``None``). A p-value is never the probability that
-    the effect is real.
-    """
+    """The statistic a recommendation was decided on; ``kind`` names what the number is."""
 
     kind: str
     value: float | None
@@ -462,9 +366,7 @@ class Recommendation:
 class SrmResult:
     passed: bool
     p_value: float
-    # The test behind p_value: "chi_square", "exact_binomial" or "monte_carlo".
     test: str
-    # The arm behind each count; None only from ``abwise srm`` given counts without names.
     variants: list[str] | None
     observed: list[int]
     expected: list[float]
@@ -500,7 +402,6 @@ class InteractionContrast:
     probability_positive: float | None = None
     ci_low: float | None = None
     ci_high: float | None = None
-    # As ComparisonResult.ci_level.
     ci_level: float | None = None
     sequential_tau: float | None = None
     null_reason: str | None = None
@@ -516,8 +417,6 @@ class InteractionResult:
     omnibus_p_value: float | None = None
     omnibus_significant: bool | None = None
     contrasts: list[InteractionContrast] = field(default_factory=list)
-    # Strata the fixed-mode omnibus Q leaves out because their effect variance is zero or
-    # not estimable, the rule InteractionContrast.null_reason uses.
     omnibus_excluded_strata: list[str] = field(default_factory=list)
     null_reason: str | None = None
 
@@ -558,9 +457,7 @@ class AnalysisResult:
     risk_flags: list[str] = field(default_factory=list)
     aa_check: dict[str, Any] | None = None
     stratified: StratifiedResult | None = None
-    # Both are set, and in the JSON, only once --stopped-arm has switched an arm off.
     stopped_arms: list[dict[str, Any]] | None = None
-    # None when no user was gained since the stop.
     srm_since_stop: SrmResult | None = None
 
     @property

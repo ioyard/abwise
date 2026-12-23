@@ -67,11 +67,6 @@ from .table import (
 def _group_rows(
     codes: np.ndarray, keep: np.ndarray, n_variants: int
 ) -> tuple[np.ndarray, list[np.ndarray]]:
-    """Group the rows where ``keep`` is true by variant code, keeping file order in each group.
-
-    Returns the kept row indices and, per variant, positions into them, so
-    ``values[positions]`` picks one variant's cells from ``column.finite_floats(kept_rows)``.
-    """
     kept_rows = np.flatnonzero(keep)
     kept_codes = codes[kept_rows]
     ordered = np.argsort(kept_codes, kind="stable")
@@ -86,13 +81,6 @@ def _skip_blank_outcomes(
     outcome_cols: Sequence[str],
     interpretation: dict[str, Any],
 ) -> np.ndarray:
-    """The rows to analyze: named rows with no blank cell in ``outcome_cols``.
-
-    A blank outcome is unmeasured, not 0, so its row is skipped on every metric. When any is,
-    ``interpretation["blank_outcomes"]`` gets the count per variant, and when at least two
-    arms exist ``interpretation["blank_outcome_check"]`` records the 2xK chi-square test of
-    equal blank rates across arms at ``SRM_THRESHOLD`` (p < 0.001).
-    """
     named = codes < len(names)
     blank = named & table.blank_rows(outcome_cols)
     if blank.any():
@@ -135,11 +123,6 @@ def _raise_first_invalid(
     covariates: Collection[str] = (),
     allow_blank_covariates: bool = False,
 ) -> NoReturn:
-    """Raise the error of the first bad cell, checking rows one at a time in variant order.
-
-    The column-wide conversions only say that some cell is bad; this reproduces the exact
-    message and precedence of checking each row's ``fields`` in turn.
-    """
     for name, rows in zip(names, rows_by_variant, strict=True):
         for row in rows.tolist():
             for field in fields:
@@ -169,7 +152,7 @@ def read_csv_text(
     _reject_non_csv(cleaned)
     try:
         data = cleaned.encode("utf-8")
-    except UnicodeEncodeError:  # lone surrogates
+    except UnicodeEncodeError:
         data = None
     roles = None if mapping is None else mapping.roles
     rows = None if data is None else read_plain_csv(data, roles, variants=variants)
@@ -185,18 +168,7 @@ def read_table(
     *,
     variants: bool = False,
 ) -> Sequence[dict[str, Any]]:
-    """Read a CSV or XLSX table.
-
-    Rows with no data are dropped. With ``variants`` (implied by a ``mapping``), the first
-    column names each row's variant, and a row with data but no name is an error that names
-    the row, numbered as in a spreadsheet: one table per sheet, header first.
-
-    Every CSV row must have one cell per header, so a stray comma cannot drop or shift a
-    cell. Without a ``mapping``, columns are read by position and a repeated header is an
-    error. With a ``mapping``, the table holds only the mapped columns, in role order, keyed
-    by header and tagged with their roles; the headers are found on the raw header row, so a
-    repeated mapped one is an error rather than a silent pick.
-    """
+    """Read a CSV or XLSX table, by position or, with a ``mapping``, only the mapped columns."""
     p = Path(path)
     suffix = p.suffix.lower()
     roles = None if mapping is None else mapping.roles
@@ -204,7 +176,7 @@ def read_table(
 
     if suffix == ".csv":
         data = p.read_bytes()
-        text = decode_utf8(data)  # read_plain_csv needs valid UTF-8
+        text = decode_utf8(data)
         _reject_non_csv(text)
         rows = read_plain_csv(data.removeprefix(b"\xef\xbb\xbf"), roles, variants=variants)
         if rows is not None:
@@ -233,7 +205,6 @@ def read_table(
             key: Factor.from_values([row[i] if i < len(row) else None for row in body], typed=True)
             for key, i in index.items()
         }
-        # Sheet rows are read from row 1, empty rows included, so body row i is sheet row i + 2.
         return drop_blank_rows(
             Table(columns, len(body), roles), variants=variants, hint=_MERGED_NAME_HINT
         )
@@ -245,11 +216,6 @@ _DELIMITERS = {";": "semicolons", "\t": "tabs", "|": "pipes"}
 
 
 def _reject_non_csv(text: str) -> None:
-    """Reject text that is not a comma-separated table: JSON, or another delimiter.
-
-    Read as CSV, JSON becomes a header with no rows, and a semicolon- or tab-delimited
-    table becomes one column, so the errors that follow blame the table's size or layout.
-    """
     if text.lstrip().startswith(("{", "[")):
         try:
             json.loads(text)
@@ -279,15 +245,8 @@ def _first_record(text: str, delimiter: str) -> list[str]:
 
 
 def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any, ...]]]:
-    """The title and every row of one sheet of an .xlsx/.xlsm workbook, empty rows included.
-
-    A path that cannot be opened raises ``OSError``, as for CSV. A file that opens but cannot
-    be parsed as a workbook raises ``ValueError``.
-    """
     from openpyxl import load_workbook
 
-    # Opened here so that an OSError from openpyxl can only be about the file's contents, and
-    # so that the handle is closed even when the workbook fails to load.
     with open(path, "rb") as f:
         with _workbook_errors(path):
             wb = load_workbook(filename=f, read_only=True, data_only=True)
@@ -298,7 +257,6 @@ def _read_sheet_rows(path: str, sheet: str | None) -> tuple[str, list[tuple[Any,
                 )
             # Read-only sheets are parsed as they are iterated, so damage can surface here.
             with _workbook_errors(path):
-                # Not wb.active: which tab is active depends on who saved the file last.
                 sheets = (
                     [wb[sheet]] if sheet is not None else list(filter(_has_data, wb.worksheets))
                 )
@@ -357,11 +315,6 @@ _MERGED_NAME_HINT = (
 
 
 def _check_header_row(rows: list[tuple[Any, ...]], *, positional: bool) -> None:
-    """Reject a sheet whose headers are not all on row 1, before columns are matched up.
-
-    Without ``--columns`` (``positional``), a column with data but no header would be dropped
-    and the columns after it read in the wrong roles.
-    """
     first = next((r for r, row in enumerate(rows) if not all(map(is_blank, row))), 0)
     if first > 0:
         raise ValueError(
@@ -390,21 +343,18 @@ def _check_header_row(rows: list[tuple[Any, ...]], *, positional: bool) -> None:
 
 
 def _has_data(ws: Any) -> bool:
-    """Whether any cell is non-blank, as row dropping judges it; stops at the first such row."""
     return any(not all(map(is_blank, row)) for row in ws.iter_rows(values_only=True))
 
 
 @contextmanager
 def _workbook_errors(path: str) -> Iterator[None]:
-    """Turn whatever openpyxl raises on a bad workbook into one ``ValueError``."""
     try:
         yield
     except MemoryError:
         raise
     except Exception as exc:
-        # openpyxl has no error type of its own for a damaged file: BadZipFile, KeyError (a
-        # missing archive member), OSError (no workbook part), zlib.error, EOFError, XML
-        # ParseError, TypeError and others all escape it.
+        # openpyxl has no error type of its own for a damaged file: BadZipFile, KeyError, OSError,
+        # zlib.error, EOFError, XML ParseError and TypeError all escape it.
         not_workbook = _not_a_workbook(path)
         if not_workbook:
             raise ValueError(not_workbook) from exc
@@ -418,7 +368,6 @@ _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
 def _not_a_workbook(path: str) -> str | None:
-    """Why the file at ``path`` cannot be an .xlsx workbook at all, or None if it might be one."""
     import zipfile
 
     try:
@@ -445,7 +394,7 @@ def _not_a_workbook(path: str) -> str | None:
     try:
         head.decode("utf-8")
     except UnicodeDecodeError as err:
-        if err.start < len(head) - 3:  # not just a character cut off at the end of the sample
+        if err.start < len(head) - 3:
             return (
                 "This file is not an Excel workbook (an .xlsx file is a zip archive). Save it "
                 "from Excel as .xlsx, or export the sheet as CSV."
@@ -463,19 +412,12 @@ def _is_preamble(header: list[str]) -> bool:
 def _read_csv_lines(
     lines: Iterable[str], roles: dict[str, str] | None = None, *, variants: bool = False
 ) -> Sequence[dict[str, Any]]:
-    """Read CSV lines, every column by position or, with ``roles``, only the mapped ones.
-
-    Every row needs one cell per header, so a stray comma cannot drop or shift a cell, and
-    without ``roles`` a repeated header is an error, so two columns cannot share one key.
-    A repeated blank header is left out, and is an error if its column holds data.
-    Blank lines are skipped but still count when an error numbers a row.
-    """
     try:
         reader = csv.reader(lines)
         header = next(reader, None)
         if header is None:
             return []
-        spare: set[int] = set()  # later columns under a repeated blank header
+        spare: set[int] = set()
         if roles is None:
             reject_repeated_headers(header)
             first: dict[str, int] = {}
@@ -539,8 +481,6 @@ _POSITIONAL_HINT = (
 
 
 class _NotANumberCell(ValueError):
-    """A table cell that holds no number, in the column headed ``column``."""
-
     def __init__(self, column: str, value: Any, row: int | None) -> None:
         super().__init__(not_a_number(column, value, row))
         self.column = column
@@ -579,7 +519,6 @@ def _to_float_or_none(value: Any, field_name: str, row: int | None = None) -> fl
         return None
     number = parse_number(value)
     if number is None:
-        # A huge JSON integer is a number in the right column, so the layout hint would mislead.
         if type(value) is int:
             raise ValueError(not_a_number(field_name, value, row))
         raise _NotANumberCell(field_name, value, row)
@@ -593,15 +532,6 @@ def _find_control_column(
     exclude_cols: set[str | None] | None = None,
     ordered_cols: list[str] | None = None,
 ) -> str | None:
-    """Return the name of a boolean-valued column beyond the first skip_cols positional columns.
-
-    A boolean-valued column (true/false, yes/no or 1/0) whose header mentions "control" is
-    always the control column, so an all-false column is reported as "no control" instead of
-    being read as a metric. Without that header hint, the column must hold boolean words
-    (true/false, yes/no, y/n) with at least one true and one false value.
-    Columns are searched from the right so that numeric metric columns are not mistaken for it.
-    A table narrowed by ``--columns`` has exactly the control column it maps, if any.
-    """
     if table.roles is not None:
         return table.roles.get("is_control")
     if not table:
@@ -614,8 +544,6 @@ def _find_control_column(
             return col
     for col in candidates:
         column = table.columns[col]
-        # Without a header hint, only boolean words count: numeric 0/1 is too easily a real
-        # metric (e.g. a tiny revenue_sum_squares) to be silently reinterpreted.
         if not isinstance(column, Factor) or not column.is_boolean_words():
             continue
         values = column.distinct
@@ -627,7 +555,6 @@ def _find_control_column(
 
 
 def _parse_covariate_spec(covariate_column: Any) -> list[str]:
-    """Parse ``--covariate-column`` as one or more comma-separated column names or indices."""
     if isinstance(covariate_column, (list, tuple)):
         if not covariate_column:
             raise UsageOptionError("--covariate-column cannot be empty.")
@@ -652,13 +579,6 @@ def _resolve_covariate_columns(
     *,
     mapped_roles: dict[str, str] | None = None,
 ) -> list[str]:
-    """Resolve one or more ``--covariate-column`` specs (headers or 1-based indices).
-
-    Mapped ``--columns`` / ``[tool.abwise.columns]`` covariate headers are returned verbatim
-    without comma splitting. For positional specs, an exact header match in ``cols`` (raw or
-    stripped) takes precedence over comma-splitting so headers containing commas (e.g.
-    ``"spend, usd"``) continue to work.
-    """
     if mapped_roles is not None:
         mapped_covs = [
             hdr
@@ -726,7 +646,6 @@ def _resolve_covariate_columns(
 
 
 def _resolve_covariate_column(cols: list[str], covariate_column: Any) -> str:
-    """Resolve a single ``--covariate-column`` (header or 1-based index) for row-level input."""
     resolved = _resolve_covariate_columns(cols, covariate_column)
     if len(resolved) != 1:
         raise UsageOptionError(
@@ -741,7 +660,6 @@ def _resolve_stratum_column(
     *,
     mapped_roles: dict[str, str] | None = None,
 ) -> str:
-    """Resolve ``--stratum-column`` (header or 1-based index) for row-level or aggregated input."""
     if mapped_roles is not None and "stratum" in mapped_roles:
         return mapped_roles["stratum"]
     if len(cols) < 3:
@@ -797,7 +715,6 @@ def _reject_text_shifted_past_stratum(
 
 
 def _column_codes(table: Table, col_name: str) -> tuple[list[str], np.ndarray]:
-    """Distinct non-empty stripped labels of ``col_name`` in first-seen order, plus row codes."""
     if col_name == next(iter(table.columns)):
         return table.variant_codes()
     column = table.columns[col_name]
@@ -814,7 +731,6 @@ def _column_codes(table: Table, col_name: str) -> tuple[list[str], np.ndarray]:
 
 
 def _reject_blank_column_cells(table: Table, col_name: str, label: str) -> None:
-    """Raise if any non-blank row in ``table`` has an empty/blank cell in ``col_name``."""
     blank = table.columns[col_name].blank()
     if blank is None:
         return
@@ -859,8 +775,6 @@ def _reject_bad_control_column(
             "flag must hold true/false, yes/no or 1/0 values."
         )
     for col in cols[1 : 1 + value_positions]:
-        # Only flag-like headers (is_control, control, control_group, ...): a metric such as
-        # control_conversions may legitimately hold 0/1 values.
         if _CONTROL_FLAG_HEADER.match(str(col).strip()) and table.columns[col].is_binary():
             raise ValueError(
                 f"Column '{col}' looks like the control flag, but columns are read by position "
@@ -879,11 +793,6 @@ def _repeated_names(table: Table, variant_col: str | None = None) -> list[str]:
 
 
 def _reject_trimmed_label_clashes(table: Table, cols: Sequence[str | None]) -> None:
-    """Raise when distinct labels in ``cols`` differ only by surrounding whitespace.
-
-    Labels are trimmed, so ``'control'`` and ``'control '`` repeat one label; without this the
-    repeat is blamed on the table's layout.
-    """
     clashes: list[str] = []
     for col in cols:
         column = None if col is None else table.columns[col]
@@ -926,8 +835,6 @@ def _repeated_stratum_variant_pairs(
 
 
 def _numeric_names_hint(names: Sequence[str], variant_col: str) -> str:
-    """A lead-in for a layout error when every variant name is a number, as when the columns
-    are in another order, so the first column holds counts rather than names."""
     if not all(parse_number(name) is not None for name in names):
         return ""
     return (
@@ -944,13 +851,7 @@ def detect_input_shape(
 ) -> str:
     """Return 'row_level' or 'aggregated' for a positional table.
 
-    Repeated variant names (or repeated (stratum, variant) pairs when ``stratum_column`` is
-    set) mean row-level data, whose layout must be
-    ``name, outcome [, covariate] [, is_control]`` (or
-    ``name, numerator, denominator [, is_control]`` when ``primary_metric == 'ratio'``),
-    plus the stratum column when stratified.
-    A table with repeated keys and more columns than that is an aggregated table with
-    duplicate rows, which is rejected rather than misread.
+    Repeated variant names, or (stratum, variant) pairs, mean row-level data.
     """
     if not rows:
         raise ValueError("Input table is empty.")
@@ -1045,7 +946,6 @@ def detect_input_shape(
             + AGGREGATED_LAYOUT_HELP
         )
     hint = _numeric_names_hint(names, variant_col)
-    # Numeric names mean the columns are out of order, so a text column is not the stray one.
     stray = {} if hint else _stray_columns(table, data_cols[2:])
     if stray:
         named_variant = any(_suggested_role(col) == "variant" for col in stray)
@@ -1092,7 +992,6 @@ def _reject_misread_aggregated_export(table: Table, variant_col: str) -> None:
 
 
 def _stray_columns(table: Table, cols: Sequence[str]) -> dict[str, str]:
-    """Describe each of ``cols`` that has no header or holds text, so no value can be read."""
     order = list(table.columns)
     notes: dict[str, str] = {}
     for col in cols:
@@ -1107,11 +1006,7 @@ def _stray_columns(table: Table, cols: Sequence[str]) -> dict[str, str]:
 
 
 def default_control(names: Sequence[str]) -> str:
-    """The control when no is_control column says: the arm named 'control', else the first.
-
-    Taking the first row alone made the arm named "control" the treatment whenever an export
-    happened to list another arm first (sorted by time, say), flipping every lift's sign.
-    """
+    """The control when no is_control column says: the arm named 'control', else the first."""
     named = [name for name in names if name.strip().lower() == "control"]
     if len(named) > 1:
         raise ValueError(
@@ -1124,7 +1019,6 @@ def default_control(names: Sequence[str]) -> str:
 def _control_flags(
     table: Table, control_col: str | None, names: list[str], rows_by_variant: list[np.ndarray]
 ) -> dict[str, bool]:
-    """Whether each variant is the control: any true flag, else ``default_control``."""
     if not control_col:
         control = default_control(names)
         return {name: name == control for name in names}
@@ -1203,10 +1097,9 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
     ) -> dict[str, float]:
         num = num_all[positions]
         den = den_all[positions]
-        # Overflow to inf is silent here; validation reports it.
         with np.errstate(over="ignore", invalid="ignore"):
-            # The raw sums give the means and the checks; the variance comes from sums centred
-            # on each arm's mean, which a large offset cannot cancel away (issue #402).
+            # The variance comes from sums centred on each arm's mean, which a large offset cannot
+            # cancel.
             centred[name] = row_ratio_centred_sums(num, den, f"Ratio values in {name!r}")
             return {
                 "numerator_sum": float(np.sum(num)),
@@ -1250,7 +1143,7 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
                         **_ratio_sums(sel, strata_sums.setdefault(s_name, {}), v_name),
                     }
                 )
-            if s_variants:  # none when every outcome in the stratum is blank
+            if s_variants:
                 strata_payload.append({"name": s_name, "variants": s_variants})
 
     interpretation["_ratio_row_moments"] = RowRatioMomentsPayload(arm_sums, strata_sums)
@@ -1277,8 +1170,6 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
 def _populate_covariate_fields(
     variant_obj: dict[str, Any], y_arr: np.ndarray, x_mat: np.ndarray
 ) -> None:
-    """Attach single- or multi-covariate CUPED sufficient statistics to ``variant_obj``."""
-    # Sums that overflow are rejected by the engine's magnitude check.
     with np.errstate(over="ignore", invalid="ignore"):
         if x_mat.shape[1] == 1:
             x_arr = x_mat[:, 0]
@@ -1296,15 +1187,7 @@ def _populate_covariate_fields(
 def _winsorize_covariates(
     cov_mats: dict[str, np.ndarray], cov_cols: Sequence[str], quantile: float
 ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """Cap each covariate at its own pooled ``quantile`` (``--winsorize-covariates``).
-
-    Blank cells (NaN, under ``--cuped-missing indicator``) take no part in the cap and stay
-    blank, so the cap and counts describe observed values only and the fill comes after
-    (issue #406). A covariate holding only 0 and 1 is left as it is: it has no tail to cap. A cap that
-    would make a covariate constant is an error rather than a silent loss: CUPED gives a
-    constant covariate no weight, so its variance reduction would drop to 0. Returns the
-    capped matrices and each capped covariate's winsorization diagnostics.
-    """
+    """Cap each covariate at its own pooled ``quantile``. Blank cells stay NaN and take no part."""
     mats = {name: mat.copy() for name, mat in cov_mats.items()}
     diags: dict[str, Any] = {}
     for j, c in enumerate(cov_cols):
@@ -1324,21 +1207,17 @@ def _winsorize_covariates(
         diag.pop("quantile", None)
         diags[c] = diag
         for mat in mats.values():
-            mat[:, j] = np.minimum(mat[:, j], cap)  # NaN stays NaN
+            mat[:, j] = np.minimum(mat[:, j], cap)
     return mats, diags
 
 
 def _refuse_constant_outcome_cap(
     groups: dict[str, np.ndarray], quantile: float, cap: float
 ) -> None:
-    """Exit 1 when the ``--winsorize`` cap would leave every outcome equal (issue #620).
+    """Reject a ``--winsorize`` cap that would leave every outcome equal.
 
-    The pooled quantile counts every row, zeros included, so when fewer than ``1 - Q`` of the
-    rows are above the smallest value the cap is that value: every arm's mean becomes equal and
-    the comparison reads as a clean null whatever the arms did. With ``k`` rows at the smallest
-    value of ``n``, ``np.quantile``'s linear interpolation lifts the cap above it exactly when
-    ``Q > (k - 1) / (n - 1)``, so the message names the shortest decimal ``Q`` that does so,
-    checked on the data, and the ``Q`` that caps at the 99th percentile of the rows above the smallest value, ``1 - 0.01 * (n - k) / n``.
+    With ``k`` of ``n`` rows at the smallest value, ``np.quantile``'s linear interpolation lifts
+    the cap above it exactly when ``Q > (k - 1) / (n - 1)``.
     """
     pooled = np.concatenate(list(groups.values()))
     lo = float(pooled.min())
@@ -1362,19 +1241,12 @@ def _refuse_constant_outcome_cap(
 
 
 def _cap_to_keep(groups: dict[str, np.ndarray], cap: float) -> float | None:
-    """``cap`` if later ``--state`` looks may reuse it, or None when too few rows set it.
-
-    Below the smallest payment (the smallest value above 0 and above the minimum), the cap would
-    leave every payment equal at every later look, so the test would only see who paid. That is
-    also so when no row holds a payment yet, or when every outcome is equal.
-    """
     pooled = np.concatenate(list(groups.values()))
     payments = pooled[pooled > max(float(pooled.min()), 0.0)]
     return cap if payments.size and cap >= payments.min() else None
 
 
 def _winsorize_covariates_option(defaults: dict[str, Any]) -> bool:
-    """Whether ``--winsorize-covariates`` is set, rejecting non-boolean config values."""
     value = defaults.get("winsorize_covariates")
     if value is not None and not isinstance(value, bool):
         raise UsageOptionError(f"--winsorize-covariates must be true or false, got {value!r}.")
@@ -1384,10 +1256,6 @@ def _winsorize_covariates_option(defaults: dict[str, Any]) -> bool:
 def _covariate_floats(
     table: Table, cov_cols: Sequence[str], rows: np.ndarray, *, allow_blank: bool
 ) -> list[np.ndarray] | None:
-    """Each covariate's cells at ``rows`` as floats, or None if any cell is invalid.
-
-    With ``allow_blank``, a blank cell is NaN instead of invalid.
-    """
     out: list[np.ndarray] = []
     for c in cov_cols:
         column = table.columns[c]
@@ -1409,12 +1277,7 @@ def _covariate_floats(
 def _fill_blank_covariates(
     cov_mats: dict[str, np.ndarray], cov_cols: list[str]
 ) -> tuple[dict[str, np.ndarray], list[str], dict[str, Any]]:
-    """Fill blank covariate cells (NaN) with 0 and mark them (``--cuped-missing indicator``).
-
-    Each covariate with at least one blank gets a 0/1 ``<column>_missing`` covariate,
-    appended after the covariates; one with no blank gets none. Returns the matrices, the
-    covariate names, and the missing-value diagnostics.
-    """
+    """Fill blank covariate cells with 0 and add a 0/1 missing indicator (Zhao & Ding 2024)."""
     columns = {
         name: [mat[:, j].copy() for j in range(mat.shape[1])] for name, mat in cov_mats.items()
     }
@@ -1450,12 +1313,6 @@ def _fill_blank_covariates(
 def _covariates_equal_to_outcome(
     outcomes: dict[str, np.ndarray], cov_mats: dict[str, np.ndarray], cov_cols: list[str]
 ) -> list[str]:
-    """Covariates that hold the outcome's own value on every row where they are not blank.
-
-    Read from the raw cells, before capping or filling blanks can hide a copied outcome
-    column from the engine's explained-variance check (issue #156). A constant outcome
-    matches nothing: two equal constants are not a copy.
-    """
     if not cov_mats:
         return []
     y = np.concatenate([outcomes[name] for name in cov_mats])
@@ -1470,7 +1327,6 @@ def _covariates_equal_to_outcome(
 
 
 def _cuped_missing_indicator(defaults: dict[str, Any]) -> bool:
-    """Whether ``--cuped-missing indicator`` is set, rejecting values other than error/indicator."""
     cuped_missing = defaults.get("cuped_missing")
     if cuped_missing not in (None, "error", "indicator"):
         raise UsageOptionError(
@@ -1486,8 +1342,6 @@ def _attach_row_cuped(
     raw_seed: Any,
     cov_cols: list[str],
 ) -> None:
-    """Attach what only the raw rows can give: centred moments and any cross-fitting."""
-    # An arm with no usable rows has no moments; the engine rejects its zero visitors.
     if all(y.size for _, _, y, _ in arms_data):
         origin, moments = row_level_cuped_moments([(name, y, x) for name, _, y, x in arms_data])
         extra_interpretation["_cuped_row_moments"] = RowCupedMomentsPayload(origin, moments)
@@ -1616,8 +1470,6 @@ def _build_payload_from_row_level(
     named_rows, positions_by_variant = _group_rows(codes, named, len(names))
     rows_by_variant = [named_rows[positions] for positions in positions_by_variant]
 
-    # The data picks the metric only when none was requested: a requested arpu is a mean of the
-    # column even when every value is 0 or 1 (a count such as orders per user on an early look).
     is_binary = table.columns[outcome_col].is_binary()
     primary_metric = defaults.get("primary_metric") or ("conversion_rate" if is_binary else "arpu")
     is_conversion = primary_metric == "conversion_rate"
@@ -1720,7 +1572,7 @@ def _build_payload_from_row_level(
                             "conversions": int(y_arr.sum()),
                         }
                     )
-                if s_variants:  # none when every outcome in the stratum is blank
+                if s_variants:
                     strata_payload.append({"name": s_name, "variants": s_variants})
     else:
         fields = (outcome_col, *cov_cols)
@@ -1772,7 +1624,6 @@ def _build_payload_from_row_level(
         strata_ss: dict[str, dict[str, float]] = {}
         for name, arr in arrays.items():
             metric_fields: dict[str, Any] = (
-                # The quantile and its standard error need the values themselves.
                 {"values": arr.tolist()}
                 if primary_metric == "quantile"
                 else {
@@ -1842,7 +1693,7 @@ def _build_payload_from_row_level(
                             "revenue_sum_squares": float(np.sum(arr * arr)),
                         }
                     )
-                if s_variants:  # none when every outcome in the stratum is blank
+                if s_variants:
                     strata_payload.append({"name": s_name, "variants": s_variants})
         if arm_ss:
             extra_interpretation["_arpu_row_moments"] = RowArpuMomentsPayload(arm_ss, strata_ss)
@@ -1854,8 +1705,6 @@ def _build_payload_from_row_level(
                 method = defaults.get("method")
                 raw_alpha = defaults.get("alpha")
                 alpha = 0.05 if raw_alpha is None else float(raw_alpha)
-                # Match the comparison intervals: 1 - alpha_per_comparison, or the Bayesian
-                # credible level 1 - alpha (Bayesian mode applies no correction).
                 if method in {"fixed", "sequential", "group-sequential"}:
                     correction = defaults.get("correction") or "bonferroni"
                     alpha_boot = interval_alpha(alpha, len(treatment_names), correction)
@@ -1916,8 +1765,9 @@ def _repeated_rows_help(stratified: bool) -> str:
     return (
         "If these are per-day or per-segment rows, do not sum them. A user seen on two days "
         "would count twice. Re-query distinct users per variant over the whole test, "
-        f"cumulative up to this look (see docs/sql.md){stratum}. If the file holds several "
-        "experiments, filter it to one."
+        "cumulative up to this look "
+        f"(see https://github.com/ioyard/docs/blob/main/abwise/sql.md){stratum}. If the file "
+        "holds several experiments, filter it to one."
     )
 
 
@@ -1970,7 +1820,6 @@ def _pool_aggregated_strata_variants(
 
 
 def _reject_blank_revenue_cells(table: Table, revenue_cols: tuple[str, str]) -> None:
-    """Name the row of a blank revenue cell, or the column when it is blank in every row."""
     for field, col in zip(("revenue_sum", "revenue_sum_squares"), revenue_cols, strict=True):
         blank = table.blank_rows([col])
         if blank.all():
@@ -2242,24 +2091,15 @@ def _build_payload_from_aggregated(
 
 
 def _is_weight(value: Any) -> bool:
-    """Whether ``value`` is a weight validation accepts: a finite positive number."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
         return math.isfinite(value) and value > 0
-    except OverflowError:  # an int beyond float range
+    except OverflowError:
         return False
 
 
 def _control_first_split(split: Any, variants: list[dict[str, Any]]) -> Any:
-    """Positional ``split`` weights, read control first, in the order of ``variants``.
-
-    Row-level arms come in the order they first appear in the rows, which an export's sort
-    order decides, so positional weights are read in the order abwise reports the arms and
-    ``duration`` takes them: the control, then the treatments (issue #648). When the control
-    appears first the list is unchanged. A mapping, a wrong length, an invalid weight or no
-    single control is left as written, for validation to report.
-    """
     controls = [i for i, v in enumerate(variants) if v.get("is_control")]
     if (
         not isinstance(split, list)
@@ -2337,9 +2177,6 @@ def _build_final_payload(
     return payload
 
 
-# Named column mapping (``--columns role=header,...``). The roles are the positional layouts'
-# column names, listed in positional order: a mapped table is narrowed to its mapped columns
-# in this order and read by the positional builders, so every positional check still applies.
 _RATIO_SUM_ROLES = (
     "numerator_sum",
     "numerator_sum_squares",
@@ -2350,7 +2187,6 @@ _RATIO_SUM_ROLES = (
 _AGGREGATED_ROLES = ("visitors", "conversions", "revenue_sum", "revenue_sum_squares")
 _AGGREGATED_ROLES += _RATIO_SUM_ROLES
 _ROW_LEVEL_ROLES = ("outcome", "numerator", "denominator", "covariate")
-# ``unit`` comes last: it is read for data checks and dropped before the positional reader.
 COLUMN_ROLES = ("variant", *_AGGREGATED_ROLES, *_ROW_LEVEL_ROLES, "stratum", "is_control", "unit")
 
 _POSITIONAL_ROLE_ALIASES: dict[str, str] = {
@@ -2370,15 +2206,6 @@ def _normalize_role_header(header: str) -> str:
 def _check_positional_arpu_headers(
     variant_col: str, visitors_col: str, metric_cols: Sequence[str]
 ) -> None:
-    """Reject 4-column positional aggregated tables whose headers contradict the ARPU layout.
-
-    Without ``--columns``, a table with two metric columns is read by position as
-    ``variant, visitors, revenue_sum, revenue_sum_squares``. If a header names a recognized
-    column role belonging to a different slot (such as ``conversions`` in the ``revenue_sum``
-    position or swapped ``revenue_sum``/``revenue_sum_squares``), raise ``ValueError`` (exit 1)
-    and suggest ``--columns``. Matching headers and unrecognized/generic headers keep working
-    by position.
-    """
     expected_slots = (
         ("variant", variant_col),
         ("visitors", visitors_col),
@@ -2404,10 +2231,7 @@ def _check_positional_arpu_headers(
 def parse_column_mapping(
     value: Any, *, source: str = "--columns", valid_roles: Sequence[str] | None = None
 ) -> dict[str, str]:
-    """Parse a column mapping: ``'role=header,...'`` or a ``{role: header}`` table.
-
-    Roles and headers are stripped of surrounding whitespace. Errors name ``source``.
-    """
+    """Parse a column mapping: ``'role=header,...'`` or a ``{role: header}`` table."""
     if isinstance(value, str):
         text = value.strip()
         if not text:
@@ -2463,20 +2287,14 @@ class ColumnMapping:
     """A validated column mapping: roles in positional order, and the shape they describe."""
 
     roles: dict[str, str]
-    shape: str  # "aggregated" or "row_level"
+    shape: str
     primary_metric: str | None
 
 
 def resolve_column_mapping(
     defaults: dict[str, Any], *, source: str = "--columns"
 ) -> ColumnMapping | None:
-    """Validate ``defaults['columns']`` against the roles each input shape needs.
-
-    ``--covariate-column NAME`` (or comma-separated ``NAME1,NAME2``) maps CUPED covariate
-    columns and ``--stratum-column NAME`` is an alias for ``stratum=NAME``. Returns None
-    without a mapping. Raises ``UsageOptionError``: every problem here is with the mapping
-    itself. Errors parsing the mapping name ``source``.
-    """
+    """Validate ``defaults['columns']`` against the roles each input shape needs."""
     raw = defaults.get("columns")
     if raw is None:
         return None
@@ -2484,7 +2302,6 @@ def resolve_column_mapping(
     extra_cov_roles: dict[str, str] = {}
     covariate = defaults.get("covariate_column")
     if covariate is not None:
-        # Repeating the mapped covariate is not a list, even if its header holds a comma.
         mapped = roles.get("covariate")
         if mapped is not None and str(covariate).strip() == mapped:
             cov_headers = [mapped]
@@ -2638,14 +2455,6 @@ def resolve_column_mapping(
 
 
 def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
-    """Count rows repeating a (unit, variant) pair and units seen in more than one variant.
-
-    Row-level statistics assume one row per randomized unit in one arm. Raw exposure exports
-    break that silently (users logged twice, or exposed to both arms); the counts let
-    ``analyze`` flag it. Unit ids are stripped, so a fixed-width ``a `` is the unit ``a``.
-    Rows whose id is blank or NULL-like (``NULL``, ``None``, ``nan`` in any case) cannot be
-    checked and are counted in ``blank_units`` instead; rows without a variant are not counted.
-    """
     column = table.columns[unit_col]
     factor = (
         column if isinstance(column, Factor) else Factor.from_values(column.cells(), typed=False)
@@ -2746,11 +2555,7 @@ def build_payload_from_rows(
     *,
     tail_diagnostics: bool = True,
 ) -> dict[str, Any]:
-    """Build the analysis payload; a ``mapping`` needs ``rows`` read with it (see read_table).
-
-    ``tail_diagnostics=False`` skips the row-level ARPU tail diagnostics, so the analysis falls
-    back to the aggregated ones; ``--aa-resamples`` reads no tail diagnostic.
-    """
+    """Build the analysis payload; a ``mapping`` needs ``rows`` read with it (see read_table)."""
     primary_metric = (defaults or {}).get("primary_metric")
     if mapping is not None:
         payload = _build_payload_from_mapped(
@@ -2827,7 +2632,6 @@ def _columns_value(mapping: dict[str, str]) -> str:
 
 
 def _suggested_columns(headers: Sequence[str]) -> str | None:
-    """A ``--columns`` value mapping ``headers`` by name, if they name one whole layout."""
     mapping = _suggested_mapping(headers)
     return None if mapping is None else _columns_value(mapping)
 
@@ -2844,7 +2648,6 @@ def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:
 
 
 def _mapping_hint(headers: Sequence[str], lead: str = " Or map the columns by header:") -> str:
-    """The --columns mapping the header names, else the general positional hint."""
     columns = _suggested_columns(headers)
     if columns is None:
         return _POSITIONAL_HINT
@@ -2852,7 +2655,6 @@ def _mapping_hint(headers: Sequence[str], lead: str = " Or map the columns by he
 
 
 def _positional_number_error(headers: Sequence[str], exc: _NotANumberCell) -> str:
-    """A positional read's not-a-number error, led by the --columns fix when the header says so."""
     if _suggested_role(exc.column) not in {"unit", "variant"}:
         return f"{exc}{_POSITIONAL_HINT}"
     where = "" if exc.row is None else f" and row {exc.row} holds {exc.value!r}"
@@ -2897,7 +2699,6 @@ _DURATION_FIELDS: dict[str, type] = {
 
 
 def _parse_duration_expected_split(value: Any) -> list[float] | None:
-    """Parse duration input ``expected_split`` from a JSON list or CSV/XLSX string."""
     if isinstance(value, str):
         text = value.strip()
         if not text:
@@ -3013,10 +2814,7 @@ def build_duration_request_from_dict(data: Any) -> dict[str, Any]:
 
 
 def build_duration_request_from_rows(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Read duration assumptions from a table with named columns and one data row.
-
-    Only columns that are present and non-empty are returned; callers supply defaults.
-    """
+    """Read duration assumptions from a table with named columns and one data row."""
     if not rows:
         raise ValueError("Duration input table is empty.")
     if len(rows) > 1:

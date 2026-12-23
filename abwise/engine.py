@@ -1,9 +1,4 @@
-"""Analysis orchestration: ``analyze`` runs the parsing, CUPED, comparison, and decision steps.
-
-The statistics live in focused modules (``parsing``, ``comparison``, ``frequentist``,
-``bayesian``, ``stratified``, ``decision``). Imports written ``name as name`` are re-exports,
-so callers can keep importing those names from ``abwise.engine``.
-"""
+"""Analysis orchestration: ``analyze`` runs the parsing, CUPED, comparison, and decision steps."""
 
 from __future__ import annotations
 
@@ -260,11 +255,6 @@ def _compute_cuped_for_input(
 def _adjust_cuped(
     inp: AnalysisInput, entries: list[CupedSums] | list[MultiCupedSums]
 ) -> tuple[dict[str, CupedArm], dict[str, Any]]:
-    """Adjust from the raw rows' centred moments when present, else from the aggregates.
-
-    Cross-fitted results replace the in-sample ones, which are computed first either way so
-    that inconsistent or oversized inputs are rejected by name.
-    """
     rows = inp.cuped_row_moments
     if rows is not None:
         in_sample = compute_row_level_cuped(
@@ -280,8 +270,6 @@ def _adjust_cuped(
     arms, diagnostics = in_sample if cross_fit is None else cross_fit
     copies = inp.input_interpretation.get("covariates_equal_to_outcome")
     if isinstance(copies, list) and copies:
-        # Raw covariate cells equal to the outcome (row-level input): a copy that capping the
-        # outcome or filling blanks keeps below the explained-variance threshold.
         diagnostics = {
             **diagnostics,
             "covariate_leakage_suspected": True,
@@ -327,11 +315,6 @@ def _collect_data_risk_flags(
     tail_diag: dict[str, Any] | None,
     history: LookHistory | None,
 ) -> list[str]:
-    """The ``risk_flags`` read from the data alone, shared by ``analyze`` and ``--validate-only``.
-
-    Flags that need a test result (guardrails, expected loss, a stale tau, subgroup interaction)
-    are added by ``_analyze`` only.
-    """
     control, treatments = _split_arms(inp.variants)
     flags = _input_risk_flags(interpretation)
     if not srm_passed:
@@ -353,7 +336,6 @@ def _collect_data_risk_flags(
     planned_flag = planned_sample_flag(inp)
     if planned_flag is not None:
         flags.append(planned_flag)
-    # A known plan says whether this is an early look; without one, a look label suggests it.
     early = (
         inp.look_id is not None
         if inp.planned_n_total is None
@@ -427,7 +409,6 @@ def _validate_analysis_input(
 
 
 def _check_history(inp: AnalysisInput, history: LookHistory | None) -> None:
-    """Reject a state file the method does not use, or one of the other method's."""
     if isinstance(history, GroupSequentialHistory):
         if inp.method != "group-sequential":
             raise ValueError(
@@ -456,12 +437,6 @@ def _check_history(inp: AnalysisInput, history: LookHistory | None) -> None:
 
 
 def _srm_since_stop(inp: AnalysisInput, history: LookHistory | None) -> SrmResult | None:
-    """The SRM check of the users the running arms gained since the last stop (issue #627).
-
-    The totals since the start can hide a loss that began at the stop, among the many users from
-    before it. None when no arm is stopped, when no user was gained, or when a forced look has
-    fewer users than at the stop.
-    """
     before = history.visitors_at_last_stop() if history is not None else None
     if before is None:
         return None
@@ -472,11 +447,6 @@ def _srm_since_stop(inp: AnalysisInput, history: LookHistory | None) -> SrmResul
 
 
 def _is_repeated_bayesian_look(inp: AnalysisInput, history: LookHistory | None) -> bool:
-    """Whether a Bayesian state file records an earlier look at another payload than this one.
-
-    A look's identity is its ``input_hash``, so re-running a recorded payload is not a new
-    look. Without a state file nothing is known about earlier looks, and nothing is flagged.
-    """
     return isinstance(history, BayesianLookHistory) and history.repeated(compute_input_hash(inp))
 
 
@@ -486,19 +456,7 @@ def analyze(
     history: LookHistory | None = None,
     aa_mode: bool = False,
 ) -> AnalysisResult:
-    """Analyze an experiment; inputs too extreme to compute with raise ``ValueError``.
-
-    ``history`` holds the earlier looks of the same experiment, from a ``--state`` file. For
-    sequential, tau stays as it was at the first look, and the verdict is decided on the
-    running maximum e-value when the correction allows it (see ``abwise.state``). For bayesian
-    it only decides the ``bayesian_repeated_looks`` flag (see ``abwise.bayesian_looks``).
-
-    When ``aa_mode`` is True, recommendations are disabled and ``result.aa_check`` reports
-    SRM, CUPED covariate balance, and null-preservation checks across arms.
-
-    numpy's overflow and invalid-value warnings are silenced: any NaN or infinity they would
-    warn about that reaches the result is rejected below with a clear message instead.
-    """
+    """Analyze an experiment; inputs too extreme to compute with raise ``ValueError``."""
     try:
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
             result = _analyze(python_scalars(inp), history, aa_mode=aa_mode)
@@ -512,7 +470,6 @@ def analyze(
 
 
 def _reject_non_finite(value: Any, path: str = "result") -> None:
-    """Raise when the result holds NaN or infinity, which JSON (and the schema) cannot express."""
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError(
             f"{path} came out as {value}: the input values are too extreme to analyze. Rescale "
@@ -555,13 +512,11 @@ def _analyze(
     if _has_cuped(inp.variants):
         cuped_arms, cuped_diag = _compute_cuped_for_input(inp)
 
-    # _check_history has matched the history to the method; only the mSPRT pins a tau.
     sequential_history = history if inp.method == "sequential" else None
     guardrail_results = evaluate_guardrails(inp, sequential_history)
     guardrails_passed = all(g.passed for g in guardrail_results)
     srm_result = evaluate_srm(inp.variants, expected_split=inp.expected_split)
     srm_since_stop = _srm_since_stop(inp, history)
-    # The check that gates: the one that failed, if either did.
     srm_gate = srm_since_stop if srm_result.passed and srm_since_stop is not None else srm_result
     sequential_taus = (
         sequential_history.sequential_taus() if sequential_history is not None else None
@@ -608,7 +563,6 @@ def _analyze(
             decision_e_values=decision_e_values,
             srm_passed=srm_gate.passed,
         )
-    # After the state history: a sequential or group-sequential look may replace the intervals.
     attach_rope_status(
         comparisons,
         rope=inp.rope,

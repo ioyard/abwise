@@ -1,22 +1,7 @@
-"""Look-by-look state for sequential (mSPRT) analyses: ``abwise analyze --state PATH``.
+"""Look-by-look state for ``abwise analyze --state``: one fixed test on cumulative data.
 
-The mSPRT's always-valid guarantee assumes every look re-analyzes the *cumulative* data of one
-experiment with one fixed test. A state file makes that checkable between runs: the first look
-records the experiment's configuration, and every look is appended to its history. A later look
-that drops data (a count goes down) or changes the test (tau, alpha, correction, metric, the
-variant set) is rejected unless forced, and a forced look is recorded with what it broke.
-
-The history also carries each treatment's running maximum e-value, ``max_{s <= t} E_s``, over
-the looks not recorded with ``--force``. By
-Ville's inequality the mSPRT crosses ``1/alpha`` at *any* look with probability at most
-``alpha`` under the null, so a rejection may stand from the look it first happened: for the
-corrections that keep that guarantee across looks (``none``, ``bonferroni``, ``holm``) the
-verdict is decided on the running maximum (see docs/methods.md).
-
-Each look records its ``input_hash``, so a retried look is recognised: a run that repeats the last
-look replays it without recording it again (see ``LookHistory._rewind_if_replay``).
-
-The module is light (standard library only) so ``abwise schema`` can import it.
+By Ville's inequality the mSPRT crosses ``1/alpha`` at any look with probability at most
+``alpha`` under the null, so a rejection may stand from the look it first happened.
 """
 
 from __future__ import annotations
@@ -40,29 +25,21 @@ if TYPE_CHECKING:
 STATE_SCHEMA_VERSION = "1"
 
 PRIMARY_DIRECTION = "primary_direction"
-# A file written before the direction was recorded (issue #618) read a higher metric as better.
 UNRECORDED_DIRECTION = "increase"
-# The treatments switched off mid-test, each with the last look that has it (issue #627). Absent
-# until one is, so other files stay as earlier releases wrote them.
 STOPPED_ARMS = "stopped_arms"
 
-# Corrections whose error guarantee covers rejections accumulated across looks, so a crossed
-# threshold may stay crossed. bh and ebh control the FDR of one look's rejections only, unless
-# there is one treatment: they then reject exactly when bonferroni does (see stopping_rule).
+# bh and ebh control the FDR of one look's rejections only, so a crossing may not stay crossed.
 STICKY_CORRECTIONS = frozenset({"none", "bonferroni", "holm"})
 
 INTERVALS_DO_NOT_OVERLAP = "the looks' intervals do not overlap"
 
-# Per-arm totals recorded in each look's ``arms`` snapshot, by metric.
 COUNT_FIELDS: dict[str, tuple[str, ...]] = {
     "conversion_rate": ("visitors", "conversions"),
     "arpu": ("visitors", "revenue_sum"),
     "ratio": ("visitors", "numerator_sum", "denominator_sum"),
 }
 
-# Per-arm counts that may never go down between looks, by metric. Signed or restatable sums
-# (revenue_sum, numerator_sum, denominator_sum) are still recorded in ``arms``, but can
-# legitimately decrease when refunds or negative observations arrive (issue #542).
+# Signed or restatable sums can fall when refunds arrive, so only these must never go down.
 MONOTONE_COUNT_FIELDS: dict[str, tuple[str, ...]] = {
     "conversion_rate": ("visitors", "conversions"),
     "arpu": ("visitors",),
@@ -95,7 +72,6 @@ _OPTIONAL = (
 )
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
 _WINSORIZATION_FIELDS = ("quantile", "covariates")
-# Absent in files written before the cap was recorded (issue #501); null until a look sets it.
 _WINSORIZATION_CAP_FIELDS = ("cap", "cap_look")
 _LOOK_FIELDS = (
     "look_number",
@@ -106,7 +82,6 @@ _LOOK_FIELDS = (
     "comparisons",
     "recommendation_action",
 )
-# Absent in looks written before each was recorded.
 _LOOK_OPTIONAL = (
     "srm_passed",
     "srm_p_value",
@@ -116,27 +91,21 @@ _LOOK_OPTIONAL = (
     "abwise_version",
 )
 _INPUT_HASH = re.compile(r"sha256:[0-9a-f]{64}")
-# Only a sequential state file tracks statistical guardrails (issue #484); absent in files
-# written before.
 _GUARDRAILS = "guardrails"
 
 _ARM_FIELDS = {"visitors", "conversions", "revenue_sum", "numerator_sum", "denominator_sum"}
-_COUNT_ARM_FIELDS = {"visitors", "conversions"}  # whole numbers of units
-_CORRECTIONS = ("none", "bonferroni", "holm", "bh", "ebh")  # stats.CORRECTIONS, kept light
+_COUNT_ARM_FIELDS = {"visitors", "conversions"}
+_CORRECTIONS = ("none", "bonferroni", "holm", "bh", "ebh")
 _COMPARISON_NUMBERS = {
     "e_value",
     "running_max_e_value",
     "absolute_lift",
     "sequential_tau",
 }
-_COMPARISON_INTERVAL = {"ci_low", "ci_high", "running_ci_low", "running_ci_high"}  # or null
-# p_value and significant are both null for an ARPU arm with fewer than 2 visitors (#243).
+_COMPARISON_INTERVAL = {"ci_low", "ci_high", "running_ci_low", "running_ci_high"}
 _COMPARISON_FIELDS = {*_COMPARISON_NUMBERS, *_COMPARISON_INTERVAL, "p_value", "significant"}
-# Numbers or null; absent in looks written before they were recorded (issue #494).
 _RELATIVE_INTERVAL = {"relative_ci_low", "relative_ci_high"}
 
-# What defines a statistical guardrail's test: a look that changes any of these, or adds or
-# drops a guardrail, does not continue the recorded one (issue #484).
 _GUARDRAIL_DEFINITION_FIELDS = (
     "metric",
     "direction",
@@ -144,7 +113,7 @@ _GUARDRAIL_DEFINITION_FIELDS = (
     "test",
     "explicit_sequential_tau",
 )
-_GUARDRAIL_TESTS = ("harm", "non_inferiority")  # models.GUARDRAIL_TESTS, kept light
+_GUARDRAIL_TESTS = ("harm", "non_inferiority")
 _GUARDRAIL_COMPARISON_FIELDS = {
     "sequential_tau",
     "e_value",
@@ -155,8 +124,6 @@ _GUARDRAIL_COMPARISON_FIELDS = {
 }
 _GUARDRAIL_OUTCOMES = ("regressed", "non_inferior", "inconclusive")
 
-# A pinned default tau more than this factor away from the current look's default, either way,
-# is flagged stale_sequential_tau.
 STALE_TAU_RATIO = 10.0
 
 
@@ -164,11 +131,7 @@ STALE_TAU_RATIO = 10.0
 def _locked(path: str) -> Iterator[None]:
     """Hold an exclusive advisory lock on ``.<name>.lock`` beside the file ``path`` names.
 
-    A symlinked ``path`` is followed, as the write follows it, so every route to one state file
-    takes the same lock. The lock file stays: deleting it would let a run waiting on the old
-    file race a new one. A lock file that cannot be opened (another user's, say) means no lock,
-    and the unchanged check alone guards the write. A read-only directory never gets this far:
-    the write cannot stage its temporary file there.
+    The lock file stays: deleting it would let a run waiting on the old file race a new one.
     """
     real = os.path.realpath(path)
     lock_path = os.path.join(os.path.dirname(real), f".{os.path.basename(real)[:100]}.lock")
@@ -200,7 +163,7 @@ def _locked(path: str) -> Iterator[None]:
             import fcntl
 
             fcntl.flock(fh, fcntl.LOCK_EX)
-            yield  # closing the file releases the lock
+            yield
 
 
 class StateError(ValueError):
@@ -215,19 +178,7 @@ def name_hint(recorded: str) -> str:
 
 
 class TauPins:
-    """Each treatment's mSPRT tau: pinned at earlier looks, and the one this look used.
-
-    A treatment's tau is pinned at its first look, unless that look's default came from data
-    with no signal (both means 0, a conversion tau at its floor, or sparse conversions with an
-    expected 2x2 cell below 5; see ``engine._default_tau_is_pinnable``) or from a
-    ``--winsorize`` cap too low to keep (``RowWinsorization.cap``). That default is
-    recomputed at each look until it can be pinned. An explicit ``--sequential-tau`` is always
-    pinned, and remembered as explicit.
-
-    A default pinned early can drift far from the default the data gives later, when the rates
-    turn out much higher or lower than at the first look. ``stale`` names the treatments whose
-    pinned default is more than ``STALE_TAU_RATIO`` times off this look's, either way.
-    """
+    """Each treatment's mSPRT tau: pinned at earlier looks, and the one this look used."""
 
     def __init__(self, pinned: dict[str, float | None], explicit: list[str]) -> None:
         self._pinned = dict(pinned)
@@ -243,11 +194,10 @@ class TauPins:
     def use(
         self, treatment: str, tau: float, *, pin: bool, explicit: bool, default: float | None
     ) -> None:
-        """Record the tau this look used for ``treatment``.
+        """Record the tau this look used for ``treatment``, and whether to ``pin`` it.
 
-        ``pin``: whether it is fixed for later looks. ``explicit``: whether this look passed
-        ``--sequential-tau``. ``default``: this look's own default tau, or None when the data is
-        too sparse to set one from.
+        ``explicit``: this look passed ``--sequential-tau``. ``default``: this look's own default
+        tau, or None when the data is too sparse to set one.
         """
         self.used[treatment] = tau
         self.pin[treatment] = pin
@@ -255,11 +205,7 @@ class TauPins:
         self.defaults[treatment] = default
 
     def pinned_explicitly(self, treatment: str) -> bool:
-        """Whether the tau pinned after this look was chosen: some look passed it as ``--sequential-tau``.
-
-        A look that passes the pinned value marks it chosen. One that passes a different value
-        (only possible with ``--force``) leaves the pin as it was, chosen or not.
-        """
+        """Whether some look passed the pinned tau as ``--sequential-tau``."""
         if treatment in self._explicit:
             return True
         pinned = self._pinned.get(treatment)
@@ -309,17 +255,9 @@ def direction_problem(data: dict[str, Any]) -> str | None:
 
 
 class LookHistory:
-    """The recorded looks of one sequential experiment, read from (and written to) ``path``.
+    """The recorded looks of one sequential experiment, read from (and written to) ``path``."""
 
-    Use: ``load`` the file, ``check`` this look against it, pass the history to
-    ``engine.analyze`` (which asks for ``sequential_taus``, ``decision_e_values`` and
-    ``settings``), then ``record`` the result and write the returned JSON to ``path`` inside
-    ``unchanged()``.
-    """
-
-    # The file's text as ``load`` read it; None when it did not exist (the first look).
     _read_text: str | None = None
-    # Whether this run repeats a recorded look and so must not be recorded, set by ``check``.
     replayed = False
 
     def __init__(self, path: str, data: dict[str, Any] | None) -> None:
@@ -332,9 +270,6 @@ class LookHistory:
             if data is None
             else TauPins(data["sequential_tau"], data["sequential_tau_explicit"])
         )
-        # Statistical guardrails (issue #484): their recorded definitions (None at the first
-        # look, and in files written before guardrails were tracked), this look's tau pins
-        # per guardrail, and this look's verdicts per guardrail and treatment.
         self._guardrails: dict[str, Any] | None = None if data is None else data.get("guardrails")
         self._guardrail_taus: dict[str, TauPins] = {}
         self._guardrail_verdicts: dict[str, dict[str, dict[str, Any]]] = {}
@@ -363,11 +298,9 @@ class LookHistory:
 
     @contextmanager
     def unchanged(self) -> Iterator[None]:
-        """Hold the state file's lock while the body writes, once ``path`` is checked unchanged.
+        """Hold the state file's lock while the body writes.
 
-        Raises ``StateError`` if ``path`` no longer holds what ``load`` read: another run
-        recorded a look in the meantime, and writing this look's state would drop that one. The
-        lock makes the check and the write one step, so two runs cannot both pass the check.
+        Raises ``StateError`` if ``path`` no longer holds what ``load`` read.
         """
         with _locked(self.path):
             self._check_unchanged()
@@ -380,7 +313,7 @@ class LookHistory:
         except FileNotFoundError:
             now = None
         except (OSError, UnicodeDecodeError):
-            now = ""  # unreadable now: it changed, since load could read it (or it was missing)
+            now = ""
         if now != self._read_text:
             raise StateError(
                 f"State file {self.path} changed during this run (another run wrote to it), so "
@@ -405,10 +338,6 @@ class LookHistory:
         return (self._data or {}).get(STOPPED_ARMS, {})
 
     def _stop_arms(self, inp: AnalysisInput) -> None:
-        """Stop ``inp.stopped_arms`` at their last look; raise for a stop that cannot be.
-
-        ``--force`` gets past none of these: a file cannot hold an arm as stopped and running.
-        """
         names = list(dict.fromkeys([*self.stopped, *inp.stopped_arms]))
         if not names:
             return
@@ -487,48 +416,30 @@ class LookHistory:
         return self.forced or any(look["forced"] for look in self.looks)
 
     def winsorize_cap(self, quantile: float) -> tuple[float | None, int | None]:
-        """The recorded cap that ``--winsorize quantile`` reuses, and the look that set it.
-
-        ``(None, None)``, a cap from this look's own data, when the file holds none for this
-        quantile: no look has set one yet (see ``_record_cap``), the file was written before
-        caps were recorded, or the look changes ``--winsorize`` (see ``_config_mismatches``).
-        """
+        """The recorded cap that ``--winsorize quantile`` reuses and the look that set it, or Nones."""
         settings = (self._data or {}).get("winsorization") or {}
         if settings.get("quantile") != quantile:
             return None, None
         return settings.get("cap"), settings.get("cap_look")
 
     def _had_another_cap(self, look: dict[str, Any]) -> bool:
-        """Whether earlier ``look`` was before the kept cap, and so tested another metric.
-
-        While no cap is kept, every look has its own. False in files that never keep one.
-        """
         settings = (self._data or {}).get("winsorization") or {}
         if "cap" not in settings:
             return False
         return look["look_number"] < (settings["cap_look"] or self.look_number)
 
     def looks_before_cap(self) -> list[int] | None:
-        """The earlier looks left out because they came before the kept ``--winsorize`` cap.
-
-        None when the file never leaves a look out for its cap: look 1 set it, or the file was
-        written before caps were recorded.
-        """
+        """The earlier looks left out because they came before the kept ``--winsorize`` cap."""
         settings = (self._data or {}).get("winsorization") or {}
         if self._data is not None and ("cap" not in settings or settings["cap_look"] == 1):
             return None
         return [look["look_number"] for look in self.looks if self._had_another_cap(look)]
 
     def _record_cap(self, data: dict[str, Any], inp: AnalysisInput, result: AnalysisResult) -> None:
-        """Keep this look's cap for later looks, in ``data``, if none is kept yet.
-
-        A look whose cap is not fit to keep (``RowWinsorization.cap`` is None) or that was forced
-        leaves it to the next. A file from before caps were recorded has no ``cap`` and gets none.
-        """
         settings = data.get("winsorization")
         if self.forced or not settings or settings.get("cap", 0) is not None:
             return
-        assert inp.winsorization is not None  # else this look is a mismatch, and forced
+        assert inp.winsorization is not None
         if inp.winsorization.cap is None:
             return
         data["winsorization"] = {
@@ -540,7 +451,6 @@ class LookHistory:
         block["cap_look"] = self.look_number
 
     def _recorded_look(self, inp: AnalysisInput) -> dict[str, Any] | None:
-        """The latest recorded look with ``inp``'s ``input_hash``, or None."""
         from .parsing import compute_input_hash
 
         current = compute_input_hash(inp)
@@ -549,13 +459,6 @@ class LookHistory:
     def _rewind_if_replay(
         self, inp: AnalysisInput, mismatches: Callable[[], list[str]]
     ) -> dict[str, Any] | None:
-        """The last recorded look when this run repeats it, else None.
-
-        A repeat has that look's ``input_hash`` and, since the hash leaves out some settings the
-        file records (``--winsorize``), the same ``mismatches`` with the looks before it. That
-        look is dropped from the history in memory, so analyzing ``inp`` gives its result again;
-        the caller must not write the state.
-        """
         if self._data is None or self._recorded_look(inp) is not self.looks[-1]:
             return None
         data = self._data
@@ -568,7 +471,6 @@ class LookHistory:
         return None
 
     def _reject_stale(self, inp: AnalysisInput, fell: list[str], *, advice: str = "") -> None:
-        """Raise ``StateError`` when ``inp`` is an older look and counts ``fell`` since the last."""
         look = self._recorded_look(inp) if fell else None
         if look is None:
             return
@@ -582,7 +484,6 @@ class LookHistory:
         )
 
     def _changed_arms_advice(self, inp: AnalysisInput) -> str:
-        """How to go on when this look's treatments are not the recorded ones, else ""."""
         assert self._data is not None
         running = self._running_treatments()
         if not treatments_mismatch(running, inp):
@@ -607,11 +508,6 @@ class LookHistory:
     def _reject_turned_direction(
         self, inp: AnalysisInput, mismatches: list[str], *, test: str, route: str
     ) -> None:
-        """Raise when this look turns the direction round, which ``--force`` cannot record.
-
-        The test itself is two-sided and does not depend on it, but a file holds one direction, so
-        every later look would be refused too.
-        """
         assert self._data is not None
         if direction_mismatch(self._data, inp) is None:
             return
@@ -626,9 +522,7 @@ class LookHistory:
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
         """Compare this look with the recorded ones; raise ``StateError`` on a mismatch.
 
-        With ``force`` the mismatches are kept (``mismatches``, ``forced``) instead, to be
-        recorded with the look and flagged ``state_mismatch``. A replay of a forced look needs no
-        ``force``: its mismatches are already recorded.
+        With ``force`` the mismatches are recorded with the look instead.
         """
         self._stop_arms(inp)
         if self._data is None:
@@ -694,7 +588,6 @@ class LookHistory:
             if now[field] != before:
                 hint = f" ({name_hint(before)})" if field == "experiment_name" else ""
                 out.append(f"{field}: {before!r} in the state file, {now[field]!r} now{hint}")
-        # Absent in files written without CUPED, or before these settings were recorded.
         before, current = self._data.get("cuped_settings"), _cuped_settings(inp)
         if before is not None and current is not None:
             added = _new_missing_indicators(before, current, inp)
@@ -708,7 +601,6 @@ class LookHistory:
         turned = direction_mismatch(self._data, inp)
         if turned:
             out.append(turned)
-        # Absent in files written before it was recorded: the next look records it.
         if "non_inferiority_margin" in self._data:
             before, current = self._data["non_inferiority_margin"], inp.non_inferiority_margin
             if before != current:
@@ -732,11 +624,6 @@ class LookHistory:
     def _count_mismatches(
         self, inp: AnalysisInput, looks: list[dict[str, Any]] | None = None
     ) -> list[str]:
-        """Counts below their maximum over ``looks`` (default: all of them, forced ones included).
-
-        Against the maximum rather than the last look, so a forced look with lower counts
-        (one day's export, say) does not lower the bar for the looks after it.
-        """
         out = []
         for variant in inp.variants:
             for field in MONOTONE_COUNT_FIELDS.get(inp.primary_metric, ("visitors",)):
@@ -754,19 +641,10 @@ class LookHistory:
         return out
 
     def sequential_taus(self) -> TauPins:
-        """Each treatment's tau from earlier looks, so a data-dependent default stays fixed.
-
-        The engine records in the returned ``TauPins`` the tau it uses for each treatment.
-        """
+        """Each treatment's tau from earlier looks, so a data-dependent default stays fixed."""
         return self._taus
 
     def _guardrail_mismatches(self, inp: AnalysisInput) -> list[str]:
-        """Statistical guardrails added, dropped or redefined since the first look, and
-        guardrail counts below their maximum over the earlier looks (issue #484).
-
-        Not checked against a file written before guardrails were tracked: its first look
-        under this release records them.
-        """
         if self._guardrails is None:
             return []
         now = {item.name: guardrail_definition(item) for item in _statistical_guardrails(inp)}
@@ -808,18 +686,13 @@ class LookHistory:
         return out
 
     def _guardrail_continues(self, item: GuardrailInput) -> bool:
-        """Whether ``item`` is the guardrail the state file recorded under its name."""
         recorded = (self._guardrails or {}).get(item.name)
         return recorded is not None and all(
             recorded[field] == value for field, value in guardrail_definition(item).items()
         )
 
     def guardrail_taus(self, item: GuardrailInput) -> TauPins:
-        """The statistical guardrail ``item``'s mSPRT tau per treatment, pinned as the primary
-        metric's is (see ``TauPins``); the engine records in it the tau each treatment used.
-
-        A guardrail redefined since the first look (a forced look) starts from no pins.
-        """
+        """The guardrail's mSPRT tau per treatment, pinned as the primary metric's is."""
         pins = self._guardrail_taus.get(item.name)
         if pins is None:
             recorded = (self._guardrails or {}).get(item.name)
@@ -839,19 +712,12 @@ class LookHistory:
         non_inferior: bool,
         beyond_margin: bool,
     ) -> tuple[int | None, int | None]:
-        """The looks a statistical guardrail's regression and non-inferiority stand from.
+        """``(regressed_look, non_inferior_look)`` a guardrail's verdicts stand from, None when not
+        shown.
 
-        ``regressed`` and ``non_inferior`` are this look's own verdicts for ``treatment``, and
-        ``beyond_margin`` whether this look's estimate lies beyond the margin in the harm
-        direction. Returns ``(regressed_look, non_inferior_look)``, each None when not shown.
-
-        The earlier looks counted are those that ran the same test, as for the primary metric
-        (``_counted_looks``): not forced, SRM passed, the same guardrail definition and tau. A
-        bound of a confidence sequence crossed at any of them stays crossed (Ville's
-        inequality), so a regression shown at one stands at every later look: the guardrail
-        errs towards blocking. Non-inferiority shown at one stands too, unless this look's
-        estimate is beyond the margin, the primary metric's sign-change rule; a regression
-        overrides it.
+        A confidence-sequence bound crossed at a counted look stays crossed (Ville's inequality).
+        Non-inferiority lapses once this look's estimate is ``beyond_margin``; a regression
+        overrides.
         """
         pins = self.guardrail_taus(item)
         tau = pins.used.get(treatment)
@@ -887,8 +753,6 @@ class LookHistory:
     def _non_inferior_look(
         self, shown_at: list[int], shown_now: bool, beyond_margin: bool
     ) -> int | None:
-        """The look non-inferiority stands from: the first of the earlier looks ``shown_at``,
-        unless this look's estimate is ``beyond_margin``, where only this look counts."""
         if shown_at and not beyond_margin:
             return shown_at[0]
         return self.look_number if shown_now else None
@@ -896,17 +760,12 @@ class LookHistory:
     def decide_non_inferiority(
         self, comparisons: list[ComparisonResult], margin: float, *, lower_is_better: bool = False
     ) -> None:
-        """Let the primary metric's non-inferiority stand across looks, as a guardrail's does
-        (``decide_guardrail``), over the looks ``_counted_looks`` counts (issue #494).
+        """Let the primary metric's non-inferiority stand across the counted looks.
 
-        A verdict that stands from an earlier look is reported with that look's bound. Once a
-        counted look's whole relative interval was beyond the margin, no earlier verdict
-        stands and each look is decided on its own bound: unlike a guardrail's regression,
-        that loss does not block a later look that shows non-inferiority itself. A look
-        forced to another margin continues no earlier verdict.
+        Once a counted look's whole relative interval was beyond the margin, no earlier verdict
+        stands.
         """
         continues = self._data is not None and self._data.get("non_inferiority_margin") == margin
-        # Times ``sign``, a loss is below 0 and the margin is ``-margin`` in both directions.
         sign, deciding, far = 1.0, "relative_ci_low", "relative_ci_high"
         if lower_is_better:
             sign, deciding, far = -1.0, far, deciding
@@ -955,22 +814,14 @@ class LookHistory:
     def stopping_rule(self, correction: str, treatments: int) -> str:
         """``running_max`` when a threshold crossed at an earlier look may stay crossed.
 
-        Under a sticky correction, and under bh or ebh with one treatment: with ``m = 1`` both
-        reject when ``e >= 1/alpha`` (``p <= alpha``), the same test as bonferroni, and their
-        FDR is its family-wise error rate.
+        With one treatment, bh and ebh reject when ``e >= 1/alpha``, the same test as bonferroni.
         """
         sticky = correction in STICKY_CORRECTIONS or treatments == 1
         return "running_max" if sticky else "current_look"
 
     def _counted_looks(self, treatment: str) -> list[tuple[int, dict[str, Any]]]:
-        """``(look_number, record)`` of the earlier looks of ``treatment`` this look builds on.
-
-        Those that ran the same test as this look: not forced (their data broke the test's
-        assumptions, so their evidence must not keep a later verdict significant), not failed
-        on SRM (broken assignment at an earlier look must not decide a later verdict), and
-        with the tau this look uses. Once tau is pinned that is every unforced, SRM-passing
-        look; looks from before a default tau could be pinned (see ``TauPins``), or before the
-        ``--winsorize`` cap was kept, ran another test and are left out.
+        """``(look_number, record)`` of earlier looks that ran this look's test: not forced, SRM
+        passed, and the same tau.
         """
         tau = (
             self.looks[self.stopped[treatment] - 1]["comparisons"][treatment]["sequential_tau"]
@@ -988,8 +839,6 @@ class LookHistory:
         ]
 
     def _running_max(self, comp: ComparisonResult) -> tuple[float, int, int]:
-        """The running max e-value of ``comp``'s treatment, the look it was reached at, and
-        the sign of that look's ``absolute_lift``."""
         best, at = float(comp.e_value or 0.0), self.look_number
         sign = _sign(comp.absolute_lift)
         for number, record in self._counted_looks(comp.treatment):
@@ -1004,10 +853,7 @@ class LookHistory:
     def running_intervals(self, comparisons: list[ComparisonResult]) -> dict[str, dict[str, Any]]:
         """Per treatment, the intersection of the always-valid intervals of the counted looks.
 
-        With tau and alpha fixed, the looks' intervals form one confidence sequence, which
-        covers the true difference at every look at once, so its running intersection has
-        the same coverage. An unbounded interval adds nothing. ``intersect_intervals`` says
-        when the bounds are null.
+        They form one confidence sequence, so the running intersection has the same coverage.
         """
         return {
             comp.treatment: intersect_intervals(
@@ -1024,11 +870,8 @@ class LookHistory:
     ) -> dict[str, float] | None:
         """The e-values to decide this look on, or None to decide on this look's own.
 
-        Under a sticky stopping rule, each treatment's running maximum: a threshold crossed at
-        an earlier look stays crossed. Not once the estimate has changed sign since the first
-        significant look, or since the look the running max came from (which may not have been
-        significant: under holm a threshold can fall at a later look when another treatment
-        crosses), where this look's e-value is used instead (never less conservative).
+        Under a sticky stopping rule, each treatment's running maximum, until the estimate changes
+        sign.
         """
         if self.stopping_rule(correction, len(comparisons)) != "running_max":
             return None
@@ -1042,10 +885,7 @@ class LookHistory:
         return out
 
     def stopped_e_values(self) -> list[float]:
-        """The e-value each stopped arm keeps in the family, by the rule of ``decision_e_values``.
-
-        Holm's threshold for the others depends on it. 0 when no look of the arm counts.
-        """
+        """The e-value each stopped arm keeps in the family; 0 when no look of the arm counts."""
         out = []
         for name in self.stopped:
             records = [record for _, record in self._counted_looks(name)]
@@ -1080,10 +920,7 @@ class LookHistory:
         decision_e_values: dict[str, float] | None,
         srm_passed: bool = True,
     ) -> dict[str, Any]:
-        """The ``analysis_settings.sequential_state`` object for this look.
-
-        ``decision_e_values`` as ``decision_e_values`` returned it (None: this look's own).
-        """
+        """The ``analysis_settings.sequential_state`` object for this look."""
         sequential_taus = self._taus
         decided = decision_e_values or {c.treatment: float(c.e_value or 0.0) for c in comparisons}
         return {
@@ -1109,10 +946,6 @@ class LookHistory:
         }
 
     def _record_missing_indicators(self, data: dict[str, Any], inp: AnalysisInput) -> None:
-        """Record this look's CUPED settings in ``data`` when it added a missing indicator.
-
-        A later look without that indicator is then a mismatch.
-        """
         before, settings = data.get("cuped_settings"), _cuped_settings(inp)
         if (
             not self.forced
@@ -1159,8 +992,6 @@ class LookHistory:
         else:
             data = {**self._data, "looks": list(self.looks)}
             self._record_missing_indicators(data, inp)
-        # A pinned tau is kept; one still unpinned (null) takes this look's when it is pinnable.
-        # A treatment added by a forced look gets its own.
         taus = dict(data["sequential_tau"])
         for name, tau in seq["sequential_tau"].items():
             if taus.get(name) is None:
@@ -1209,19 +1040,12 @@ class LookHistory:
                 "guardrails": self._look_guardrails(inp, result),
             }
         )
-        # Never write a file the loader (and the schema) would reject at the next look.
         _validate(data, self.path)
         return json.dumps(data, indent=2) + "\n"
 
     def _recorded_guardrails(
         self, recorded: dict[str, Any] | None, inp: AnalysisInput
     ) -> dict[str, Any]:
-        """The state file's guardrail definitions and pinned taus after this look.
-
-        The first look (or the first under this release, for a file written before guardrails
-        were tracked) records this look's statistical guardrails. Later looks keep them, as a
-        forced look keeps the recorded configuration, and pin a tau still unpinned.
-        """
         if recorded is None:
             recorded = {
                 item.name: {**guardrail_definition(item), "sequential_tau": {}}
@@ -1243,8 +1067,6 @@ class LookHistory:
         return out
 
     def _look_guardrails(self, inp: AnalysisInput, result: AnalysisResult) -> dict[str, Any]:
-        """This look's statistical guardrails: cumulative counts per arm, and per treatment
-        the tau, e-value and estimate, this look's own verdicts and the decided outcome."""
         decided = {(g.name, g.variant): g for g in result.guardrails if g.mode == "statistical"}
         out: dict[str, Any] = {}
         for item in _statistical_guardrails(inp):
@@ -1273,11 +1095,7 @@ class LookHistory:
 def intersect_intervals(
     intervals: Iterable[tuple[float | None, float | None]],
 ) -> dict[str, Any]:
-    """One ``running_intervals`` entry: the intersection of the looks' intervals.
-
-    The bounds are null, with a ``null_reason``, when no look has an interval or when the
-    intervals do not overlap (the lift changed between looks, or a miss by chance).
-    """
+    """The intersection of the looks' intervals; null bounds, with a ``null_reason``, when empty."""
     bounded = [(lo, hi) for lo, hi in intervals if lo is not None and hi is not None]
     if not bounded:
         return {"ci_low": None, "ci_high": None, "null_reason": "no look has an interval yet"}
@@ -1305,7 +1123,7 @@ def inconsistent_running_intervals(
 
 
 def guardrail_definition(item: GuardrailInput) -> dict[str, Any]:
-    """What defines a statistical guardrail's test across looks (issue #484)."""
+    """What defines a statistical guardrail's test across looks."""
     return {
         "metric": item.metric,
         "direction": item.direction.lower().strip(),
@@ -1338,12 +1156,6 @@ def _outcome(regressed: bool, non_inferior: bool) -> str:
 
 
 def _with_stripped_names(data: dict[str, Any]) -> dict[str, Any]:
-    """A validated ledger with its variant names read as the parser now reads input names.
-
-    0.8.0 recorded names with their surrounding whitespace; input names are now stripped
-    (``table.variant_name``, which would import numpy here). A ledger in which two names would
-    merge keeps them as recorded.
-    """
     clashed = False
 
     def keyed(names: dict[str, Any]) -> dict[str, Any]:
@@ -1375,7 +1187,6 @@ def _count(variant: Any, field: str) -> int | float:
 
 
 def _uses_cuped(inp: AnalysisInput) -> bool:
-    """Whether the look carries CUPED covariates (``engine._has_cuped``, kept light)."""
     return any(
         v.covariate_sum is not None
         or v.covariate_sum_squares is not None
@@ -1388,7 +1199,6 @@ def _uses_cuped(inp: AnalysisInput) -> bool:
 
 
 def _cuped_settings(inp: AnalysisInput) -> dict[str, Any] | None:
-    """What defines the CUPED adjustment: the covariates and any cross-fitting; None without CUPED."""
     if not _uses_cuped(inp):
         return None
     count = max(len(v.covariate_sums or [None]) for v in inp.variants)
@@ -1466,7 +1276,6 @@ def _winsorization_problem(data: dict[str, Any]) -> str | None:
 
 
 def _cuped_changed(before: dict[str, Any], current: dict[str, Any]) -> bool:
-    """Whether two looks' CUPED settings differ; unnamed covariates (JSON input) match any name."""
     unnamed = before["covariates"] is None or current["covariates"] is None
     keys = [k for k in _CUPED_SETTINGS_FIELDS if not (unnamed and k == "covariates")]
     return any(before[k] != current[k] for k in keys)
@@ -1475,14 +1284,6 @@ def _cuped_changed(before: dict[str, Any], current: dict[str, Any]) -> bool:
 def _new_missing_indicators(
     before: dict[str, Any], current: dict[str, Any], inp: AnalysisInput
 ) -> set[str]:
-    """The ``--cuped-missing`` indicators this look adds to the covariates the state file lists.
-
-    A covariate gets its ``<column>_missing`` indicator at the first look with a blank in it.
-    Earlier looks had none (a blank fails without the option and adds the indicator with
-    it), so there the indicator would have been a constant 0, which CUPED gives no weight:
-    theta and the adjusted means are the ones the earlier looks would have had with it. Only
-    the variance's small-sample factor (N - K) / (N - K - rank) moves, by about 1 / (N - K).
-    """
     missing = inp.input_interpretation.get("cuped_missing")
     if missing is None or before["covariates"] is None or current["covariates"] is None:
         return set()
@@ -1514,7 +1315,6 @@ def require_ledger(data: Any, path: str) -> None:
 
 
 def _validate(data: Any, path: str) -> None:
-    """Raise ``StateError`` unless ``data`` has the shape this module reads and echoes."""
 
     def fail(msg: str) -> StateError:
         return StateError(f"State file {path} is not a usable abwise state file: {msg}")
@@ -1588,19 +1388,12 @@ def _validate(data: Any, path: str) -> None:
     stopped = stopped_arms_problem(data)
     if stopped:
         raise fail(stopped)
-    # Every treatment has a tau entry (null while unpinned), and no other variant does: the
-    # treatments of the first look, plus any a forced look added.
     compared = set(data["treatments"]).union(*(look["comparisons"] for look in looks))
     if set(taus) != compared:
         raise fail(
             f"sequential_tau must have an entry for exactly the treatments compared at any "
             f"look ({', '.join(sorted(compared))}), not {', '.join(sorted(taus)) or 'none'}."
         )
-    # A pinned tau came from a look that ran with it, and every unforced look after that one
-    # reused it: only a forced look may change tau. Which look pinned it is not recorded, and
-    # an earlier look that did not pin may share its value: a default too sparse to pin, or one
-    # an explicit --sequential-tau later repeats (#401). So the pin is placed at the latest look
-    # that ran with it, and only an unforced look with another tau after that one is wrong.
     for name, pinned in taus.items():
         if pinned is None:
             continue
@@ -1622,7 +1415,6 @@ def _validate(data: Any, path: str) -> None:
 
 
 def _guardrails_problem(guardrails: Any) -> str | None:
-    """What is wrong with the state file's ``guardrails`` definitions, or None (or absent)."""
     if guardrails is None:
         return None
     message = (
@@ -1657,7 +1449,6 @@ def _guardrails_problem(guardrails: Any) -> str | None:
 
 
 def _look_guardrails_problem(look: dict[str, Any]) -> str | None:
-    """What is wrong with one look's ``guardrails`` record, or None (or absent)."""
     if "guardrails" not in look:
         return None
     message = (
@@ -1701,7 +1492,6 @@ def _look_guardrails_problem(look: dict[str, Any]) -> str | None:
 
 
 def _srm_failed(look: dict[str, Any]) -> bool:
-    """Whether a recorded look failed SRM (older state files without the field did not)."""
     return look.get("srm_passed") is False
 
 
@@ -1715,10 +1505,7 @@ def _srm_fields_problem(look: dict[str, Any]) -> str | None:
 
 
 def stopped_arms_problem(data: dict[str, Any]) -> str | None:
-    """What is wrong with a state file's ``stopped_arms``, or None (or absent).
-
-    Called once every look is known to be valid.
-    """
+    """What is wrong with a state file's ``stopped_arms``, or None (or absent)."""
     if STOPPED_ARMS not in data:
         return None
     stopped: Any = data[STOPPED_ARMS]
@@ -1757,7 +1544,6 @@ def _identity_problem(look: dict[str, Any]) -> str | None:
 
 
 def _look_problem(look: Any, number: int) -> str | None:
-    """What is wrong with one recorded look, or None."""
     if not isinstance(look, dict):
         return " must be an object."
     missing = [k for k in _LOOK_FIELDS if k not in look]

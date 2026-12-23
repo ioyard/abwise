@@ -32,8 +32,8 @@ class DurationPlan:
     recommended_days: int | None = field(init=False)
 
     def __post_init__(self) -> None:
-        # Whole weeks, at least one, so every day of the week is sampled equally often (#180).
-        # The 1e-9 keeps a float quotient such as 21.000000000000004 days at 3 weeks.
+        # Whole weeks, so every day of the week is sampled equally often. The 1e-9 absorbs a float
+        # quotient such as 21.000000000000004.
         if self.estimated_days is None:
             self.recommended_weeks = self.recommended_days = None
             return
@@ -48,13 +48,11 @@ class DurationPlan:
 
 @dataclass(frozen=True)
 class ClusterDesign:
-    """Whole clusters of members (accounts and their users, say) are randomized together.
+    """Whole clusters of members are randomized together.
 
-    ``design_effect`` is how much the variance of the ratio-metric estimate, cluster outcome
-    totals over member counts, exceeds that of the same number of independently randomized
-    members. With mean cluster size ``m``, coefficient of variation ``cv`` of the sizes and
-    intraclass correlation ``icc`` it is ``1 + ((1 + cv**2) * m - 1) * icc`` (Eldridge, Ashby
-    & Kerry 2006), which is Kish's ``1 + (m - 1) * icc`` when every cluster has ``m`` members.
+    ``design_effect`` is ``1 + ((1 + cv**2) * m - 1) * icc`` for mean cluster size ``m``,
+    coefficient of variation ``cv`` and intraclass correlation ``icc`` (Eldridge, Ashby & Kerry
+    2006).
     """
 
     icc: float
@@ -109,11 +107,6 @@ class ClusterDesign:
 
 
 def _variance_factor(r2: float, cluster_design: ClusterDesign | None) -> tuple[float, bool]:
-    """The outcome-variance multiplier, and whether CUPED or a cluster design applies one.
-
-    A cluster-randomized test is analysed as a ratio metric on one row per cluster, which takes
-    no CUPED covariates, so the two never combine.
-    """
     if cluster_design is None:
         return 1.0 - r2, r2 > 0.0
     if r2 > 0.0:
@@ -126,10 +119,6 @@ def _variance_factor(r2: float, cluster_design: ClusterDesign | None) -> tuple[f
 
 
 def _conversion_tau_metric(cluster_design: ClusterDesign | None) -> str:
-    """The ``default_sequential_tau`` rule of the analysis a conversion plan is for.
-
-    A clustered conversion test is analysed as a ratio metric, whose default has no 1e-6 floor.
-    """
     return "conversion_rate" if cluster_design is None else "ratio"
 
 
@@ -140,7 +129,6 @@ def _clustering(
 
 
 def _largest_remainder(floors: list[int], remainders: Sequence[Any], extra: int) -> list[int]:
-    """Add a visitor to the ``extra`` arms with the largest remainders; lower index wins ties."""
     order = sorted(range(len(floors)), key=lambda i: (remainders[i], -i), reverse=True)
     for i in order[:extra]:
         floors[i] += 1
@@ -154,19 +142,12 @@ def _integer_weights(proportions: Sequence[float]) -> list[int]:
     return [r.numerator * (denominator // r.denominator) for r in ratios]
 
 
-# Below this total, apportion_n keeps its original float quotas (and their results). At
-# and above it, float rounding can move a small arm's share, so quotas are exact.
+# At and above this total, float rounding can move a small arm's share, so quotas are exact.
 _FLOAT_APPORTION_LIMIT = 2**32
 
 
 def apportion_n(n_total: int, proportions: Sequence[float]) -> list[int]:
-    """Allocate ``n_total`` across variants using largest-remainder apportionment.
-
-    Below ``_FLOAT_APPORTION_LIMIT`` visitors, float quotas decide the split, as they always
-    have: a 0.9/0.1 split of 5 visitors ties at 4.5/0.5 and gives [5, 0]. From that total up,
-    quotas are exact integer ratios of the float proportions, so the arms always sum to
-    ``n_total``, even above 2**53.
-    """
+    """Allocate ``n_total`` across variants using largest-remainder apportionment."""
     if n_total < _FLOAT_APPORTION_LIMIT:
         exact = [n_total * p for p in proportions]
         floors = [math.floor(x) for x in exact]
@@ -176,35 +157,23 @@ def apportion_n(n_total: int, proportions: Sequence[float]) -> list[int]:
     total = sum(weights)
     split = [divmod(n_total * w, total) for w in weights]
     floors = [f for f, _ in split]
-    # The exact quotas sum to n_total, so 0 <= extra < len(weights).
     return _largest_remainder(floors, [r for _, r in split], n_total - sum(floors))
 
 
-# Most totals allocate_split tries inside its bracket before jumping to the top of it.
 _ALLOCATE_SCAN_LIMIT = 200_000
 
 
 def allocate_split(n_total_required: float, proportions: Sequence[float]) -> list[int]:
     """Smallest total, split by ``apportion_n``, giving every arm its required share.
 
-    ``abwise power`` splits a total with the same ``apportion_n``, so feeding the planned
-    total back into ``power`` reproduces these exact arm sizes.
-
-    With ``k`` arms, arm ``i`` gets ``floor(q)`` or ``floor(q) + 1`` of its quota ``q``. The
-    extra visitor needs ``frac(q) >= 1/k`` and is certain once ``frac(q) > (k-1)/k``, which
-    brackets the smallest total between two closed-form totals, at most one apart for two
-    arms. The bracket uses exact quotas and is widened to cover float rounding in
-    ``apportion_n`` below ``_FLOAT_APPORTION_LIMIT``. When it is still wider than
-    ``_ALLOCATE_SCAN_LIMIT`` (three or more arms with an arm below about one in 300,000
-    visitors), the search jumps to the top of the bracket: that total gives every arm its
-    share but can exceed the smallest one by up to about ``(k-2) / (k * smallest_share)``.
+    With ``k`` arms, arm ``i`` gets one more than ``floor(q)`` of its quota ``q`` only if
+    ``frac(q) >= 1/k`` and always if ``frac(q) > (k-1)/k``, which brackets the total.
     """
     weights = _integer_weights(proportions)
     total = sum(weights)
     k = len(weights)
     need = [math.ceil(max(2.0, n_total_required * p)) for p in proportions]
     floor_total = max(math.ceil(n_total_required), 2 * k)
-    # q >= m - 1 + 1/k  <=>  n >= ((m-1)k + 1) * total / (k * w); ceil via negated floor division.
     low = max(
         floor_total,
         *(-(-((m - 1) * k + 1) * total // (k * w)) for m, w in zip(need, weights, strict=True)),
@@ -214,10 +183,8 @@ def allocate_split(n_total_required: float, proportions: Sequence[float]) -> lis
         floor_total,
         *((m * k - 1) * total // (k * w) + 1 for m, w in zip(need, weights, strict=True)),
     )
-    # Below _FLOAT_APPORTION_LIMIT, float remainders sum to the number of extra visitors
-    # only within n * (2k + 1) * 2**-53, which moves the smallest arm's crossover by up to
-    # that over its share. Widen the bracket by twice that there, plus two totals for
-    # rounding; above it, the quotas are exact.
+    # Below _FLOAT_APPORTION_LIMIT, float remainders sum to the number of extra visitors only
+    # within n * (2k + 1) * 2**-53, so widen the bracket by twice that over the smallest share.
     slack = 2
     if low < _FLOAT_APPORTION_LIMIT:
         float_n = min(high, _FLOAT_APPORTION_LIMIT)
@@ -233,7 +200,6 @@ def allocate_split(n_total_required: float, proportions: Sequence[float]) -> lis
 
 
 def _resolve_split(expected_split: Sequence[float] | None, n_variants: int) -> list[float] | None:
-    """Validate and normalize traffic split weights into proportions summing to 1."""
     if expected_split is None:
         return None
     if isinstance(expected_split, (str, bytes)) or not isinstance(expected_split, Sequence):
@@ -268,17 +234,15 @@ def _z(p: float) -> float:
 
 
 def _welch_df_equal_sd(n_c: float, n_t: float) -> float:
-    """Welch-Satterthwaite df when both arms have the same SD: ``2n - 2`` for equal arms."""
     v_c, v_t = 1.0 / n_c, 1.0 / n_t
     w_c, w_t = v_c / (v_c + v_t), v_t / (v_c + v_t)
     return 1.0 / (w_c * w_c / (n_c - 1.0) + w_t * w_t / (n_t - 1.0))
 
 
 def welch_power_means(n_c: float, n_t: float, z_delta: float, alpha_adj: float) -> float:
-    """Power of the two-sided Welch t-test ``analyze --method fixed`` runs on means.
+    """Power of the two-sided Welch t-test that ``analyze --method fixed`` runs on means.
 
-    ``z_delta`` is the difference in means in units of the SD both arms are assumed to share.
-    The statistic is noncentral t at the Welch-Satterthwaite df of those arm sizes (#651).
+    ``z_delta`` is the difference in means over the SD both arms share.
     """
     df = _welch_df_equal_sd(n_c, n_t)
     crit = student_t_ppf(1.0 - alpha_adj / 2.0, df)
@@ -287,11 +251,7 @@ def welch_power_means(n_c: float, n_t: float, z_delta: float, alpha_adj: float) 
 
 
 def _smallest_reaching(reaches: Callable[[float], bool], start: float, *, integer: bool) -> float:
-    """Smallest size from ``start`` up for which ``reaches`` holds; ``reaches`` rises with size.
-
-    ``start`` is the normal-reference size, which never reaches more power than Welch's t, so
-    the search only goes up: it gallops by doubling steps, then bisects.
-    """
+    """Smallest size from ``start`` up for which ``reaches`` holds; ``reaches`` rises with size."""
     if reaches(start):
         return start
     lo, step = start, 1.0
@@ -325,7 +285,6 @@ def _require_one_mde(relative_mde: float | None, absolute_mde: float | None) -> 
 def _mde_assumptions(
     baseline: float, relative_mde: float | None, absolute_mde: float | None
 ) -> dict[str, Any]:
-    """``relative_mde`` as given or implied (null at a zero baseline), plus any absolute_mde."""
     if absolute_mde is None:
         return {"relative_mde": relative_mde}
     return {
@@ -368,7 +327,6 @@ def _effect(
             f"({-baseline_rate:+g}, {1 - baseline_rate:+g})",
         )
     if not 0 < p2 < 1:
-        # Clamping here used to plan for a different lift than the one asked for.
         raise ValueError(
             f"{name} {mde:+g} puts the treatment rate at {p2:g}, outside (0, 1); "
             f"with baseline_rate {baseline_rate:g} it must be in {allowed}."
@@ -388,11 +346,7 @@ def _effect(
 
 
 def validate_sequential_tau(tau: float, *, default_from: str | None = None) -> float:
-    """A planning tau must be positive and finite (the boundary never squares it).
-
-    ``default_from`` names the baseline a default tau was derived from, so the error blames
-    that input rather than a ``--sequential-tau`` the user never passed.
-    """
+    """A planning tau must be positive and finite."""
     if not math.isfinite(tau) or tau <= 0:
         if default_from is not None:
             raise ValueError(
@@ -461,11 +415,7 @@ def _arpu_effect(
 
 
 def reject_zero_baseline_default_tau(baseline_mean: float) -> None:
-    """The default sequential_tau scales with the arm means, so a zero baseline gives it none.
-
-    ``analyze`` would derive it from observed means that are mostly noise around 0, so no
-    default here describes the test that will run (#181).
-    """
+    """The default tau scales with the arm means, so a zero baseline gives it none."""
     if baseline_mean == 0:
         raise ValueError(
             "With baseline_mean 0 the default sequential_tau (10% of the average mean) has no "
@@ -494,15 +444,12 @@ def _validate_common(daily_total_traffic: int, n_variants: int, alpha: float, po
     _validate_target_power(power, alpha / (n_variants - 1))
 
 
-# 100 years. The day search builds a list of candidate days, so an unbounded horizon such as
-# 1e30 used to leak OverflowError; no real experiment runs longer than this.
 MAX_PLAN_DAYS = 36_500
 
 
 def _validate_bayesian_targets(
     prob_threshold: float, assurance_target: float, max_days: int, sims: int, posterior_draws: int
 ):
-    """Reject Bayesian plan knobs no plan can honour, with ``analyze``'s message and exit code."""
     for name, value in (("prob_threshold", prob_threshold), ("assurance_target", assurance_target)):
         if isinstance(value, bool) or not math.isfinite(value) or not 0 < value < 1:
             raise ValueError(f"{name} must be in (0, 1).")
@@ -517,7 +464,6 @@ def _validate_bayesian_targets(
         raise ValueError("max_days must be at least 1.")
     if max_days > MAX_PLAN_DAYS:
         raise ValueError(f"max_days must be at most {MAX_PLAN_DAYS:,} (100 years), got {max_days}.")
-    # Each simulated day holds two (sims, posterior_draws) float64 arrays at once.
     if sims * posterior_draws > MAX_POSTERIOR_DRAWS:
         raise ValueError(
             f"sims x posterior_draws = {sims * posterior_draws:,} is over the limit of "
@@ -573,10 +519,8 @@ def _validate_cuped_r_squared(cuped_r_squared: float) -> float:
 def _msprt_conversion_variances(p1: float, p2: float, w1: float, w2: float) -> tuple[float, float]:
     """``(v_test, v_true)`` for the sequential conversion test at rates ``p1, p2``.
 
-    ``v_true`` is the asymptotic variance of ``p2_hat - p1_hat``; ``v_test`` is the larger of
-    the pooled null variance and ``v_true``, matching ``sequential_conversion_se``. When
-    ``w1, w2`` are arm sample sizes these are variances; when they are split proportions (or
-    ``1, 1`` for equal arms) these are unit variances to divide by ``n_total`` (or ``n``).
+    ``v_true`` is the asymptotic variance of ``p2_hat - p1_hat``; ``v_test`` is the larger of it and
+    the pooled null variance.
     """
     v_true = p1 * (1.0 - p1) / w1 + p2 * (1.0 - p2) / w2
     p_bar = (w1 * p1 + w2 * p2) / (w1 + w2)
@@ -587,13 +531,8 @@ def _msprt_conversion_variances(p1: float, p2: float, w1: float, w2: float) -> t
 def _msprt_boundary(v: float, tau: float, alpha_adj: float, *, tau_scale: float = 1.0) -> float:
     """``c`` such that the mSPRT rejects exactly when ``|delta_hat| >= c``.
 
-    The mixture likelihood ratio sqrt(v / (v + tau**2)) exp(tau**2 d**2 / (2 v (v + tau**2)))
-    reaches 1/alpha at
-        c**2 = 2 v (1 + x**2) (log(1/alpha) + 0.5 log1p(1 / x**2)),   x = sqrt(v) / tau.
-    It is evaluated in logs, never forming tau**2, x**2 above 1, or the ratio ``tau /
-    tau_scale`` itself (an explicit tau in metric units over an sd in the same units), so no
-    inputs in the float range over- or underflow partway (#160). Every term added is
-    positive, so nothing cancels even with alpha within 1e-16 of 1.
+    c**2 = 2 v (1 + x**2) (log(1/alpha) + 0.5 log1p(1 / x**2)), x = sqrt(v) / tau, evaluated in
+    logs so that nothing over- or underflows.
     """
     s = math.sqrt(v)
     log_s = math.log(s)
@@ -621,12 +560,8 @@ def _msprt_power_for_variance(
     v_true: float | None = None,
     tau_scale: float = 1.0,
 ) -> float:
-    """Probability the mSPRT has rejected when the test uses variance ``v``.
-
-    ``v_true`` is the true variance of the difference estimator under the alternative (equal
-    to ``v`` when omitted). ``tau / tau_scale`` is the mixing sd in the units of ``v`` and
-    ``delta``. Evaluated at the final sample size only, which lower-bounds the probability of
-    having crossed at any look up to it, so at least that share of tests has crossed by then.
+    """Probability the mSPRT has rejected at the final sample size, a lower bound on having crossed
+    at any look up to it. ``v`` is the test's variance, ``v_true`` the estimator's.
     """
     c = _msprt_boundary(v, tau, alpha_adj, tau_scale=tau_scale)
     sd = math.sqrt(v if v_true is None else v_true)
@@ -684,10 +619,7 @@ def fixed_horizon_duration_conversion(
     absolute_mde: float | None = None,
     cluster_design: ClusterDesign | None = None,
 ) -> DurationPlan:
-    """Classic two-sided two-proportion sample size, Bonferroni-adjusted for A/B/n.
-
-    Only valid if you look at the data once, at the planned end date.
-    """
+    """Two-sided two-proportion sample size, Bonferroni-adjusted for A/B/n, for a single look."""
     _validate_common(daily_total_traffic, n_variants, alpha, power)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
     vf, scaled = _variance_factor(r2, cluster_design)
@@ -699,15 +631,14 @@ def fixed_horizon_duration_conversion(
     z_beta = _z(power)
     if proportions is None:
         p_bar = 0.5 * (p1 + p2)
-        # CUPED (Welch on residual moments) and a clustered test (a ratio metric's z-test) both
-        # run unpooled tests; only the plain two-proportion test pools under the null.
+        # CUPED and a clustered test both run unpooled tests; only the plain one pools under the
+        # null.
         null_var = 2 * p_bar * (1 - p_bar) if not scaled else p1 * (1 - p1) + p2 * (1 - p2)
         numerator = (
             z_alpha * math.sqrt(null_var) + z_beta * math.sqrt(p1 * (1 - p1) + p2 * (1 - p2))
         ) ** 2
         if scaled:
             numerator *= vf
-        # abwise power needs at least 2 per arm; a near-perfect CUPED R² can plan fewer.
         n_per_variant = max(2, int(math.ceil(numerator / (delta**2))))
         n_by_variant = [n_per_variant] * n_variants
         n_total = n_per_variant * n_variants
@@ -781,7 +712,6 @@ def _sequential_stopping_diagnostics(
     absolute_mde: float | None,
     drop: bool,
 ) -> dict[str, Any]:
-    """The plan's note on when the test stops, and the 50% point when ``power`` is above it."""
 
     def day(days: float) -> int:
         return max(1, math.ceil(days - 1e-9))
@@ -833,12 +763,7 @@ def sequential_duration_conversion(
     absolute_mde: float | None = None,
     cluster_design: ClusterDesign | None = None,
 ) -> DurationPlan:
-    """Sample size for the mSPRT used by ``abwise analyze --method sequential``.
-
-    Finds the smallest sample size at which the always-valid test reaches the requested power
-    for every treatment arm. You may look at the results at any time, and the test can run
-    past this size.
-    """
+    """Smallest sample size at which the mSPRT reaches the power for every treatment arm."""
     _validate_common(daily_total_traffic, n_variants, alpha, power)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
     vf, scaled = _variance_factor(r2, cluster_design)
@@ -856,7 +781,7 @@ def sequential_duration_conversion(
     def size(target: float) -> list[int]:
         if proportions is None:
             unit_test_var, unit_true_var = _msprt_conversion_variances(p1, p2, 1.0, 1.0)
-            if scaled:  # CUPED residuals and the clustered ratio metric both have an unpooled SE
+            if scaled:
                 unit_test_var = unit_true_var
             if scaled:
                 unit_test_var *= vf
@@ -968,10 +893,8 @@ _MAX_ASSURANCE_BATCHES = 16
 def _max_assurance_target(sims: int) -> float:
     """Highest assurance target a day can clear, rounded down to three decimals.
 
-    Even a day on which all n simulated experiments ship clears a target t only when
-    1 - t >= z * sqrt(t * (1 - t) / n), that is t <= n / (n + z**2): 0.99813 at the 4,800
-    experiments the default 300 sims reach, so the limit there is 0.998. A higher target could
-    never yield a plan.
+    With all n simulated experiments shipping, 1 - t >= z * sqrt(t * (1 - t) / n) gives
+    t <= n / (n + z**2).
     """
     n = _MAX_ASSURANCE_BATCHES * sims
     return math.floor(1000 * n / (n + _ASSURANCE_Z**2)) / 1000
@@ -981,8 +904,7 @@ def _max_assurance_target(sims: int) -> float:
 class _Assurance:
     """A simulated assurance: ``ships`` of ``sims`` simulated experiments met the thresholds.
 
-    ``clears_target`` is True when the estimate is at least ``_ASSURANCE_Z`` standard errors,
-    taken at the target, above the target.
+    ``clears_target`` needs ``_ASSURANCE_Z`` standard errors, taken at the target, above it.
     """
 
     ships: int
@@ -1008,12 +930,8 @@ def _assurance_diagnostics(selected: _Assurance | None) -> dict[str, Any]:
 
 
 def _estimate_assurance(target: float, ships_in_batch: Callable[[], int], sims: int) -> _Assurance:
-    """Simulate batches of ``sims`` experiments until the estimate is clear of ``target``.
-
-    The total doubles after each look until the estimate sits ``_ASSURANCE_Z`` standard errors
-    (taken at ``target``) from the target, or ``_MAX_ASSURANCE_BATCHES`` batches have run. Days
-    far from the target stop after one batch; only days near the boundary pay for more. A day
-    still within that margin after the last batch does not clear the target, so the search favors later days.
+    """Simulate batches until the estimate is ``_ASSURANCE_Z`` standard errors from ``target``, or
+    ``_MAX_ASSURANCE_BATCHES`` have run.
     """
     ships, batches = 0, 0
     while True:
@@ -1032,9 +950,7 @@ def _first_day_reaching(
 ) -> tuple[int, _Assurance] | None:
     """Earliest day whose simulated assurance clears ``target``, or None within ``days``.
 
-    ``ships_on(day)`` simulates ``sims`` experiments of that day's size and counts how many
-    ship. Assurance rises with sample size, so this doubles the index until the target is
-    cleared and then bisects, needing O(log len(days)) days instead of one per day.
+    Assurance rises with sample size, so this gallops, then bisects.
     """
     cache: dict[int, _Assurance] = {}
 
@@ -1090,14 +1006,6 @@ def _expected_loss_cutoff(
     *,
     metric: str = "conversion_rate",
 ) -> tuple[float, dict[str, Any]]:
-    """Absolute expected-loss cutoff for a plan, plus the assumptions describing it.
-
-    A relative threshold is applied to ``|baseline|``: the control value the plan expects,
-    which is what ``analyze`` multiplies it by when the data match the plan. When neither
-    threshold is supplied, ``arpu`` and ``ratio`` default to ``max_relative_expected_loss =
-    0.01`` (1% of ``|baseline|``) while ``conversion_rate`` keeps absolute ``0.001``,
-    matching ``analyze --recommend``.
-    """
     if max_expected_loss is not None and max_relative_expected_loss is not None:
         raise ValueError(
             "Specify either max_expected_loss or max_relative_expected_loss, not both."
@@ -1204,8 +1112,8 @@ def bayesian_duration_conversion(
             ships = _ships(
                 c_draws, t_draws, lead, prob_threshold, loss_cutoff, lower_is_better=lower_is_better
             )
-            # Like the other planners, a day with under 2 per arm cannot be the plan. The draws
-            # above still run so the random stream, and every plan of 2 or more, is unchanged.
+            # The draws above still run for a day under 2 per arm, so the random stream is
+            # unchanged.
             return 0 if n_c < 2 or n_t < 2 else ships
     else:
         var_c = p_control * (1.0 - p_control) * vf
@@ -1295,12 +1203,10 @@ def fixed_horizon_duration_arpu(
     *,
     welch: bool = True,
 ) -> DurationPlan:
-    """Two-sided two-sample sample size for ARPU, Bonferroni-adjusted for A/B/n.
+    """Two-sided two-sample sample size for ARPU, Bonferroni-adjusted for A/B/n, for a single look.
 
-    Only valid if you look at the data once, at the planned end date. The size is for
-    Welch's t-test, which ``analyze --method fixed`` runs on means, with both arms assumed to
-    share the baseline SD. ``welch=False``, and a cluster design (analysed as a ratio metric),
-    plan the z-test instead; group-sequential looks use z.
+    For Welch's t-test with both arms sharing the baseline SD; ``welch=False`` and cluster designs
+    plan the z-test.
     """
     _validate_common(daily_total_traffic, n_variants, alpha, power)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
@@ -1317,7 +1223,6 @@ def fixed_horizon_duration_arpu(
     use_t = welch and cluster_design is None
     z_delta = delta / sd_eff
     if proportions is None:
-        # At least 2 users, like the sequential search: a huge standardised effect gave 0.
         n_per_variant = max(2, int(math.ceil(2.0 * ((z_alpha + z_beta) * sd_eff / delta) ** 2)))
         if use_t:
             n_per_variant = int(
@@ -1405,12 +1310,7 @@ def sequential_duration_arpu(
     absolute_mde: float | None = None,
     cluster_design: ClusterDesign | None = None,
 ) -> DurationPlan:
-    """Sample size for the ARPU mSPRT used by ``abwise analyze --method sequential``.
-
-    Finds the smallest sample size at which the always-valid test reaches the requested power
-    for every treatment arm. You may look at the results at any time, and the test can run
-    past this size.
-    """
+    """Smallest sample size at which the ARPU mSPRT reaches the power for every treatment arm."""
     _validate_common(daily_total_traffic, n_variants, alpha, power)
     r2 = _validate_cuped_r_squared(cuped_r_squared)
     proportions = _resolve_split(expected_split, n_variants)
@@ -1420,7 +1320,6 @@ def sequential_duration_arpu(
     vf, scaled = _variance_factor(r2, cluster_design)
     sd_eff = sd * math.sqrt(vf) if scaled else sd
     alpha_adj = alpha / (n_variants - 1)
-    # The analysis default at the planned means, so the plan is for the test that will run.
     if sequential_tau is not None:
         tau = validate_sequential_tau(sequential_tau)
     else:
@@ -1431,8 +1330,8 @@ def sequential_duration_arpu(
 
     def size(target: float) -> list[int]:
         if proportions is None:
-            # In units of sd_eff the plan is unit-free, and sd_eff**2 cannot under- or overflow.
-            # The validated delta, not mu2 - mu1: a 0.2 difference on a 1e15 baseline cancels.
+            # In units of sd_eff, sd_eff**2 cannot under- or overflow. The validated delta, not mu2
+            # - mu1: a 0.2 difference on a 1e15 baseline cancels.
             n = _search_msprt_n(
                 2.0,
                 delta / sd_eff,
@@ -1444,7 +1343,7 @@ def sequential_duration_arpu(
             )
             return [n] * n_variants
         p_c = proportions[0]
-        var = 1.0  # in units of sd_eff, as above
+        var = 1.0
         n_total_required = max(
             _search_msprt_n(
                 var * (1.0 / p_c + 1.0 / p_j),
@@ -1477,7 +1376,6 @@ def sequential_duration_arpu(
         cuped_r_squared=r2,
         absolute_mde=absolute_mde,
         cluster_design=cluster_design,
-        # The mSPRT is a z-type test; its inflation is quoted against the fixed z-test.
         welch=False,
     )
     inflation = (
@@ -1585,8 +1483,8 @@ def bayesian_duration_arpu(
 
     vf, scaled = _variance_factor(r2, cluster_design)
     sd_eff = sd * math.sqrt(vf) if scaled else sd
-    # Simulate in units of sd_eff: the reference-prior posterior is scale-invariant, and
-    # squaring sd in metric units underflows to 0 or overflows to inf at extreme scales (#534).
+    # Simulate in units of sd_eff: the reference-prior posterior is scale-invariant, and squaring
+    # sd in metric units under- or overflows at extreme scales.
     z_control = mu_control / sd_eff
     z_treatment = mu_treatment / sd_eff
     z_loss_cutoff = loss_cutoff / sd_eff
@@ -1608,8 +1506,8 @@ def bayesian_duration_arpu(
         n_t = min(ns[1:])
         if n_c < 2 or n_t < 2:
             return 0
-        # Exact sufficient statistics for normal data in O(1) regardless of n:
-        # x_bar ~ N(mu, sd^2 / n) independently of centered SS ~ sd^2 * chi2(n - 1).
+        # Sufficient statistics for normal data: x_bar ~ N(mu, sd^2 / n) independently of centered
+        # SS ~ sd^2 * chi2(n - 1).
         c_mean = rng.normal(z_control, 1.0 / math.sqrt(n_c), size=(sims, 1))
         t_mean = rng.normal(z_treatment, 1.0 / math.sqrt(n_t), size=(sims, 1))
         c_ss = rng.chisquare(n_c - 1, size=(sims, 1))
