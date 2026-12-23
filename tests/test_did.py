@@ -718,13 +718,15 @@ def test_unsupported_designs_are_rejected():
         "never changes within a unit, so there is no before/after contrast. If the test "
         "started in the first period, add periods from before launch",
     )
-    _design_error([[0, 0, 1, 1]] * 4, "same 'treated' schedule")
+    _design_error([[0, 0, 1, 1]] * 4, "same 'treated' schedule.*One market randomized over time")
     _design_error([[0, 0, 1, 1], off, off, off], "alone determines.*synthetic control")
     _design_error(
         [[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1], off],
         "Unit 'u3' is the only never-treated unit.*add more untreated units as controls",
     )
-    _design_error([[0, 0, 1, 1], [0, 0, 1, 1], off], "at least 4 units")
+    _design_error(
+        [[0, 0, 1, 1], [0, 0, 1, 1], off], "at least 4 units.*One market randomized over time"
+    )
 
 
 def _write_csv(path, rows, headers=("unit", "period", "outcome", "treated")):
