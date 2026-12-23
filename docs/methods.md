@@ -419,6 +419,43 @@ abwise duration --method fixed --baseline-rate 0.04 --relative-mde -0.02 --daily
 
 The error rate at the margin and the power at a true lift of 0 are on the [validation page](validation.md#non-inferiority).
 
+## A test that ended without significance
+
+"Not significant" means that the test could not tell the lift from zero. It does not mean that the change had no effect. Report the interval, because it says which lifts the test ruled out: "the change moved conversion by between -2.2% and +2.8%".
+
+To say more, compare the interval with the smallest lift worth shipping. Choose that lift before you see the result, and pass it as a [ROPE](#minimum-meaningful-lift-rope-gating):
+
+```bash
+printf 'variant,visitors,conversions\ncontrol,8000,240\ntreatment,8000,252\n' | abwise analyze - --method fixed --recommend --relative-rope 0.05
+# "rope_status": "inconclusive"
+printf 'variant,visitors,conversions\ncontrol,400000,12000\ntreatment,400000,12030\n' | abwise analyze - --method fixed --recommend --relative-rope 0.05
+# "rope_status": "equivalent"
+```
+
+Neither test is significant and both return `do_not_ship`, but they say different things. The first has a relative interval of -11.8% to +24.9%, and the second -2.2% to +2.8%. The report's Decision or Status line gives the reading in words:
+
+| `rope_status` | Report says | What you can claim |
+| --- | --- | --- |
+| `inconclusive` | could not tell | A lift above the bound is still possible, and so is no effect. |
+| `equivalent` | no meaningful effect | Any gain or loss is smaller than the ROPE's bounds. |
+| `futile` | no meaningful lift | Any gain is smaller than the upper bound. A loss larger than the lower bound is still possible. |
+
+**Was the test large enough?** Ask `abwise power` for the chance that this sample size had of detecting the MDE you planned for:
+
+```bash
+abwise power --method fixed --baseline-rate 0.03 --n-per-variant 8000 --relative-mde 0.05
+# "power": 0.0852
+```
+
+With 9% power, a non-significant result was likely even if the lift was real. With 400,000 per arm the power is 97%. Use the planned MDE here, never the lift you observed: power at the observed lift only restates the p-value (Hoenig & Heisey 2001, "The abuse of power").
+
+What to do next depends on the method:
+
+- **`fixed`:** the test has had its one look, so do not add data to it. If the result is `inconclusive` and the question still matters, plan a new, larger run with [`abwise duration`](duration.md).
+- **`sequential`:** keep collecting, or stop on the last day you fixed in advance and report the reading at that point. A ROPE passed from the first look gives a flat test a stopping rule: `--recommend` returns `do_not_ship` once the interval rules out a lift above the bound. Without a ROPE it keeps returning `continue_collecting_data` ([When a sequential test ends](duration.md#when-a-sequential-test-ends)).
+- **`bayesian`:** read `rope_status` once, at the planned sample size. Without a ROPE, a flat test usually returns `continue_collecting_data` at any size.
+- **`group-sequential`:** the test is over at the final look. Its repeated intervals cover the true lift at every look, so a reading of `equivalent` or `futile` at an interim look also holds, and the test can stop there. Use `--rope`, since `--relative-rope` is not supported.
+
 ## Standalone SRM check
 
 `abwise srm` runs the same SRM check from visitor counts alone, so you don't need conversions or a full analysis input to ask "is a 50,000 vs 48,500 split a mismatch?":

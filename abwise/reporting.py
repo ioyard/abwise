@@ -212,6 +212,61 @@ def _decided_direction(result: AnalysisResult, comp: ComparisonResult) -> int:
     return (value > 0) - (value < 0)
 
 
+class _RopeReading(NamedTuple):
+    ruled_out: bool
+    verdict: str
+    reason: str
+
+
+def _rope_reading(
+    result: AnalysisResult, comparisons: list[ComparisonResult]
+) -> _RopeReading | None:
+    """What the intervals of undecided ``comparisons`` say about the ROPE's upper bound.
+
+    ``None`` without a ROPE, or when no comparison has an interval to compare with it.
+    """
+    settings = result.analysis_settings
+    readable = [c for c in comparisons if c.rope_status not in (None, "undefined")]
+    if not readable:
+        return None
+    if settings.rope is not None:
+        kind, (low, high) = "lift", settings.rope
+        percent = readable[0].metric == "conversion_rate"
+        unit = " pp" if percent else ""
+    else:
+        assert settings.relative_rope is not None
+        kind, (low, high) = "relative lift", settings.relative_rope
+        percent, unit = True, "%"
+
+    def bound(value: float) -> str:
+        return f"{value * 100 if percent else value:+g}{unit}" if value else f"0{unit}"
+
+    def names(comps: list[ComparisonResult]) -> str:
+        if len(result.comparisons) == 1:
+            return ""
+        return f" for {', '.join(f'`{c.treatment}`' for c in comps)}"
+
+    possible = [c for c in readable if c.rope_status in ("inconclusive", "above_rope")]
+    if possible:
+        return _RopeReading(
+            False,
+            "could not tell",
+            f"a {kind} above {bound(high)} is not ruled out{names(possible)}",
+        )
+    if all(c.rope_status == "equivalent" for c in readable):
+        return _RopeReading(
+            True,
+            "no meaningful effect",
+            f"the interval rules out a {kind} outside {bound(low)} to {bound(high)}"
+            f"{names(readable)}",
+        )
+    return _RopeReading(
+        True,
+        "no meaningful lift",
+        f"the interval rules out a {kind} above {bound(high)}{names(readable)}",
+    )
+
+
 def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult | None, bool]:
     if not result.comparisons:
         return None, False
@@ -362,10 +417,20 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             )
         if action == "continue_collecting_data" and "before_planned_sample" in rec.risk_flags:
             return "- **Decision**: Keep running — the planned sample size is not reached yet."
+        blocked = {g.variant for g in result.guardrails if g.variant is not None and _blocks(g)}
+        reading = _rope_reading(
+            result,
+            [
+                c
+                for c in result.comparisons
+                if c.treatment not in blocked and _decided_direction(result, c) >= 0
+            ],
+        )
         if action == "continue_collecting_data":
+            if reading is not None and not reading.ruled_out:
+                return f"- **Decision**: Keep running — {reading.reason} yet."
             return "- **Decision**: Keep running — not enough evidence yet to call a winner."
         if action == "do_not_ship":
-            blocked = {g.variant for g in result.guardrails if g.variant is not None and _blocks(g)}
             global_guardrail_failed = any(
                 g.variant is None and not g.passed for g in result.guardrails
             )
@@ -415,6 +480,8 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"- **Decision**: Do not ship — {names} {verb} significantly better than "
                     f"`{result.control_variant}`, but {reason}."
                 )
+            if reading is not None and (reading.ruled_out or result.method == "fixed"):
+                return f"- **Decision**: Do not ship ({reading.verdict}) — {reading.reason}."
             if result.method == "fixed":
                 return (
                     "- **Decision**: Do not ship (inconclusive) — no treatment reached "
@@ -459,18 +526,27 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 f"- **Status**: Statistically significant negative lift for {target} "
                 "(no decision policy enabled)."
             )
+        reading = _rope_reading(result, [c for c in result.comparisons if c not in sig_neg])
         if sig_neg:
             names = ", ".join(f"`{c.treatment}`" for c in sig_neg)
+            others = "other arms inconclusive" if reading is None else reading.reason
             return (
                 f"- **Status**: Mixed results — statistically significant negative lift for "
-                f"{names}; other arms inconclusive (no decision policy enabled)."
+                f"{names}; {others} (no decision policy enabled)."
             )
         gs = result.analysis_settings.group_sequential
-        if result.method == "sequential" or (
+        interim = result.method == "sequential" or (
             gs is not None
             and not gs["final_look"]
             and any(_alpha_spent_early_look(gs, c.treatment) is None for c in result.comparisons)
-        ):
+        )
+        if reading is not None:
+            so_far = " so far" if interim and not reading.ruled_out else ""
+            return (
+                f"- **Status**: {reading.verdict.capitalize()}{so_far} — {reading.reason} "
+                "(no decision policy enabled)."
+            )
+        if interim:
             return (
                 "- **Status**: Inconclusive so far — significance boundary not yet reached "
                 "(no decision policy enabled)."
@@ -515,6 +591,12 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
         return (
             f"- **Status**: All treatments trail `{result.control_variant}` "
             f"(highest chance of beating control is {prob:.1%}; no decision policy enabled)."
+        )
+    reading = _rope_reading(result, result.comparisons)
+    if reading is not None:
+        return (
+            f"- **Status**: {reading.verdict.capitalize()} — {reading.reason} "
+            "(no decision policy enabled)."
         )
     return (
         f"- **Status**: Inconclusive — `{focal.treatment}` has {prob:.1%} chance of beating "
@@ -880,6 +962,9 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
                 "- **Next step**: Review the detailed metrics below "
                 "(or re-run with `--recommend` to apply a decision policy)."
             )
+        reading = _rope_reading(result, result.comparisons)
+        if reading is not None and reading.ruled_out:
+            return f"- **Next step**: The test can stop. Report that {reading.reason}."
         return (
             "- **Next step**: Keep collecting data and re-run as needed (use `abwise duration` "
             "to estimate sample size; add `--recommend` to enable policy recommendations)."
@@ -887,19 +972,37 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
     gs = result.analysis_settings.group_sequential
     if gs is not None:
         crossed = [c.treatment for c in result.comparisons if c.significant]
-        uncrossed = [c.treatment for c in result.comparisons if not c.significant]
-        spent = [name for name in uncrossed if _alpha_spent_early_look(gs, name) is not None]
+        uncrossed = [c for c in result.comparisons if not c.significant]
+        spent = [
+            c.treatment for c in uncrossed if _alpha_spent_early_look(gs, c.treatment) is not None
+        ]
         if spent and (len(spent) == len(uncrossed) or gs["final_look"]):
+            reading = _rope_reading(result, uncrossed)
+            advice = (
+                ", so report that as inconclusive, not as no effect."
+                if reading is None
+                else f". Report that {reading.reason}."
+            )
             return (
                 "- **Next step**: The test is over. "
                 f"{', '.join(f'`{name}`' for name in spent)} spent all alpha before the planned "
-                "maximum without crossing a boundary, so report that as inconclusive, not as no "
-                "effect."
+                f"maximum without crossing a boundary{advice}"
             )
-        if not uncrossed or gs["final_look"]:
+        if not uncrossed:
             return (
                 "- **Next step**: The test has reached a verdict; review the detailed metrics "
                 "below."
+            )
+        reading = _rope_reading(result, uncrossed)
+        if reading is not None and reading.ruled_out:
+            state = "is over" if gs["final_look"] else "can stop"
+            return f"- **Next step**: The test {state}. Report that {reading.reason}."
+        if gs["final_look"]:
+            names = ", ".join(f"`{c.treatment}`" for c in uncrossed)
+            detail = f": {reading.reason}" if reading is not None else ""
+            return (
+                f"- **Next step**: The test is over. {names} did not cross a boundary, so report "
+                f"that as inconclusive, not as no effect{detail}."
             )
         if crossed:
             return (

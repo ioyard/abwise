@@ -285,3 +285,55 @@ def test_stratified_frequentist_populates_overall_rope_status(method: str) -> No
     for stratum in strat["strata"]:
         assert stratum["comparisons"][0]["rope_status"] is not None
     assert strat["overall"][0]["rope_status"] is not None
+
+
+# 3.0% vs 3.15% on 8k per arm, relative interval -11.8% to +24.9%.
+UNDERPOWERED = "variant,visitors,conversions\ncontrol,8000,240\ntreatment,8000,252\n"
+# 3.0% vs 3.0075% on 400k per arm, fixed relative interval -2.2% to +2.8%.
+FLAT = "variant,visitors,conversions\ncontrol,400000,12000\ntreatment,400000,12030\n"
+COULD_NOT_TELL = "a relative lift above +5% is not ruled out"
+NO_EFFECT = "the interval rules out a relative lift outside -5% to +5%"
+
+
+@pytest.mark.parametrize(
+    ("method", "csv", "decision", "status"),
+    [
+        ("fixed", UNDERPOWERED, "Do not ship (could not tell)", "Could not tell"),
+        ("sequential", UNDERPOWERED, "Keep running", "Could not tell so far"),
+        ("bayesian", UNDERPOWERED, "Keep running", "Could not tell"),
+        ("fixed", FLAT, "Do not ship (no meaningful effect)", "No meaningful effect"),
+        ("sequential", FLAT, "Do not ship (no meaningful effect)", "No meaningful effect"),
+        ("bayesian", FLAT, "Do not ship (no meaningful effect)", "No meaningful effect"),
+    ],
+)
+def test_report_headline_follows_the_rope_reading(
+    method: str, csv: str, decision: str, status: str
+) -> None:
+    args = ("--method", method, "--relative-rope", "0.05", "--text")
+    reason = COULD_NOT_TELL if csv is UNDERPOWERED else NO_EFFECT
+    assert f"- **Decision**: {decision} — {reason}" in run(csv, *args).output
+    plain = run_cli("analyze", "-", "--no-config", *args, stdin=csv)
+    assert f"- **Status**: {status} — {reason}" in plain.output
+
+
+def test_report_names_the_arm_whose_lift_is_not_ruled_out() -> None:
+    csv = "variant,visitors,conversions\ncontrol,400000,12000\nsmall,8000,252\nflat,400000,12030\n"
+    split = ("--expected-split", "400000,8000,400000")
+    report = run(csv, "--method", "fixed", "--rope", "0.0015", *split, "--text").output
+    assert "(could not tell) — a lift above +0.15 pp is not ruled out for `small`." in report
+
+
+def test_fixed_recommendation_says_an_underpowered_test_could_not_tell() -> None:
+    rec = payload(run(UNDERPOWERED, "--method", "fixed", "--relative-rope", "0.05"))[
+        "recommendation"
+    ]
+    assert rec["action"] == "do_not_ship"
+    assert "could not tell" in rec["rationale"]
+    assert "larger run" in rec["next_best_action"]
+
+
+@pytest.mark.parametrize("method", ["bayesian", "sequential"])
+def test_flat_test_without_a_rope_is_told_how_it_can_end(method: str) -> None:
+    rec = payload(run(FLAT, "--method", method))["recommendation"]
+    assert rec["action"] == "continue_collecting_data"
+    assert "--rope" in rec["next_best_action"]

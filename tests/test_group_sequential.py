@@ -337,6 +337,34 @@ def test_the_report_names_the_crossing_not_the_latest_lift(tmp_path: Path) -> No
     assert "|z| = 0.04 vs boundary 1.97 at look 2" in result.output
 
 
+@pytest.mark.parametrize(
+    ("rope", "interim", "final"),
+    [
+        ((), "Keep the test running", "report that as inconclusive, not as no effect."),
+        (
+            ("--rope", "0.005"),
+            "Keep the test running",
+            "not as no effect: a lift above +0.5 pp is not ruled out.",
+        ),
+        (
+            ("--rope", "0.05"),
+            "The test can stop. Report that the interval rules out a lift outside -5 pp to +5 pp.",
+            "The test is over. Report that the interval rules out a lift outside -5 pp to +5 pp.",
+        ),
+    ],
+)
+def test_the_report_says_what_an_uncrossed_test_showed(
+    tmp_path: Path, rope: tuple[str, ...], interim: str, final: str
+) -> None:
+    first = write_arms(tmp_path / "a.json", {"control": (5000, 500), "t": (5000, 510)})
+    last = write_arms(tmp_path / "b.json", {"control": (10000, 1000), "t": (10000, 1015)})
+    args = ("--max-n-total", "20000", *rope, "--text")
+    assert interim in run_look(tmp_path, first, *args).output
+    report = run_look(tmp_path, last, *args).output
+    assert final in report
+    assert "reached a verdict" not in report
+
+
 def test_a_test_that_overruns_spends_the_rest_at_its_last_look(tmp_path: Path) -> None:
     first = write_arms(tmp_path / "a.json", {"control": (20000, 800), "B": (20000, 830)})
     last = write_arms(tmp_path / "b.json", {"control": (60000, 2400), "B": (60000, 2480)})
