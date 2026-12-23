@@ -600,7 +600,9 @@ The full contract is `abwise schema did-output`, or `abwise schema did-validate-
 
 `abwise did` rejects a panel in which units launch at different times. Analyse one cohort (the units that launch together) at a time. Give each run a panel with that cohort and the never-treated units only. Leave out units that were treated from the first period, because `abwise did` rejects them as controls for a later cohort.
 
-**If every unit is treated in the end,** use the last cohort as the never-treated group. Drop every period from its launch onward, then analyse each earlier cohort against it. For launches in weeks 5, 9 and 11, keep weeks 1 to 10 and compare the first two cohorts with the third. This assumes that the last cohort does not react before its own launch. It gives no estimate for the last cohort, and it needs at least two units in that cohort. It does not work for a staggered rollback, which needs never-treated units.
+**If every unit is treated in the end,** use the last cohort as the never-treated group. Drop every period from its launch onward, then analyse each earlier cohort against it. For launches in weeks 5, 9 and 11, keep weeks 1 to 10 and compare the first two cohorts with the third. This assumes that the last cohort does not react before its own launch. It gives no estimate for the last cohort, and it needs at least two units in that cohort.
+
+**If units stop treatment and the others stay treated,** code `treated` as 1 from the switch-off onward and 0 before it, then apply the same rules, with the units that stay on as the never-treated group. The estimate is the effect of switching off, so its sign is reversed, and it assumes that the effect had settled before the switch-off, because the units that stay on are the comparison.
 
 **If a cohort has one unit,** `abwise did` rejects it, because no cluster-robust standard error exists for one treated unit. Use synthetic control or a placebo test across the untreated units for that cohort, which abwise does not do. A rollout of one market per wave has only such cohorts.
 
