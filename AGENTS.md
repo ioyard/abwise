@@ -1,6 +1,6 @@
 # Agent Notes
 
-`abwise` is a statistical analysis and planning CLI (Python 3.11+, Click, NumPy) for sequential (mSPRT), group-sequential, fixed-horizon, and Bayesian A/B/n experiments plus geo/switchback difference-in-differences (`did`), designed to be called by humans, pipelines, and AI agents.
+`abwise` is a statistical analysis and planning CLI (Python 3.11+, Click, NumPy) for sequential (mSPRT), group-sequential, fixed-horizon, and Bayesian A/B/n experiments plus geo/switchback difference-in-differences (`did`), built for AI agents and pipelines first and usable by humans.
 
 ## Before you write code for an issue
 
@@ -69,9 +69,18 @@ Always use `uv` for Python commands.
 </important>
 
 <important if="you change CLI commands, options, output fields, examples, or the package version">
-- Update `README.md`, `docs/`, `skills/abwise/`, and `abwise/schemas.py` in the same change.
+- Put flag behaviour, valid combinations, input shapes, and output field descriptions in `--help`, `abwise/schemas.py`, and exit-2 error messages first. Update `README.md`, `docs/`, or `skills/abwise/` only where a fact's single home changed.
 - Prove the change on the real CLI, before and after, with `.agents/skills/verify-abwise/SKILL.md`.
 - `tests/test_docs.py` (also a pre-commit hook) fails on undocumented options, documented commands that no longer run, broken links, a stale install line, or drifted README demo output.
+</important>
+
+<important if="you are writing or editing docs, skills, docstrings, or code comments">
+- Default to delete. If prose warns about a quirk in our own code or CLI, fix the code, type, error message, schema, or test instead of documenting around it.
+- One home per fact. Never repeat `--help`, `abwise schema`, or error messages in markdown. Default to zero new markdown prose on a PR unless a change alters how a caller invokes a command or interprets a result.
+- Code comments survive only for license headers, live external quirks, statistical citations and parameterizations and numerical-stability choices, pedantic lint suppressions, or issue links for constraints code cannot express. Delete narration, banners, PR history, and internal-code warnings.
+- Docstrings stay short and functional on statistical primitives and public entry points. Skip docstrings on obvious internal helpers.
+- `skills/abwise/` holds operational judgement only (workflow order, method choice, data-quality gates, sharp edges the CLI cannot enforce). Keep `SKILL.md` at or under 1,000 words, with small reference files and no field tables or version history.
+- Keep `README.md`, `docs/stability.md`, `docs/validation.md`, and concise formulas and guarantees in `docs/methods.md`. Put human tutorials, worked examples, and integration guides outside this repo.
 </important>
 
 <important if="you are opening or reviewing a PR">
