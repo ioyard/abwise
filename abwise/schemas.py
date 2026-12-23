@@ -7,6 +7,7 @@ from .did_schema import (
     ABWISE_VERSION,
     build_did_output_schema,
     build_did_validate_output_schema,
+    risk_flags_schema,
 )
 from .models import SCHEMA_VERSION
 from .state import STATE_SCHEMA_VERSION
@@ -31,48 +32,124 @@ SCHEMA_NAMES: tuple[str, ...] = (
 )
 
 
-# Every flag `analyze` (and `--validate-only`) can put in `risk_flags`, in the order of the
-# docs/agents.md table; tests/test_docs.py keeps the two in step.
-ANALYZE_RISK_FLAGS: tuple[str, ...] = (
-    "srm_detected",
-    "stratum_srm_detected",
-    "duplicate_units",
-    "cross_arm_units",
-    "covariate_imbalance",
-    "covariate_leakage_suspected",
-    "blank_outcome_imbalance",
-    "state_mismatch",
-    "guardrail_failure",
-    "some_variants_guardrail_failure",
-    "other_variant_guardrail_failure",
-    "guardrail_inconclusive",
-    "insufficient_arpu_variance",
-    "expected_loss_undefined",
-    "relative_expected_loss_undefined",
-    "relative_rope_undefined",
-    "expected_loss_scale_mismatch",
-    "heavy_tailed_revenue",
-    "subgroup_interaction_detected",
-    "stratum_regression_detected",
-    "prior_outweighs_data",
-    "bayesian_repeated_looks",
-    "alpha_spent_before_final_look",
-    "first_look_near_maximum",
-    "fixed_horizon_peeking",
-    "before_planned_sample",
-    "past_planned_sample",
-    "sparse_conversions",
-    "stale_sequential_tau",
-    "running_interval_inconsistent",
-    "blank_outcomes",
-    "blank_unit_ids",
-    "control_inferred",
-    "other_variant_significantly_worse",
-    "some_variants_significantly_worse",
-    "aa_validation_failed",
-    "aa_resampling_failed",
-    "few_clusters",
-)
+# Every flag `analyze` (and `--validate-only`) can put in `risk_flags`, and what it means.
+ANALYZE_RISK_FLAGS: dict[str, str] = {
+    "srm_detected": "The visitor split fails the SRM check (p < 0.001).",
+    "stratum_srm_detected": "A stratum fails its SRM check (p < 0.001 / S for S strata).",
+    "duplicate_units": "A unit= id is on several rows of one arm.",
+    "cross_arm_units": "A unit= id is in more than one arm.",
+    "covariate_imbalance": "A CUPED covariate differs across arms (p < 0.001).",
+    "covariate_leakage_suspected": (
+        "A CUPED covariate copies the outcome, or the covariates explain at least 99% of its "
+        "variance, as a value measured after assignment would."
+    ),
+    "blank_outcome_imbalance": (
+        "The share of rows with a blank outcome differs across arms (p < 0.001)."
+    ),
+    "state_mismatch": (
+        "--force recorded a look past a --state mismatch. Sequential: the error bound no "
+        "longer holds, at that look or any later one. Bayesian: only that look, and a replay "
+        "of it, is flagged."
+    ),
+    "guardrail_failure": (
+        "A guardrail failed and nothing can ship: a threshold guardrail, every treatment's "
+        "guardrail, or one treatment's while the rest are ruled out too or a data-quality "
+        "flag holds the decision."
+    ),
+    "some_variants_guardrail_failure": "Some treatments failed a guardrail and cannot ship.",
+    "other_variant_guardrail_failure": "One treatment ships while another failed a guardrail.",
+    "guardrail_inconclusive": (
+        "A non-inferiority guardrail neither showed nor ruled out a regression. Fixed: that "
+        "treatment cannot ship. Sequential and Bayesian: holds the ship if it is the leader."
+    ),
+    "insufficient_arpu_variance": (
+        "An ARPU arm, pooled or in a stratum, has fewer than 2 visitors, so its variance "
+        "cannot be estimated. A treatment with no pooled variance is left out of the "
+        "decision."
+    ),
+    "expected_loss_undefined": (
+        "Bayesian: an expected loss does not exist and is null (an ARPU arm with 2 visitors "
+        "under the default prior). On the primary metric, that treatment can neither ship nor "
+        "be rejected."
+    ),
+    "relative_expected_loss_undefined": (
+        "Bayesian: the relative expected-loss threshold met a control value of 0, so no "
+        "treatment can meet it."
+    ),
+    "relative_rope_undefined": (
+        "relative_rope met a control of 0 or an unbounded relative interval, so nothing can "
+        "ship. Use an absolute rope."
+    ),
+    "expected_loss_scale_mismatch": (
+        "Bayesian: the default max_expected_loss of 0.001 is more than half the control rate, "
+        "so it is too loose. Set max_relative_expected_loss."
+    ),
+    "heavy_tailed_revenue": "ARPU has a heavy tail, so a few large values may drive the result.",
+    "subgroup_interaction_detected": (
+        "The absolute lift differs across strata (stratified.interactions). The same relative "
+        "lift on different baselines can raise it."
+    ),
+    "stratum_regression_detected": (
+        "A treatment is significantly worse in a stratum (stratified.regressions). Blocks it "
+        "only if must_not_break_strata names the stratum."
+    ),
+    "prior_outweighs_data": (
+        "Bayesian: a custom prior counts for more visitors than an arm has, pooled or in a stratum."
+    ),
+    "bayesian_repeated_looks": (
+        "Bayesian: --state holds more than one distinct look, and the thresholds hold for one "
+        "planned read."
+    ),
+    "alpha_spent_before_final_look": (
+        "Group-sequential: a comparison spent all its alpha before max_n_total. If it has not "
+        "crossed, no later look can reject: read it as inconclusive, not as no effect."
+    ),
+    "first_look_near_maximum": (
+        "Group-sequential: the first look already had at least 80% of max_n_total. The "
+        "verdict stands."
+    ),
+    "fixed_horizon_peeking": (
+        "Fixed: a look_id was given without planned_n_total, or the read is below "
+        "planned_n_total. A fixed p-value holds for one planned look."
+    ),
+    "before_planned_sample": (
+        "Fewer visitors than planned_n_total, so an opted-in recommendation cannot ship."
+    ),
+    "past_planned_sample": (
+        "More than 10% past planned_n_total, so this may be a second read of the test."
+    ),
+    "sparse_conversions": (
+        "Too few conversions for the normal approximation (an expected cell below 5), pooled "
+        "or over the strata. Fixed uses Fisher's exact test instead."
+    ),
+    "stale_sequential_tau": (
+        "Sequential: the tau pinned by --state is more than 10x off this look's default. "
+        "Start a new state file."
+    ),
+    "running_interval_inconsistent": (
+        "With --state: a running interval is empty or excludes this look's lift, by chance or "
+        "because the lift changed between looks. Quote this look's interval; the verdict "
+        "stands."
+    ),
+    "blank_outcomes": "Rows with a blank outcome were skipped.",
+    "blank_unit_ids": "Rows with a blank unit= id were left out of the unit checks.",
+    "control_inferred": (
+        "No is_control column and no arm named control, so the first arm was taken as the "
+        "control. Check control_variant."
+    ),
+    "other_variant_significantly_worse": (
+        "Fixed and sequential only: one treatment ships while another is significantly worse."
+    ),
+    "some_variants_significantly_worse": (
+        "Fixed and sequential only: nothing ships and a treatment is significantly worse."
+    ),
+    "aa_validation_failed": "An --aa check failed (aa_check.reason).",
+    "aa_resampling_failed": "--aa-resamples found a false-positive rate above alpha.",
+    "few_clusters": (
+        "A ratio arm has fewer than 20 effective clusters, pooled or in a stratum, so the "
+        "test rejects a true null more often than alpha."
+    ),
+}
 _RISK_FLAGS = {"type": "array", "items": {"type": "string", "enum": list(ANALYZE_RISK_FLAGS)}}
 
 # Every value of a comparison row's ``test``; tests/test_comparison_test.py keeps docs/methods.md in step.
@@ -3448,8 +3525,14 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "action": {
                         "type": "string",
                         "description": (
-                            "Recommended action: 'ship_<variant>', 'continue_collecting_data', "
-                            "'do_not_ship', 'investigate_data_quality', or 'stop_and_rollback'."
+                            "'investigate_data_quality': a flag that breaks validity is raised (see the "
+                            "top-level risk_flags); it comes before every other action. "
+                            "'ship_<variant>': the best treatment that meets the method's rule and "
+                            "passes its guardrails. 'stop_and_rollback' (sequential only): every "
+                            "eligible treatment is significantly worse. 'do_not_ship': guardrails or "
+                            "must_not_break_strata rule out every treatment, or the data does (fixed "
+                            "also when nothing is significant at its one look). "
+                            "'continue_collecting_data': not decided yet."
                         ),
                     },
                     "rationale": {"type": "string", "description": "Why this action, in words."},
@@ -4240,18 +4323,16 @@ def build_analyze_output_schema() -> dict[str, Any]:
                 "description": "The sample ratio mismatch check on all visitors.",
             },
             "risk_flags": {
-                **deepcopy(_RISK_FLAGS),
+                **risk_flags_schema(ANALYZE_RISK_FLAGS),
                 "description": (
-                    "Experiment and data-quality risk flags (always present, possibly empty, even when "
-                    "recommendation is null). Flags meaning assignment, data or validity is broken — "
-                    "'srm_detected', 'stratum_srm_detected', 'duplicate_units', 'cross_arm_units', "
-                    "'covariate_imbalance', 'covariate_leakage_suspected' (a CUPED covariate copies "
-                    "the outcome, or the covariates explain at least 99% of its variance, as a value "
-                    "measured after assignment would), 'blank_outcome_imbalance' (differential blank "
-                    "outcome rates across arms at p < 0.001), and 'state_mismatch' (a --state history "
-                    "compromised by --force) — make an opted-in recommendation "
-                    "'investigate_data_quality'; all except 'state_mismatch' (which cannot combine "
-                    "with --aa) also fail --aa."
+                    "What to check before trusting the result (always present, possibly empty, even "
+                    "when recommendation is null). 'srm_detected', 'stratum_srm_detected', "
+                    "'duplicate_units', 'cross_arm_units', 'covariate_imbalance', "
+                    "'covariate_leakage_suspected', 'blank_outcome_imbalance' and 'state_mismatch' "
+                    "mean the assignment, data or validity is broken: do not act on the lifts. They "
+                    "make an opted-in recommendation 'investigate_data_quality' and, except "
+                    "'state_mismatch' (--state cannot combine with --aa), fail --aa. The other flags "
+                    "change a recommendation only where their description says so."
                 ),
             },
             "recommendation": _nullable(
@@ -4394,7 +4475,10 @@ def build_validate_output_schema() -> dict[str, Any]:
             "arpu_tail_diagnostics": _arpu_tail_diagnostics_schema(),
             "risk_flags": {
                 **deepcopy(_RISK_FLAGS),
-                "description": "Data-quality and peeking risk flags detected before inference.",
+                "description": (
+                    "Data-quality and peeking risk flags detected before inference. 'abwise schema "
+                    "analyze-output' says what each means."
+                ),
             },
         },
         "required": [

@@ -22,6 +22,42 @@ def _object(properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def risk_flags_schema(meanings: dict[str, str]) -> dict[str, Any]:
+    """An array of the flags in ``meanings``, each described in the schema."""
+    described = [{"const": flag, "description": text} for flag, text in meanings.items()]
+    return {
+        "type": "array",
+        "items": {"type": "string", "enum": list(meanings), "oneOf": described},
+    }
+
+
+_VALIDATE_RISK_FLAGS: dict[str, str] = {
+    "pre_trend_violation": (
+        "Treated and never-treated units were not moving in parallel before treatment "
+        "(pre_trend.status 'failed'): do not read the estimate as the effect."
+    ),
+    "pre_trend_untested": "Fewer than 2 pre-treatment periods, so parallel trends are untested.",
+    "few_clusters": (
+        "Under 5 treated or 5 never-treated units, or under 4 degrees of freedom: the test has "
+        "little power and its p-value is approximate."
+    ),
+    "zero_variance": (
+        "The residual variance is 0, so there is no p-value or interval. In --validate-only: all "
+        "units move identically over time."
+    ),
+    "negative_weights": (
+        "Over 5% of the treated weight is negative (panel.negative_weight_share), so the estimate "
+        "can be badly off if the effect varies between units or periods."
+    ),
+}
+_RISK_FLAGS: dict[str, str] = {
+    **_VALIDATE_RISK_FLAGS,
+    "influential_unit": (
+        "The result rests on one unit: dropping any of leave_one_out.overturning_units overturns it."
+    ),
+}
+
+
 def _optional_number() -> dict[str, Any]:
     return {"type": ["number", "null"]}
 
@@ -53,9 +89,20 @@ def _shared_properties() -> dict[str, Any]:
             "status": {
                 "type": "string",
                 "enum": ["passed", "failed", "not_testable", "not_applicable"],
+                "description": (
+                    "'passed' does not prove parallel trends: the slope test finds a trend of "
+                    "minimum_detectable_slope only 80% of the time, and one that size would bias "
+                    "the estimate by effect_bias_at_minimum_detectable_slope."
+                ),
             },
             "n_pre_periods": {"type": ["integer", "null"], "minimum": 0},
-            "p_value": _p_value(),
+            "p_value": {
+                **_p_value(),
+                "description": (
+                    "The smaller of slope_p_value and joint_p_value, Bonferroni-adjusted for the "
+                    "tests run."
+                ),
+            },
             "slope_difference": _optional_number(),
             "slope_standard_error": {"type": ["number", "null"], "minimum": 0},
             "slope_p_value": _p_value(),
@@ -70,13 +117,6 @@ def _shared_properties() -> dict[str, Any]:
             "reason": {"type": ["string", "null"]},
         }
     )
-    flags = [
-        "pre_trend_violation",
-        "pre_trend_untested",
-        "few_clusters",
-        "zero_variance",
-        "negative_weights",
-    ]
     return {
         "schema_version": {"type": "string", "const": SCHEMA_VERSION},
         "abwise_version": ABWISE_VERSION,
@@ -85,7 +125,7 @@ def _shared_properties() -> dict[str, Any]:
         "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
         "panel": panel,
         "pre_trend": pre_trend,
-        "risk_flags": {"type": "array", "items": {"type": "string", "enum": flags}},
+        "risk_flags": risk_flags_schema(_VALIDATE_RISK_FLAGS),
     }
 
 
@@ -114,7 +154,14 @@ def _leave_one_out() -> dict[str, Any]:
             "estimate_without_most_influential": _optional_number(),
             "sign_changes": {"type": "boolean"},
             "significance_changes": {"type": "boolean"},
-            "overturning_units": units,
+            "overturning_units": {
+                **units,
+                "description": (
+                    "Units whose removal flips a significant estimate's sign or leaves it not "
+                    "significant and inside the full panel's margin, or makes an inconclusive "
+                    "result significant with an interval that excludes the full-panel estimate."
+                ),
+            },
             "refits": {"type": "array", "items": refit},
         }
     )
@@ -124,7 +171,6 @@ def build_did_output_schema() -> dict[str, Any]:
     """Return the JSON Schema for ``abwise did`` JSON output payloads."""
     number = {"type": "number"}
     shared = _shared_properties()
-    flags = [*shared["risk_flags"]["items"]["enum"], "influential_unit"]
     effect = _object(
         {
             "estimate": number,
@@ -160,7 +206,7 @@ def build_did_output_schema() -> dict[str, Any]:
                 "panel": shared["panel"],
                 "pre_trend": shared["pre_trend"],
                 "leave_one_out": _leave_one_out(),
-                "risk_flags": {"type": "array", "items": {"type": "string", "enum": flags}},
+                "risk_flags": risk_flags_schema(_RISK_FLAGS),
             }
         ),
     }
