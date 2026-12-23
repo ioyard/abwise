@@ -726,17 +726,28 @@ def _evaluate_statistical_guardrail(
     verdicts: list[tuple[ComparisonResult, bool, bool, str]] = []
     if inp.method == "bayesian":
         rates, draws, _ = _draw_bayesian_samples(sub_inp, [control, *treatments])
+        # The verdict reads the draws the comparison does, where arms whose constant ratios or
+        # means tie up to rounding share one value (#830).
+        snapped: dict[str, np.ndarray] = {}
         comparisons, _ = _summarize_bayesian_draws(
-            ordered, control, treatments, item.metric, rates, draws, alpha=inp.alpha
+            ordered,
+            control,
+            treatments,
+            item.metric,
+            rates,
+            draws,
+            alpha=inp.alpha,
+            snapped_draws_out=snapped,
         )
+        c_draws = snapped[control.name]
         effective_control = 0.0 if control_is_zero else rates[0]
         # The margin moves with each control draw, so the posterior carries the control's own
         # uncertainty about the margin (issue #172).
-        margin = 0.0 if control_is_zero else item.max_relative_change * np.abs(draws[0])
+        margin = 0.0 if control_is_zero else item.max_relative_change * np.abs(c_draws)
         note = _zero_control_note(effective_control, item.max_relative_change)
         note = f"; {note}" if note else ""
-        for comp, treatment, t_draws in zip(comparisons, treatments, draws[1:], strict=True):
-            diff = t_draws - draws[0]
+        for comp, treatment in zip(comparisons, treatments, strict=True):
+            diff = snapped[treatment.name] - c_draws
             beyond = diff > margin if direction == "decrease" else diff < -margin
             prob = float(np.mean(beyond))
             no_events = _no_events_either_way(comp)

@@ -349,6 +349,44 @@ def test_a_tie_with_a_remnant_of_variance_is_not_a_difference(method: str) -> No
             assert comp.p_value > 0.5
 
 
+def test_one_price_in_both_arms_is_not_a_bayesian_guardrail_regression() -> None:
+    # Issue #830: every item costs 19.99, and the two ratios differ in their last digit.
+    def arm(name: str, visitors: int, y: float, yy: float, x: int, xx: int, xy: float) -> dict:
+        return {
+            "name": name,
+            "visitors": visitors,
+            "numerator_sum": y,
+            "numerator_sum_squares": yy,
+            "denominator_sum": x,
+            "denominator_sum_squares": xx,
+            "numerator_denominator_sum": xy,
+        }
+
+    payload = {
+        "experiment_name": "flat-price",
+        "method": "bayesian",
+        "primary_metric": "conversion_rate",
+        "variants": [
+            {"name": "control", "is_control": True, "visitors": 5000, "conversions": 500},
+            {"name": "treatment", "visitors": 4900, "conversions": 490},
+        ],
+        "guardrails": [
+            {
+                "name": "price_per_item",
+                "metric": "ratio",
+                "direction": "increase",
+                "max_relative_change": 0,
+                "variants": [
+                    arm("control", 5000, 297091.38, 21497686.179799996, 14862, 53798, 1075422.02),
+                    arm("treatment", 4900, 291134.36, 21081302.875599995, 14564, 52756, 1054592.44),
+                ],
+            }
+        ],
+    }
+    (guardrail,) = analyze(parse_payload(payload)).guardrails
+    assert guardrail.outcome == "inconclusive"
+
+
 def test_centred_sums_of_a_few_distinct_values_do_not_drift() -> None:
     # Whole items at one price. A BLAS dot product was off by hundreds of ulps here, and by a
     # different amount per thread count, which hid the variance the sums are combined into.
