@@ -372,7 +372,7 @@ class LookHistory:
         return next((look for look in self.looks[::-1] if look.get("input_hash") == current), None)
 
     def _rewind_if_replay(
-        self, inp: AnalysisInput, mismatches: Callable[[], list[str]] | None = None
+        self, inp: AnalysisInput, mismatches: Callable[[], list[str]]
     ) -> dict[str, Any] | None:
         """The last recorded look when this run repeats it, else None.
 
@@ -386,7 +386,7 @@ class LookHistory:
         data = self._data
         *older, last = self.looks
         self._data = {**data, "looks": older}
-        if mismatches is None or mismatches() == last.get("mismatches", []):
+        if mismatches() == last.get("mismatches", []):
             self.replayed = True
             return last
         self._data = data

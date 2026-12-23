@@ -4114,7 +4114,7 @@ def build_bayesian_state_schema() -> dict[str, Any]:
             "entry per distinct look at the experiment. A run is flagged "
             "'bayesian_repeated_looks' once it holds a look with another input_hash. A look "
             "with fewer visitors in an arm than an earlier look (since the last forced look) is "
-            "rejected unless it replays the last look or passes --force. A run "
+            "rejected unless it replays a recorded look or passes --force. A run "
             "with a recorded input_hash is never appended again. Versioned "
             f"by state_schema_version ({STATE_SCHEMA_VERSION!r}), separately from the output "
             "schema_version. "

@@ -77,7 +77,7 @@ def test_a_forced_look_is_replayed_with_or_without_force(tmp_path: Path, method:
     assert (tmp_path / "state.json").read_bytes() == before
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", ["sequential", "group-sequential"])
 def test_an_older_look_with_lower_counts_needs_force(tmp_path: Path, method: str) -> None:
     for number in (1, 2):
         _json(_look(tmp_path, method, number, "--look-id", f"day-{number}"))
@@ -87,7 +87,6 @@ def test_an_older_look_with_lower_counts_needs_force(tmp_path: Path, method: str
     needle = "visitors for control decreased from 20000 to 10000"
     invoke_fails(stale, 1, "identical to look 1", "day-1", needle)
     assert ("--force" in stale.output) == (method != "group-sequential")
-    # A restatement needs a new file only where evidence is carried from look to look.
     assert ("start a new state file" in stale.output) == (method == "sequential")
     assert state.read_bytes() == before
     if method == "group-sequential":
@@ -96,12 +95,22 @@ def test_an_older_look_with_lower_counts_needs_force(tmp_path: Path, method: str
     forced = _json(_look(tmp_path, method, 1, "--force"))
 
     assert "state_mismatch" in forced["risk_flags"]
-    # The Bayesian ledger holds each input once, so there the output says nothing was recorded.
-    recorded = method == "sequential"
-    assert forced["analysis_settings"]["replayed_look"] is not recorded
-    assert (state.read_bytes() != before) == recorded
+    assert forced["analysis_settings"]["replayed_look"] is False
     looks = json.loads(state.read_text(encoding="utf-8"))["looks"]
-    assert [look["forced"] for look in looks] == [False, False, True][: 3 if recorded else 2]
+    assert [look["forced"] for look in looks] == [False, False, True]
+
+
+def test_any_recorded_bayesian_look_is_replayed_with_or_without_force(tmp_path: Path) -> None:
+    for number in (1, 2):
+        _json(_look(tmp_path, "bayesian", number))
+    before = (tmp_path / "state.json").read_bytes()
+
+    for extra in ([], ["--force"]):
+        replay = _json(_look(tmp_path, "bayesian", 1, *extra))
+        assert replay["analysis_settings"]["replayed_look"] is True
+        assert replay["risk_flags"] == ["bayesian_repeated_looks"]
+
+    assert (tmp_path / "state.json").read_bytes() == before
 
 
 @pytest.mark.parametrize("method", ["sequential", "bayesian"])
