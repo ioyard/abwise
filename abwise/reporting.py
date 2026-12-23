@@ -1567,12 +1567,30 @@ def _group_sequential_lines(gs: dict | None) -> list[str]:
     return lines
 
 
-def _sequential_state_lines(seq: dict | None) -> list[str]:
+def _capped_revenue_share(result: AnalysisResult, winsor: dict[str, Any]) -> float:
+    """The share of the capped revenue that the rows at the ``--winsorize`` cap hold.
+
+    It is 1 when every payment is capped. 0 when the output does not hold the arms' means.
+    """
+    interp = result.analysis_settings.input_interpretation
+    means = (interp.get("arpu_tail_diagnostics") or {}).get("per_variant_mean") or {}
+    counts = dict(zip(result.srm.variants or [], result.srm.observed, strict=False))
+    total = sum(float(mean or 0.0) * counts.get(name, 0) for name, mean in means.items())
+    at_cap = float(winsor.get("capped_rate", 0.0)) * sum(counts.values())
+    return at_cap * float(winsor.get("cap_value") or 0.0) / total if total > 0.0 else 0.0
+
+
+def _sequential_state_lines(seq: dict | None, winsor: dict | None = None) -> list[str]:
     """Summary lines for a look tracked with ``--state``."""
     if seq is None:
         return []
+    uncapped = (
+        ""
+        if not winsor or winsor.get("cap_look") == 1
+        else (", unless that look came before the one that sets the `--winsorize` cap")
+    )
     rule = (
-        "a threshold crossed at any look stays crossed (running max e-value)"
+        f"a threshold crossed at any look stays crossed (running max e-value){uncapped}"
         if seq["stopping_rule"] == "running_max"
         else "decided on this look's e-values"
     )
@@ -1775,7 +1793,11 @@ def build_markdown_report(result: AnalysisResult) -> str:
                 f"`{settings.sequential_tau or 'default (10% of the average arm rate or mean)'}`",
             ]
         )
-        lines.extend(_sequential_state_lines(settings.sequential_state))
+        lines.extend(
+            _sequential_state_lines(
+                settings.sequential_state, settings.input_interpretation.get("winsorization")
+            )
+        )
     per_stratum = _per_stratum_tests_line(result)
     if per_stratum is not None:
         lines.append(per_stratum)
@@ -1833,12 +1855,30 @@ def build_markdown_report(result: AnalysisResult) -> str:
             lines.append(f"- Blank outcome balance: passed (p={p_text}; rates: {rate_summary})")
     winsor = interp.get("winsorization")
     if isinstance(winsor, dict):
+        cap_look = winsor.get("cap_look")
+        source = "" if cap_look is None else f" (set at look {cap_look})"
         lines.append(
             f"- Winsorization: pooled q=`{winsor.get('quantile')}`, "
-            f"cap={_fmt_float(winsor.get('cap_value'), 4)}, "
+            f"cap={_fmt_float(winsor.get('cap_value'), 4)}{source}, "
             f"capped={winsor.get('capped_count')} ({_fmt_pct(float(winsor.get('capped_rate', 0.0)))}), "
             f"variance reduction={_fmt_pct(float(winsor.get('variance_reduction_ratio', 0.0)))}"
         )
+        # Both cutoffs are rare when look 1 had enough payers. The second is for few payers,
+        # where capping every one of them may still be under twice the target.
+        target = 1.0 - float(winsor.get("quantile") or 0.0)
+        rate = float(winsor.get("capped_rate", 0.0))
+        most = _capped_revenue_share(result, winsor) > 0.85
+        if cap_look is not None and (rate > 2 * target or (rate > 1.5 * target and most)):
+            effect = (
+                "and those rows hold most of the capped revenue, so the lift mainly measures who "
+                "paid, not how much."
+                if most
+                else "so the lift leaves out more of the large orders than planned."
+            )
+            lines.append(
+                f"- The cap was set at look {cap_look} and now caps {_fmt_pct(rate)} of rows, "
+                f"against the {_fmt_pct(target)} that `--winsorize` asks for, {effect}"
+            )
     tail_diag = interp.get("arpu_tail_diagnostics")
     if isinstance(tail_diag, dict) and tail_diag.get("heavy_tailed"):
         if tail_diag.get("source") == "row_level":

@@ -427,7 +427,8 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
                 **_E_VALUE_MAP,
                 "description": (
                     "Each treatment's largest e-value over this look and the earlier looks it "
-                    "builds on: not forced, SRM passed, and run with the same tau."
+                    "builds on: not forced, SRM passed, run with the same tau, and not before "
+                    "the look that set the --winsorize cap."
                 ),
             },
             "running_max_look_numbers": {
@@ -754,7 +755,10 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
             "first_crossing_look": {
                 **treatment_map,
                 "additionalProperties": {"type": ["integer", "null"], "minimum": 1},
-                "description": "The look at which each treatment first crossed, or null.",
+                "description": (
+                    "The look at which each treatment first crossed, or null. Earlier looks that "
+                    "failed SRM or came before the look that set the --winsorize cap are left out."
+                ),
             },
             "running_intervals": {
                 **treatment_map,
@@ -773,7 +777,8 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                 },
                 "description": (
                     "The intersection of the repeated confidence intervals of this look and "
-                    "earlier SRM-passing looks, per treatment (null when they do not overlap)."
+                    "the earlier looks first_crossing_look counts, per treatment (null when "
+                    "they do not overlap)."
                 ),
             },
             "srm_failed_looks": {
@@ -3920,8 +3925,11 @@ def build_sequential_state_schema() -> dict[str, Any]:
                 "description": (
                     "The first look's --winsorize quantile and whether --winsorize-covariates "
                     "also capped the CUPED covariates; null without --winsorize. A later look "
-                    "that changes it is a mismatch. Absent in files written before abwise "
-                    "recorded it, which are not checked."
+                    "that changes it is a mismatch. cap is the outcome cap that looks after "
+                    "cap_look reuse; both are null until a look has a cap at or above its "
+                    "smallest payment. Absent in files written before abwise recorded it, "
+                    "which are not checked; in a file without cap, each look's cap comes from "
+                    "its own data."
                 ),
                 **_nullable(
                     {
@@ -3933,6 +3941,8 @@ def build_sequential_state_schema() -> dict[str, Any]:
                                 "exclusiveMaximum": 1,
                             },
                             "covariates": {"type": "boolean"},
+                            "cap": {"type": ["number", "null"]},
+                            "cap_look": {"type": ["integer", "null"], "minimum": 1},
                         },
                         "required": ["quantile", "covariates"],
                         "additionalProperties": False,

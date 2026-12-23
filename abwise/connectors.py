@@ -1361,6 +1361,18 @@ def _refuse_constant_outcome_cap(
     )
 
 
+def _cap_to_keep(groups: dict[str, np.ndarray], cap: float) -> float | None:
+    """``cap`` if later ``--state`` looks may reuse it, or None when too few rows set it.
+
+    Below the smallest payment (the smallest value above 0 and above the minimum), the cap would
+    leave every payment equal at every later look, so the test would only see who paid. That is
+    also so when no row holds a payment yet, or when every outcome is equal.
+    """
+    pooled = np.concatenate(list(groups.values()))
+    payments = pooled[pooled > max(float(pooled.min()), 0.0)]
+    return cap if payments.size and cap >= payments.min() else None
+
+
 def _winsorize_covariates_option(defaults: dict[str, Any]) -> bool:
     """Whether ``--winsorize-covariates`` is set, rejecting non-boolean config values."""
     value = defaults.get("winsorize_covariates")
@@ -1734,7 +1746,9 @@ def _build_payload_from_row_level(
         if copies:
             extra_interpretation["covariates_equal_to_outcome"] = copies
         if winsorize is not None:
-            arrays, winsor_diag = winsorize_pooled(raw_arrays, winsorize)
+            cap, cap_look = defaults.get("_winsorize_cap", (None, None))
+            arrays, winsor_diag = winsorize_pooled(raw_arrays, winsorize, cap=cap)
+            winsor_diag["cap_look"] = cap_look
             _refuse_constant_outcome_cap(raw_arrays, winsorize, winsor_diag["cap_value"])
             if winsorize_covariates:
                 cov_mats, winsor_diag["covariates"] = _winsorize_covariates(
@@ -1742,7 +1756,9 @@ def _build_payload_from_row_level(
                 )
             extra_interpretation["winsorization"] = winsor_diag
             extra_interpretation["_winsorization"] = RowWinsorization(
-                winsor_diag["quantile"], winsorize_covariates
+                winsor_diag["quantile"],
+                winsorize_covariates,
+                _cap_to_keep(raw_arrays, winsor_diag["cap_value"]),
             )
         else:
             arrays = raw_arrays

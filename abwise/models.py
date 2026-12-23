@@ -196,6 +196,8 @@ class RowWinsorization:
 
     quantile: float
     covariates: bool
+    # The outcome cap a state file may keep for later looks, or None (connectors._cap_to_keep).
+    cap: float | None
 
 
 class RowBootstrapCI(dict):
