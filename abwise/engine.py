@@ -588,6 +588,8 @@ def _analyze(
     # After the state history: a sequential or group-sequential look may replace the intervals.
     attach_rope_status(comparisons, rope=inp.rope, relative_rope=inp.relative_rope)
     attach_non_inferiority(comparisons, inp.non_inferiority_margin)
+    if sequential_history is not None and inp.non_inferiority_margin is not None:
+        sequential_history.decide_non_inferiority(comparisons, inp.non_inferiority_margin)
     secondary_results = evaluate_secondary_metrics(inp)
     stratified_result = evaluate_stratified(inp) if inp.strata else None
 

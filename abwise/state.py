@@ -77,7 +77,7 @@ _REQUIRED = (
     "created_at",
     "looks",
 )
-_OPTIONAL = ("cuped_settings", "winsorization")
+_OPTIONAL = ("cuped_settings", "winsorization", "non_inferiority_margin")
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
 _WINSORIZATION_FIELDS = ("quantile", "covariates")
 _LOOK_FIELDS = (
@@ -108,6 +108,8 @@ _COMPARISON_NUMBERS = {
 _COMPARISON_INTERVAL = {"ci_low", "ci_high", "running_ci_low", "running_ci_high"}  # or null
 # p_value and significant are both null for an ARPU arm with fewer than 2 visitors (#243).
 _COMPARISON_FIELDS = {*_COMPARISON_NUMBERS, *_COMPARISON_INTERVAL, "p_value", "significant"}
+# A number or null; absent in looks written before it was recorded (issue #494).
+_RELATIVE_BOUND = "relative_ci_low"
 
 # What defines a statistical guardrail's test: a look that changes any of these, or adds or
 # drops a guardrail, does not continue the recorded one (issue #484).
@@ -480,6 +482,14 @@ class LookHistory:
                     f"winsorization: {_describe_winsorization(before)} in the state file, "
                     f"{_describe_winsorization(current)} now"
                 )
+        # Absent in files written before it was recorded: the next look records it.
+        if "non_inferiority_margin" in self._data:
+            before, current = self._data["non_inferiority_margin"], inp.non_inferiority_margin
+            if before != current:
+                out.append(
+                    f"non_inferiority_margin: {_describe_margin(before)} in the state file, "
+                    f"{_describe_margin(current)} now"
+                )
         treatments = [v.name for v in inp.variants if not v.is_control]
         changed = treatments_mismatch(self._data["treatments"], inp)
         if changed:
@@ -637,9 +647,9 @@ class LookHistory:
             regressed_look = self.look_number
         non_inferior_look = None
         if regressed_look is None:
-            non_inferior_look = next((n for n, r in counted if r["non_inferior"]), None)
-            if non_inferior_look is None or beyond_margin:
-                non_inferior_look = self.look_number if non_inferior else None
+            non_inferior_look = self._non_inferior_look(
+                [n for n, r in counted if r["non_inferior"]], non_inferior, beyond_margin
+            )
         self._guardrail_verdicts.setdefault(item.name, {})[treatment] = {
             "regressed": regressed,
             "non_inferior": non_inferior,
@@ -647,6 +657,41 @@ class LookHistory:
             "non_inferior_look": non_inferior_look,
         }
         return regressed_look, non_inferior_look
+
+    def _non_inferior_look(
+        self, shown_at: list[int], shown_now: bool, beyond_margin: bool
+    ) -> int | None:
+        """The look non-inferiority stands from: the first of the earlier looks ``shown_at``,
+        unless this look's estimate is ``beyond_margin``, where only this look counts."""
+        if shown_at and not beyond_margin:
+            return shown_at[0]
+        return self.look_number if shown_now else None
+
+    def decide_non_inferiority(self, comparisons: list[ComparisonResult], margin: float) -> None:
+        """Let the primary metric's non-inferiority stand across looks, as a guardrail's does
+        (``decide_guardrail``), over the looks ``_counted_looks`` counts (issue #494).
+
+        A verdict that stands from an earlier look is reported with that look's bound. A look
+        forced to another margin continues no earlier verdict.
+        """
+        continues = self._data is not None and self._data.get("non_inferiority_margin") == margin
+        for comp in comparisons:
+            verdict = comp.non_inferiority
+            assert verdict is not None
+            bounds = {
+                number: record[_RELATIVE_BOUND]
+                for number, record in (self._counted_looks(comp.treatment) if continues else [])
+                if record.get(_RELATIVE_BOUND) is not None
+            }
+            look = self._non_inferior_look(
+                [number for number, bound in bounds.items() if bound > -margin],
+                verdict.non_inferior is True,
+                comp.relative_lift is None or comp.relative_lift < -margin,
+            )
+            verdict.non_inferior_look = look
+            if look in bounds:
+                verdict.deciding_bound = bounds[look]
+                verdict.non_inferior, verdict.null_reason = True, None
 
     def _guardrail_settings(self) -> dict[str, dict[str, dict[str, Any]]]:
         out: dict[str, dict[str, dict[str, Any]]] = {}
@@ -871,6 +916,7 @@ class LookHistory:
             name for name in taus if taus[name] is not None and self._taus.pinned_explicitly(name)
         )
         data["guardrails"] = self._recorded_guardrails(data.get("guardrails"), inp)
+        data.setdefault("non_inferiority_margin", inp.non_inferiority_margin)
         fields = COUNT_FIELDS.get(inp.primary_metric, ("visitors",))
         running = seq["running_max_e_values"]
         intervals = seq["running_intervals"]
@@ -897,6 +943,7 @@ class LookHistory:
                         "ci_high": c.ci_high,
                         "running_ci_low": intervals[c.treatment]["ci_low"],
                         "running_ci_high": intervals[c.treatment]["ci_high"],
+                        _RELATIVE_BOUND: c.relative_ci_low,
                     }
                     for c in result.comparisons
                 },
@@ -1072,6 +1119,10 @@ def _describe_winsorization(settings: dict[str, Any] | None) -> str:
     return f"--winsorize {settings['quantile']}{covariates}"
 
 
+def _describe_margin(margin: float | None) -> str:
+    return "no margin" if margin is None else repr(margin)
+
+
 def _winsorization_problem(data: dict[str, Any]) -> str | None:
     settings = data.get("winsorization")
     if settings is None:
@@ -1179,6 +1230,9 @@ def _validate(data: Any, path: str) -> None:
     winsorization = _winsorization_problem(data)
     if winsorization:
         raise fail(winsorization)
+    margin = data.get("non_inferiority_margin")
+    if margin is not None and not (_is_number(margin) and 0 < margin < 1):
+        raise fail("non_inferiority_margin must be null or a number between 0 and 1.")
     if not _is_str_list(data["treatments"]) or not data["treatments"]:
         raise fail("treatments must be a non-empty list of variant names.")
     taus: Any = data["sequential_tau"]
@@ -1391,7 +1445,7 @@ def _look_problem(look: Any, number: int) -> str | None:
     for name, comp in comparisons.items():
         if (
             not isinstance(comp, dict)
-            or set(comp) != _COMPARISON_FIELDS
+            or set(comp) - {_RELATIVE_BOUND} != _COMPARISON_FIELDS
             or not (
                 (comp["p_value"] is None and comp["significant"] is None)
                 or (
@@ -1402,6 +1456,7 @@ def _look_problem(look: Any, number: int) -> str | None:
             )
             or not all(_is_number(comp[k]) for k in _COMPARISON_NUMBERS)
             or not all(comp[k] is None or _is_number(comp[k]) for k in _COMPARISON_INTERVAL)
+            or not (comp.get(_RELATIVE_BOUND) is None or _is_number(comp[_RELATIVE_BOUND]))
             or comp["sequential_tau"] < 0
             or comp["e_value"] < 0
             or comp["running_max_e_value"] < 0
@@ -1409,7 +1464,8 @@ def _look_problem(look: Any, number: int) -> str | None:
             return (
                 f".comparisons.{name} must hold numeric {', '.join(sorted(_COMPARISON_NUMBERS))} "
                 "(e-values and sequential_tau >= 0), "
-                f"{', '.join(sorted(_COMPARISON_INTERVAL))} as numbers or null, and p_value in "
+                f"{', '.join(sorted(_COMPARISON_INTERVAL))} (and any {_RELATIVE_BOUND}) as "
+                "numbers or null, and p_value in "
                 "[0, 1] with significant true or false, or both null."
             )
         if comp["running_max_e_value"] < comp["e_value"]:

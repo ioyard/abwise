@@ -292,6 +292,14 @@ def _sequential_look_schema() -> dict[str, Any]:
                                 "there is none or they do not overlap."
                             ),
                         },
+                        "relative_ci_low": {
+                            "type": ["number", "null"],
+                            "description": (
+                                "This look's relative_ci_low, which a later look's "
+                                "non_inferiority verdict can stand on. Absent in looks "
+                                "written before abwise recorded it."
+                            ),
+                        },
                     },
                     "required": [
                         "e_value",
@@ -1094,7 +1102,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                                 "description": (
                                     "relative_ci_low, the lower bound of the "
                                     "(1 - alpha_per_comparison) relative interval; null when "
-                                    "there is no finite bound."
+                                    "there is no finite bound. When the verdict stands from an "
+                                    "earlier look (non_inferior_look), that look's bound."
                                 ),
                             },
                             "non_inferior": {
@@ -1106,14 +1115,29 @@ def _comparison_result_schema() -> dict[str, Any]:
                                 ),
                             },
                             "null_reason": {"type": ["string", "null"]},
+                            "non_inferior_look": {
+                                "type": ["integer", "null"],
+                                "minimum": 1,
+                                "description": (
+                                    "With a sequential --state, the first look non-inferiority "
+                                    "was shown at, if it stands: until an estimate is beyond "
+                                    "the margin. null otherwise."
+                                ),
+                            },
                         },
-                        "required": ["margin", "deciding_bound", "non_inferior", "null_reason"],
+                        "required": [
+                            "margin",
+                            "deciding_bound",
+                            "non_inferior",
+                            "null_reason",
+                            "non_inferior_look",
+                        ],
                         "additionalProperties": False,
                     },
                     {"type": "null"},
                 ],
                 "description": (
-                    "Fixed primary comparisons with non_inferiority_margin only: the "
+                    "Fixed and sequential primary comparisons with non_inferiority_margin only: the "
                     "non-inferiority verdict on the relative lift. null otherwise, including "
                     "for guardrail and secondary-metric comparisons."
                 ),
@@ -1731,12 +1755,15 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "default": None,
                 "description": (
                     "Optional relative non-inferiority margin for the primary metric, a "
-                    "fraction of the control (e.g. 0.02 for 2%). method='fixed' only. Each "
+                    "fraction of the control (e.g. 0.02 for 2%). method='fixed' or 'sequential' "
+                    "only. Each "
                     "comparison reports non_inferiority: non-inferior when relative_ci_low "
                     "> -margin, a one-sided test at alpha_per_comparison / 2. With the "
                     "recommendation on, ships the non-inferior treatment with the largest "
-                    "relative lift, otherwise do_not_ship. Not with strata, correction "
-                    "'holm' or 'bh', rope or relative_rope."
+                    "relative lift, otherwise do_not_ship (for sequential, stop_and_rollback "
+                    "when every treatment is significantly worse, else "
+                    "continue_collecting_data). Not with strata, correction 'holm', 'bh' or "
+                    "'ebh', rope or relative_rope."
                 ),
             },
             "planned_n_total": {
@@ -2267,7 +2294,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             {"type": "null"},
                         ],
                         "description": (
-                            "The configured non-inferiority test (fixed only), or null when "
+                            "The configured non-inferiority test (fixed and sequential), or null when "
                             "no non_inferiority_margin is set."
                         ),
                     },
@@ -2389,7 +2416,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "'always_valid_p_value' (sequential) and 'repeated_p_value' "
                     "(group-sequential, from the alpha-spending boundary) are adjusted p-values "
                     "from 'comparisons'; 'srm_p_value' is the SRM test's. A p-value is not the "
-                    "probability that the effect is real. 'relative_ci_low' (fixed with "
+                    "probability that the effect is real. 'relative_ci_low' (with "
                     "non_inferiority_margin) is the deciding bound of a non-inferiority "
                     "decision: the shipped treatment's relative_ci_low, or the highest one "
                     "when none clears -margin. 'rule' means a read below planned_n_total, a "
@@ -3834,6 +3861,16 @@ def build_sequential_state_schema() -> dict[str, Any]:
                         "required": ["quantile", "covariates"],
                         "additionalProperties": False,
                     }
+                ),
+            },
+            "non_inferiority_margin": {
+                "type": ["number", "null"],
+                "exclusiveMinimum": 0,
+                "exclusiveMaximum": 1,
+                "description": (
+                    "The first look's non-inferiority margin, or null without one. A later look "
+                    "that changes, adds or drops it is a mismatch. A file written before abwise "
+                    "recorded it gets the next look's."
                 ),
             },
             "treatments": {"type": "array", "items": {"type": "string"}, "minItems": 1},

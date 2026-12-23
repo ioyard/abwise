@@ -227,7 +227,7 @@ class AnalysisInput:
     priors: BayesianPriors | None = None
     rope: tuple[float, float] | None = None
     relative_rope: tuple[float, float] | None = None
-    # Relative non-inferiority margin, a fraction of the control (fixed only, issue #372).
+    # Relative non-inferiority margin, a fraction of the control (fixed and sequential only, issue #372).
     non_inferiority_margin: float | None = None
     # Visitors across all arms the single read was planned for (fixed and bayesian only).
     planned_n_total: int | None = None
@@ -267,7 +267,7 @@ class AnalysisSettings:
     rope: list[float] | None = None
     # Configured Region of Practical Equivalence [low, high] on relative lift.
     relative_rope: list[float] | None = None
-    # The non-inferiority test (fixed only): margin, scale and one-sided level; None unset.
+    # The non-inferiority test (fixed and sequential): margin, scale and one-sided level; None unset.
     non_inferiority: dict[str, Any] | None = None
     # The planned total visitors behind before_/past_planned_sample; None unset.
     planned_n_total: int | None = None
@@ -308,12 +308,16 @@ class NonInferiorityResult:
     ``non_inferior`` is True when ``deciding_bound`` (the comparison's ``relative_ci_low``, at
     1 - alpha_per_comparison, so a one-sided test at half that) lies above ``-margin``; None,
     with ``null_reason``, when there is no finite bound to decide on.
+
+    With a sequential ``--state`` history, ``non_inferior_look`` is the look the verdict was
+    first shown at, if it stands, and ``deciding_bound`` is that look's bound.
     """
 
     margin: float
     deciding_bound: float | None
     non_inferior: bool | None
     null_reason: str | None = None
+    non_inferior_look: int | None = None
 
 
 @dataclass
@@ -341,7 +345,7 @@ class ComparisonResult:
     # Interval relation to the configured ROPE (absolute or relative), or None when unset:
     # "above_rope", "below_rope", "equivalent", "futile", "inconclusive", or "undefined".
     rope_status: str | None = None
-    # Primary fixed comparisons with a non_inferiority_margin only; None otherwise.
+    # Primary fixed and sequential comparisons with a non_inferiority_margin only; None otherwise.
     non_inferiority: NonInferiorityResult | None = None
     probability_best: float | None = None
     multi_arm_expected_loss: float | None = None
@@ -405,7 +409,7 @@ class DecisionEvidence:
     ``kind`` is ``probability_beats_control`` (a Bayesian posterior probability),
     ``p_value`` (fixed-horizon, adjusted), ``always_valid_p_value`` (sequential, adjusted),
     ``repeated_p_value`` (group-sequential, adjusted), ``srm_p_value`` (the SRM check's
-    p-value, from the test ``srm.test`` names), ``relative_ci_low`` (the deciding bound of a fixed non-inferiority decision, not a
+    p-value, from the test ``srm.test`` names), ``relative_ci_low`` (the deciding bound of a non-inferiority decision, not a
     probability), or ``rule`` (a read below the planned sample, or a failed guardrail, unit
     check or balance check, decided the action, not one statistic; ``value`` is ``None``). A p-value is never the probability that
     the effect is real.

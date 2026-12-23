@@ -1690,22 +1690,22 @@ def non_inferiority_conflict(
 
     The CLI reports the reason as a usage error naming its flags (``cli=True``); the engine
     as a ``ValueError`` naming the JSON fields. ``strata`` names what made the analysis
-    stratified, or is None when it is not. Only ``fixed`` has the test (issue #372).
+    stratified, or is None when it is not.
     """
     name = "--non-inferiority-margin" if cli else "non_inferiority_margin"
-    if method != "fixed":
-        fixed, other = (
-            ("--method fixed", f"--method {method}")
+    if method not in {"fixed", "sequential"}:
+        allowed, other = (
+            ("--method fixed or sequential", f"--method {method}")
             if cli
-            else ("method 'fixed'", f"method '{method}'")
+            else ("method 'fixed' or 'sequential'", f"method '{method}'")
         )
         return (
-            f"{name} only applies to {fixed}, not {other}: the non-inferiority test is built "
-            "on the fixed-horizon interval only."
+            f"{name} only applies to {allowed}, not {other}: the non-inferiority test is built "
+            "on their relative confidence intervals only."
         )
     if strata is not None:
         return f"{name} cannot be combined with {strata} (stratified analysis)."
-    if correction in {"holm", "bh"}:
+    if correction in {"holm", "bh", "ebh"}:
         what = f"--correction {correction}" if cli else f"correction '{correction}'"
         return (
             f"{name} cannot be combined with {what}: its intervals are Bonferroni, so the "

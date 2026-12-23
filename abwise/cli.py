@@ -736,9 +736,9 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     type=float,
     default=None,
     help=(
-        "Fixed only: relative non-inferiority margin, a fraction of the control (e.g. 0.02 "
+        "Fixed and sequential: relative non-inferiority margin, a fraction of the control (e.g. 0.02 "
         "for 2%). A treatment passes when its relative interval's lower bound is above "
-        "-MARGIN (one-sided at alpha_per_comparison / 2). Not with holm, bh, strata or a ROPE."
+        "-MARGIN (one-sided at alpha_per_comparison / 2). Not with holm, bh, ebh, strata or a ROPE."
     ),
 )
 @_option(

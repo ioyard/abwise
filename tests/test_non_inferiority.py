@@ -1,4 +1,4 @@
-"""Non-inferiority margin on the primary metric of ``analyze --method fixed`` (issue #372).
+"""Non-inferiority margin on the primary metric of ``analyze`` (issues #372 and #494).
 
 The test is one-sided at alpha_per_comparison / 2: a treatment is non-inferior when the lower
 bound of its reported (1 - alpha_per_comparison) relative interval lies above -margin.
@@ -13,6 +13,7 @@ from statistics import NormalDist
 
 import numpy as np
 import pytest
+from click.testing import Result
 from conftest import arpu_variant, invoke_fails, invoke_ok, run_cli
 from statsmodels.stats.proportion import confint_proportions_2indep
 from statsmodels.stats.proportion import test_proportions_2indep as score_test
@@ -207,11 +208,12 @@ STRATIFIED = (
         (
             three_arms(),
             ["--method", "group-sequential", "--state", "gs.json", "--max-n-total", "90000"],
-            "only applies to --method fixed",
+            "only applies to --method fixed or sequential",
         ),
         (STRATIFIED, ["--method", "fixed", "--stratum-column", "segment"], "--stratum-column"),
         (three_arms(), ["--method", "fixed", "--correction", "holm"], "--correction holm"),
         (three_arms(), ["--method", "fixed", "--rope", "0.001"], "--rope or --relative-rope"),
+        (three_arms(), ["--method", "sequential", "--correction", "ebh"], "--correction ebh"),
     ],
 )
 def test_combinations_without_a_non_inferiority_test_are_usage_errors(
@@ -273,7 +275,7 @@ def test_the_engine_rejects_what_the_cli_rejects() -> None:
         ],
     }
     for extra, message in (
-        ({"method": "sequential"}, "only applies to method 'fixed'"),
+        ({"method": "bayesian"}, "only applies to method 'fixed' or 'sequential'"),
         ({"method": "fixed", "correction": "bh"}, "correction 'bh'"),
         ({"method": "fixed", "rope": [-0.1, 0.1]}, "rope or relative_rope"),
     ):
@@ -418,7 +420,7 @@ def test_a_tool_abwise_margin_with_another_method_is_rejected(tmp_path: Path) ->
     (tmp_path / "pyproject.toml").write_text(
         "[tool.abwise]\nnon_inferiority_margin = 0.1\n", encoding="utf-8"
     )
-    result = run_cli("analyze", "-", "--method", "sequential", stdin=three_arms(), cwd=tmp_path)
+    result = run_cli("analyze", "-", "--method", "bayesian", stdin=three_arms(), cwd=tmp_path)
     invoke_fails(
         result, 2, "non_inferiority_margin only applies to method 'fixed'", stderr_only=True
     )
@@ -447,3 +449,173 @@ def test_the_report_states_the_margin_and_each_verdict(tmp_path: Path) -> None:
     assert "Non-inferiority: non-inferior (lower bound -9.30% > -10.00%)" in text
     assert "Non-inferiority: not shown (lower bound -15.81% <= -10.00%)" in text
     assert "`relative_ci_low` = -0.0930" in text
+
+
+# --- --method sequential (issue #494) --------------------------------------------------------
+
+
+def sequential(*args: str, margin: str | None = "0.10") -> list[str]:
+    margin_args = [] if margin is None else ["--non-inferiority-margin", margin]
+    return ["analyze", "-", "--no-config", "--method", "sequential", *margin_args, *args]
+
+
+def recommend_sequential(csv: str, *args: str) -> dict:
+    return invoke_ok(*sequential("--recommend", *args), stdin=csv)
+
+
+@pytest.mark.parametrize("treatment", [4785, 4784])
+def test_sequential_decides_on_the_msprt_of_the_contrast_at_the_margin(treatment: int) -> None:
+    """Non-inferior exactly when the closed-form mSPRT of T - (1 - M) C at 0 crosses 1 / alpha."""
+    n, control, margin, alpha = 100_000, 5000, 0.10, 0.05
+    (comp,) = recommend_sequential(two_arms((n, control), (n, treatment)))["comparisons"]
+
+    def agresti_caffo(x: int) -> float:
+        p = (x + 1) / (n + 2)
+        return p * (1 - p) / (n + 2)
+
+    c, t, k = control / n, treatment / n, 1 - margin
+    pooled = (control + treatment + 1) / (2 * n + 2)
+    var_c = agresti_caffo(control)
+    var_d = max(pooled * (1 - pooled) * 2 / n, var_c + agresti_caffo(treatment))
+    # Var(D + M C) with Cov(D, C) = -Var(C), and tau scaled as the standard error is.
+    var = var_d - 2 * margin * var_c + margin**2 * var_c
+    tau2 = (0.05 * (c + t)) ** 2 * var / var_d
+    estimate = t - k * c
+    log_e = 0.5 * math.log(var / (var + tau2)) + estimate**2 * tau2 / (2 * var * (var + tau2))
+    ni = comp["non_inferiority"]
+    assert ni["deciding_bound"] == comp["relative_ci_low"]
+    assert ni["non_inferior"] == (log_e > math.log(1 / alpha))
+    assert ni["non_inferior"] == (treatment == 4785)
+
+
+def test_sequential_ships_waits_or_rolls_back() -> None:
+    csv = "variant,visitors,conversions\ncontrol,100000,5000\na,100000,5010\nb,100000,5100\n"
+    data = recommend_sequential(csv)
+    assert data["recommendation"]["action"] == "ship_b"
+    assert data["recommendation"]["evidence"] == {
+        "kind": "relative_ci_low",
+        "value": data["comparisons"][1]["relative_ci_low"],
+    }
+    assert "evaluated once" not in data["recommendation"]["rationale"]
+
+    data = recommend_sequential(two_arms((20_000, 1000), (20_000, 1000)))
+    assert data["recommendation"]["action"] == "continue_collecting_data"
+    assert data["recommendation"]["evidence"]["kind"] == "relative_ci_low"
+
+    data = recommend_sequential(two_arms((100_000, 5000), (100_000, 4300)))
+    assert data["recommendation"]["action"] == "stop_and_rollback"
+    assert data["recommendation"]["evidence"]["kind"] == "always_valid_p_value"
+
+
+SHOWN = two_arms((100_000, 5000), (100_000, 5000))
+# A 6.7% fall: within the 10% margin, but this look's own bound is -11.8%.
+WITHIN = two_arms((120_000, 6000), (120_000, 5600))
+BEYOND = two_arms((140_000, 7000), (140_000, 6200))
+
+
+def look(tmp_path: Path, csv: str, *args: str, margin: str | None = "0.10") -> Result:
+    state = str(tmp_path / "ni.state.json")
+    extra = ["--experiment-name", "ni", "--state", state, "--recommend", *args]
+    return run_cli(*sequential(*extra, margin=margin), stdin=csv)
+
+
+def look_ok(tmp_path: Path, csv: str, *args: str, margin: str | None = "0.10") -> dict:
+    result = look(tmp_path, csv, *args, margin=margin)
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)
+
+
+def test_non_inferiority_stands_until_the_estimate_is_beyond_the_margin(tmp_path: Path) -> None:
+    first = look_ok(tmp_path, SHOWN)["comparisons"][0]["non_inferiority"]
+    assert (first["non_inferior"], first["non_inferior_look"]) == (True, 1)
+
+    second = look_ok(tmp_path, WITHIN)
+    (comp,) = second["comparisons"]
+    assert comp["relative_ci_low"] < -0.10
+    assert comp["non_inferiority"] == first
+    assert second["recommendation"]["action"] == "ship_treatment"
+    assert second["recommendation"]["evidence"]["value"] == first["deciding_bound"]
+    assert "at look 1" in second["recommendation"]["rationale"]
+    assert validate_json_schema(second, get_schema("analyze-output")) == []
+
+    # A retried look gives the same verdict and records nothing (#809).
+    state = tmp_path / "ni.state.json"
+    before = state.read_bytes()
+    replay = look_ok(tmp_path, WITHIN)
+    assert replay["analysis_settings"]["replayed_look"] is True
+    assert replay["comparisons"] == second["comparisons"]
+    assert replay["recommendation"] == second["recommendation"]
+    assert state.read_bytes() == before
+    assert validate_json_schema(json.loads(before), get_schema("sequential-state")) == []
+
+    third = look_ok(tmp_path, BEYOND)
+    (comp,) = third["comparisons"]
+    assert comp["non_inferiority"]["non_inferior"] is False
+    assert comp["non_inferiority"]["deciding_bound"] == comp["relative_ci_low"]
+    assert third["recommendation"]["action"] == "stop_and_rollback"
+
+
+@pytest.mark.parametrize(("first", "then"), [("0.10", "0.11"), ("0.10", None), (None, "0.10")])
+def test_a_margin_changed_between_looks_is_a_mismatch(
+    tmp_path: Path, first: str | None, then: str | None
+) -> None:
+    look_ok(tmp_path, SHOWN, margin=first)
+    invoke_fails(look(tmp_path, WITHIN, margin=then), 1, "non_inferiority_margin:")
+
+    forced = look_ok(tmp_path, WITHIN, "--force", margin=then)
+    assert "state_mismatch" in forced["risk_flags"]
+    assert forced["recommendation"]["action"] == "investigate_data_quality"
+    if then is not None:
+        # Look 1's verdict was not at this margin.
+        assert forced["comparisons"][0]["non_inferiority"]["non_inferior"] is False
+
+
+def test_a_state_file_from_before_margins_were_recorded_starts_tracking_one(
+    tmp_path: Path,
+) -> None:
+    look_ok(tmp_path, SHOWN, margin=None)
+    state = tmp_path / "ni.state.json"
+    old = json.loads(state.read_text(encoding="utf-8"))
+    del old["non_inferiority_margin"]
+    del old["looks"][0]["comparisons"]["treatment"]["relative_ci_low"]
+    state.write_text(json.dumps(old), encoding="utf-8")
+
+    data = look_ok(tmp_path, two_arms((120_000, 6000), (120_000, 6000)))
+    assert data["comparisons"][0]["non_inferiority"]["non_inferior_look"] == 2
+    invoke_fails(look(tmp_path, BEYOND, margin="0.2"), 1, "0.1 in the state file, 0.2 now")
+
+
+def test_sequential_holds_a_non_inferior_leader_for_a_pending_guardrail() -> None:
+    def arms(*conversions: int) -> list[dict]:
+        names = ("control", "a", "b")
+        return [
+            {"name": n, "visitors": 100_000, "conversions": x, "is_control": n == "control"}
+            for n, x in zip(names, conversions, strict=True)
+        ]
+
+    body = {
+        "method": "sequential",
+        "primary_metric": "conversion_rate",
+        "non_inferiority_margin": 0.10,
+        "decision_policy": {"enabled": True},
+        "variants": arms(5000, 5010, 5100),
+        "guardrails": [
+            {
+                "name": "errors",
+                "metric": "conversion_rate",
+                "direction": "decrease",
+                "max_relative_change": 0.10,
+                "test": "non_inferiority",
+                "variants": [
+                    {k: v for k, v in arm.items() if k != "is_control"}
+                    for arm in arms(5000, 4900, 5300)
+                ],
+            }
+        ],
+    }
+    data = _analyze_json(body)
+    assert [g["outcome"] for g in data["guardrails"]] == ["non_inferior", "inconclusive"]
+    rec = data["recommendation"]
+    assert rec["action"] == "continue_collecting_data"
+    assert "guardrail_inconclusive" in rec["risk_flags"]
+    assert "runner-up: a" in rec["rationale"]
