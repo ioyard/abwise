@@ -754,3 +754,21 @@ def test_signed_metrics_may_allow_a_fall_of_100_percent() -> None:
     ]
     (g,) = run(payload).guardrails
     assert g.outcome == "non_inferior", g.reason
+
+
+def test_a_rare_event_nobody_had_is_not_a_bayesian_difference_on_a_canary() -> None:
+    """With no events the posteriors differ by arm size alone: P(more) is 0.99 at 99/1 (#829)."""
+
+    def crashes(control: int, treatment: int) -> tuple[str | None, list[str]]:
+        payload = two_arm_payload(
+            "bayesian", (control, 99_000), (treatment, 1000), max_relative_change=0.0
+        )
+        payload["expected_split"] = {"control": 0.99, "treatment": 0.01}
+        result = analyze(parse_payload(payload), aa_mode=True)
+        assert result.aa_check is not None
+        flagged = [f["name"] for f in result.aa_check["flagged_metrics"]]
+        return result.guardrails[0].outcome, flagged
+
+    assert crashes(0, 0) == ("inconclusive", [])
+    # A real jump in the same rare event is still caught: 5 of 1,000 against 5 of 99,000.
+    assert crashes(5, 5) == ("regressed", ["errors"])

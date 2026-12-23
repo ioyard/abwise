@@ -72,12 +72,29 @@ if TYPE_CHECKING:
     from .state import LookHistory, TauPins
 
 
+def _no_events_either_way(comp: ComparisonResult) -> bool:
+    """Nobody converted in either arm, or everybody did in both.
+
+    The arms' Beta posteriors then differ by arm size alone: under ``Beta(1, 1)`` with no
+    conversions, P(treatment beats control) is the control's share of users, 0.99 at a 99/1
+    split. That is the prior, not evidence of a difference (#829).
+    """
+    return (
+        comp.metric == "conversion_rate"
+        and comp.control_rate == comp.treatment_rate
+        and comp.control_rate in (0.0, 1.0)
+    )
+
+
+def is_exact_null(comp: ComparisonResult) -> bool:
+    """Whether the data cannot show a difference, whatever ``probability_beats_control`` says:
+    an exact zero-width tie (identical zero-variance arms, where it is 0), or no events."""
+    zero_width_tie = comp.absolute_lift == 0.0 and comp.ci_low == 0.0 and comp.ci_high == 0.0
+    return zero_width_tie or _no_events_either_way(comp)
+
+
 def _is_bayesian_aa_flagged(comp: ComparisonResult, alpha: float) -> bool:
-    if comp.probability_beats_control is None:
-        return False
-    # Exact zero-difference zero-width intervals (e.g. identical zero-variance arms where
-    # P(treatment > control) == 0.0) represent exact null equality, not an A/A failure.
-    if comp.absolute_lift == 0.0 and comp.ci_low == 0.0 and comp.ci_high == 0.0:
+    if comp.probability_beats_control is None or is_exact_null(comp):
         return False
     half_alpha = alpha / 2.0
     return (
@@ -722,7 +739,8 @@ def _evaluate_statistical_guardrail(
             diff = t_draws - draws[0]
             beyond = diff > margin if direction == "decrease" else diff < -margin
             prob = float(np.mean(beyond))
-            regressed = prob >= 1.0 - level
+            no_events = _no_events_either_way(comp)
+            regressed = prob >= 1.0 - level and not no_events
             # Ruling a regression out needs the boundary itself excluded, which matters when the
             # posterior has an atom there (identical all-zero arms).
             at_or_beyond = diff >= margin if direction == "decrease" else diff <= -margin
@@ -737,7 +755,11 @@ def _evaluate_statistical_guardrail(
                 else treatment.conversions == treatment.visitors
             )
             shown = f"P(regressed > {limit})={prob:.3f}"
-            harm_detail = f"{shown} {'>=' if regressed else '<'} {1.0 - level:.3f}{note}"
+            harm_detail = f"{shown} {'>=' if prob >= 1.0 - level else '<'} {1.0 - level:.3f}{note}"
+            if no_events and prob >= 1.0 - level:
+                harm_detail += (
+                    f", but both arms are at {comp.control_rate:.0%}, so only the prior shows it"
+                )
             safe_detail = (
                 f"P(regressed >= {limit})={prob_at_or_beyond:.3f} "
                 f"{'<=' if safe else '>'} {level:.3f}{note}"

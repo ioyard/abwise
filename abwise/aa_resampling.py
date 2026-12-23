@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from .connectors import _column_codes
-from .decision import _is_bayesian_aa_flagged
+from .decision import _is_bayesian_aa_flagged, is_exact_null
 from .models import AnalysisInput, AnalysisResult, ComparisonResult
 from .parsing import DEFAULT_RANDOM_SEED, _uses_random_seed, resolve_expected_proportions
 from .table import Table, UsageOptionError
@@ -152,8 +152,8 @@ def null_p_value(comp: ComparisonResult) -> float:
     """
     prob = comp.probability_beats_control
     if prob is not None:
-        # Identical zero-variance arms: exact null equality, which --aa does not flag.
-        if comp.absolute_lift == 0.0 and comp.ci_low == 0.0 and comp.ci_high == 0.0:
+        # Identical zero-variance arms, or no events in either: --aa does not flag them.
+        if is_exact_null(comp):
             return 1.0
         return min(1.0, 2.0 * min(prob, 1.0 - prob))
     p = comp.raw_p_value if comp.raw_p_value is not None else comp.p_value
