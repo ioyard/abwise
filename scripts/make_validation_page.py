@@ -1,4 +1,4 @@
-"""Generate docs/validation.md: false-positive rates and interval coverage by method.
+"""Generate docs/validation.md: false positives, interval coverage and power by method.
 
 Every row simulates experiments with a known truth and runs abwise's own analysis on them,
 in-process. The simulated experiments depend only on the scenario and the part,
@@ -9,7 +9,9 @@ set (the treatment multiplied by 1.05). Non-inferiority rows add part 2, the mar
 treatment multiplied by 1 - margin). The reliability table adds part 3, the calibration set
 (each run draws its true parameters, then its data). Bayesian posterior draws have their own seed
 per run, ``SeedSequence([BASE, crc32("posterior/" + scenario), part, run])``, so they never
-consume the data stream.
+consume the data stream. A row with a ``seed_key`` uses it in place of the scenario id, for
+experiments of its own: the detection rows, sized by ``abwise duration``'s planners, and the
+fresh group-sequential null set.
 
 The page ends with the counts as JSON in an HTML comment. ``tests/test_validation_page.py``
 re-renders the page from it, checks the claims against it, and (slow) regenerates every
@@ -30,6 +32,7 @@ import zlib
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from statistics import NormalDist
 from typing import Any
@@ -39,8 +42,13 @@ import numpy as np
 from abwise.decision import evaluate_aa_check
 from abwise.engine import analyze, parse_payload
 from abwise.frequentist import _frequentist_comparisons
-from abwise.group_sequential import boundaries
+from abwise.group_sequential import boundaries, group_sequential_duration
 from abwise.models import AnalysisInput, VariantInput
+from abwise.planning import (
+    DurationPlan,
+    fixed_horizon_duration_conversion,
+    sequential_duration_conversion,
+)
 from abwise.stats import mean_and_var_from_aggregates
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,13 +165,40 @@ SCENARIOS: dict[str, Scenario] = {
 }
 
 
+# --- Plans ----------------------------------------------------------------------------------
+
+PLANNED_POWER = 0.80
+
+
+@cache
+def plans() -> dict[str, DurationPlan]:
+    """What ``abwise duration`` plans, by method, to detect the effect set's lift on ``conv-5``."""
+    rate, traffic = SCENARIOS["conv-5"].control_mean, 10_000
+    args = (rate, LIFT - 1.0, traffic, 2, ALPHA, PLANNED_POWER)
+    fixed = fixed_horizon_duration_conversion(*args)
+    return {
+        "fixed": fixed,
+        "sequential": sequential_duration_conversion(*args),
+        "group-sequential": group_sequential_duration(
+            fixed, looks=LOOKS, spending="obrien-fleming", daily_total_traffic=traffic
+        ),
+    }
+
+
+def planned_n(method: str) -> int:
+    n = plans()[method].n_per_variant
+    assert n is not None
+    return n
+
+
 # --- Rows -----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Row:
     id: str
-    # 1: one planned look; 2: 20 equal looks; 3: non-inferiority at one look; 4: reliability
+    # 1: one planned look; 2: 20 equal looks; 3: non-inferiority at one look; 4: reliability;
+    # 5: detection of the effect set's lift at a planned sample size
     table: int
     scenario: str
     method: str  # fixed, sequential, bayesian, group-sequential
@@ -172,8 +207,8 @@ class Row:
     # 2: margin set (non-inferiority passes at a true lift of -margin),
     # 3: calibration set (true parameters drawn per run)
     parts: tuple[int, ...]
-    # "calibrated", "misuse", "non_inferiority", "calibration", "model_check", "corrected" or
-    # "none"
+    # "calibrated", "misuse", "non_inferiority", "calibration", "model_check", "corrected",
+    # "planned" or "none"
     claim: str
     label: str
     margin: float | None = None  # relative non-inferiority margin, table 3 only
@@ -182,6 +217,9 @@ class Row:
     # Revenue rows: add control_mean * r to every treatment value instead of multiplying by
     # 1 + r, so the treatment's SD does not change with the lift.
     additive_lift: bool = False
+    seed_key: str | None = None  # replaces the scenario id in the seeds
+    n_per_arm: int = 0  # table 5 only
+    looks: int = LOOKS  # table 5 only: LOOKS, or 1 for a single analysis at the full size
 
 
 ONE_LOOK_METHODS = ("fixed", "sequential", "bayesian")
@@ -193,6 +231,18 @@ MANY_LOOK_METHODS = (
 )
 # Each scenario's relative margin, picked so the power at a true lift of 0 is neither 0 nor 1.
 NON_INFERIORITY_MARGINS = {"conv-5": 0.10, "revenue-heavy": 0.30, "revenue-cuped": 0.01}
+
+SEQUENTIAL_PLAN = "detection/sequential-plan/sequential"
+FRESH_NULL = f"{LOOKS}-looks/conv-5-fresh/group-sequential"
+# (method, the method whose planned size the row uses, looks, claim)
+DETECTION = (
+    ("fixed", "fixed", 1, "planned"),
+    ("bayesian", "fixed", 1, "none"),
+    ("group-sequential", "fixed", LOOKS, "none"),
+    ("sequential", "fixed", LOOKS, "none"),
+    ("group-sequential", "group-sequential", LOOKS, "planned"),
+    ("sequential", "sequential", LOOKS, "planned"),
+)
 
 
 def _rows() -> list[Row]:
@@ -226,6 +276,35 @@ def _rows() -> list[Row]:
                     label,
                 )
             )
+    rows.append(
+        Row(
+            FRESH_NULL,
+            2,
+            "conv-5",
+            "group-sequential",
+            10_000,
+            (0,),
+            "calibrated",
+            f"group-sequential, {LOOKS} planned O'Brien-Fleming looks, fresh experiments",
+            seed_key="conv-5/fresh",
+        )
+    )
+    for method, plan, looks, claim in DETECTION:
+        rows.append(
+            Row(
+                f"detection/{plan}-plan/{method}",
+                5,
+                "conv-5",
+                method,
+                2_000,
+                (1,),
+                claim,
+                method,
+                seed_key=f"conv-5/{plan}-plan",
+                n_per_arm=planned_n(plan),
+                looks=looks,
+            )
+        )
     for scenario, margin in NON_INFERIORITY_MARGINS.items():
         rows.append(
             Row(
@@ -543,6 +622,45 @@ def _calibration_counts(row: Row, part: int, runs: int) -> dict[str, Any]:
     return {"runs": runs, "bins": bins}
 
 
+def look_sizes(n: int) -> list[int]:
+    return [round(k * n / LOOKS) for k in range(1, LOOKS + 1)]
+
+
+def _detection_counts(row: Row, part: int, runs: int) -> dict[str, Any]:
+    """``first_look[k]`` counts runs first flagged at look ``k + 1``, and ``last_look`` runs
+    flagged at the last look, whether or not an earlier look flagged them.
+
+    Conversions are drawn as one binomial per look, the same distribution as drawing visitors
+    one by one. A one-look row analyses only the full sample, on the same experiments.
+    """
+    assert row.seed_key is not None
+    sc = SCENARIOS[row.scenario]
+    rng = np.random.default_rng(seed_sequence(row.seed_key, part))
+    sizes = look_sizes(row.n_per_arm)
+    new = np.diff([0, *sizes])
+    critical: list[float | None] = [None] * LOOKS
+    if row.method == "group-sequential":
+        critical = list(plans()["group-sequential"].diagnostics["critical_values"])
+    first_look, last_look = [0] * LOOKS, 0
+    last = LOOKS - 1
+    for run in range(runs):
+        data = [{"y": np.cumsum(rng.binomial(new, sc.control_mean * lift))} for lift in (1.0, LIFT)]
+        seed = posterior_seed(row.seed_key, part, run)
+        tau: float | None = None
+        first: int | None = None
+        for k in range(LOOKS - row.looks, LOOKS):
+            if first is not None and k != last:
+                continue
+            look = _look(sc, row, data, k, (sizes[k], sizes[k]), seed, tau, critical[k])
+            if row.method == "sequential" and tau is None:
+                tau = look.tau
+            if look.flagged and first is None:
+                first = k
+                first_look[k] += 1
+        last_look += look.flagged
+    return {"runs": runs, "first_look": first_look, "last_look": last_look}
+
+
 def _excludes(ci: tuple[float | None, float | None], truth: float) -> bool:
     """Whether the interval excludes the truth. A ``null`` bound excludes nothing on its side."""
     low, high = ci
@@ -566,8 +684,10 @@ def simulate(row_id: str, part: int, runs: int | None = None) -> dict[str, Any]:
         return _non_inferiority_counts(row, part, row.runs if runs is None else runs)
     if row.table == 4:
         return _calibration_counts(row, part, row.runs if runs is None else runs)
+    if row.table == 5:
+        return _detection_counts(row, part, row.runs if runs is None else runs)
     sc = SCENARIOS[row.scenario]
-    rng = np.random.default_rng(seed_sequence(row.scenario, part))
+    rng = np.random.default_rng(seed_sequence(row.seed_key or row.scenario, part))
     lift = LIFT if part == 1 else 1.0
     truth = {"abs": sc.control_mean * (lift - 1.0), "rel": lift - 1.0}
     looks = 1 if row.table == 1 else LOOKS
@@ -633,7 +753,8 @@ def _cost(task: tuple[str, int]) -> float:
         # Bayesian run (0.62 ms against 0.66 ms, and 0.23 ms for fixed).
         return row.runs * 4.0
     per_call = 4.0 if row.method == "bayesian" else 1.0
-    return row.runs * (LOOKS if row.table == 2 else 1) * per_call
+    looks = {2: LOOKS, 5: row.looks}.get(row.table, 1)
+    return row.runs * looks * per_call
 
 
 def run_all(jobs: int) -> dict[str, Any]:
@@ -813,6 +934,98 @@ def calibration_misses(bins: list[dict[str, Any]], claim: str = "calibration") -
     ]
 
 
+def detected_by(counts: dict[str, Any], look: int) -> int:
+    """Runs first flagged at look ``look`` or earlier."""
+    return sum(counts["first_look"][:look])
+
+
+def median_look(counts: dict[str, Any], total: int) -> int | None:
+    """The first look by which at least half of ``total`` runs were detected, if any."""
+    return next((k for k in range(1, LOOKS + 1) if 2 * detected_by(counts, k) >= total), None)
+
+
+@dataclass(frozen=True)
+class PlannerCheck:
+    row_id: str
+    figure: str
+    planned: str
+    simulated: str
+    agrees: bool
+
+
+def planner_checks(rows: dict[str, dict[str, dict[str, Any]]]) -> list[PlannerCheck]:
+    """Each figure ``abwise duration`` gives for the detection lift against its simulation,
+    at 3 Monte Carlo SEs."""
+    checks = []
+
+    def rate(method: str, figure: str, count: int, planned: float, *, at_least: bool) -> None:
+        row_id = f"detection/{method}-plan/{method}"
+        runs = rows[row_id]["1"]["runs"]
+        gap = count / runs - planned
+        tolerance = 3 * mc_se(planned, runs)
+        checks.append(
+            PlannerCheck(
+                row_id,
+                f"{method}: {figure}",
+                f"{'at least ' if at_least else ''}{planned:.0%}",
+                _cell(count, runs),
+                gap >= -tolerance and (at_least or gap <= tolerance),
+            )
+        )
+
+    fixed, sequential, group = (
+        rows[f"detection/{m}-plan/{m}"]["1"] for m in ("fixed", "sequential", "group-sequential")
+    )
+    rate(
+        "fixed",
+        f"detected at {planned_n('fixed'):,} per arm",
+        fixed["last_look"],
+        PLANNED_POWER,
+        at_least=False,
+    )
+    n = planned_n("group-sequential")
+    rate(
+        "group-sequential",
+        f"detected at any of {LOOKS} looks up to {n:,} per arm",
+        detected_by(group, LOOKS),
+        PLANNED_POWER,
+        at_least=False,
+    )
+    # Undetected runs stop at the last look, so they use the full size.
+    stops = np.repeat(
+        [*look_sizes(n), n], [*group["first_look"], group["runs"] - detected_by(group, LOOKS)]
+    )
+    mean, se = float(stops.mean()), float(stops.std()) / math.sqrt(len(stops))
+    expected = plans()["group-sequential"].diagnostics["expected_n_total_at_mde"] / 2
+    checks.append(
+        PlannerCheck(
+            "detection/group-sequential-plan/group-sequential",
+            "group-sequential: mean visitors per arm when the test stops",
+            f"{expected:,.0f}",
+            f"{mean:,.0f} ± {se:,.0f}",
+            abs(mean - expected) <= 3 * se,
+        )
+    )
+    n = planned_n("sequential")
+    rate(
+        "sequential",
+        f"over the threshold at {n:,} per arm, earlier looks ignored",
+        sequential["last_look"],
+        PLANNED_POWER,
+        at_least=False,
+    )
+    half_n = plans()["sequential"].diagnostics["n_per_variant_at_50_power"]
+    look = bisect.bisect_right(look_sizes(n), half_n)
+    rate(
+        "sequential",
+        f"detected by {half_n:,} per arm (simulated to look {look}, {look_sizes(n)[look - 1]:,})",
+        detected_by(sequential, look),
+        0.5,
+        at_least=True,
+    )
+    return checks
+
+
 def claim_misses(row: Row, rows: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
     """The claimed bounds this row misses; empty when it meets them or claims nothing."""
     if row.claim == "none":
@@ -820,6 +1033,12 @@ def claim_misses(row: Row, rows: dict[str, dict[str, dict[str, Any]]]) -> list[s
     counts = rows[row.id]
     if row.claim in BIN_RULES:
         return calibration_misses(counts["3"]["bins"], row.claim)
+    if row.claim == "planned":
+        return [
+            f"{c.figure} is {c.simulated}, planned {c.planned}"
+            for c in planner_checks(rows)
+            if c.row_id == row.id and not c.agrees
+        ]
     misses = []
     if row.claim == "non_inferiority":
         at_margin = counts["2"]
@@ -847,9 +1066,13 @@ def claim_misses(row: Row, rows: dict[str, dict[str, dict[str, Any]]]) -> list[s
 # --- Page -----------------------------------------------------------------------------------
 
 
-def _cell(count: int, runs: int) -> str:
+def _rate(count: int, runs: int) -> str:
     p = count / runs
-    return f"{count:,} ({100 * p:.1f}% ± {100 * mc_se(p, runs):.1f})"
+    return f"{100 * p:.1f}% ± {100 * mc_se(p, runs):.1f}"
+
+
+def _cell(count: int, runs: int) -> str:
+    return f"{count:,} ({_rate(count, runs)})"
 
 
 def _status_text(row: Row, rows: dict[str, dict[str, dict[str, Any]]]) -> str:
@@ -909,6 +1132,52 @@ def _non_inferiority_table(rows: dict[str, dict[str, dict[str, Any]]]) -> list[s
         ]
         lines.append("| " + " | ".join(cells) + " |")
     return lines
+
+
+def _detection_table(rows: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
+    lines = [
+        "| Scenario | Method | Visitors per arm | Looks | Runs | Detected by the last look "
+        "| Half of all runs detected by | Median first detection, detected runs only | Status |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---|",
+    ]
+    for row in (r for r in ROWS if r.table == 5):
+        counts = rows[row.id]["1"]
+        runs, detected = counts["runs"], detected_by(counts, LOOKS)
+        half, median = "one look", "one look"
+        if row.looks > 1:
+            sizes = look_sizes(row.n_per_arm)
+            k = median_look(counts, runs)
+            half = "not reached"
+            if k is not None:
+                share = _rate(detected_by(counts, k), runs)
+                half = f"look {k}, {sizes[k - 1]:,} per arm ({share} by then)"
+            k = median_look(counts, detected)
+            assert k is not None
+            median = f"look {k}, {sizes[k - 1]:,} per arm"
+        cells = [
+            f"`{row.scenario}`",
+            row.label,
+            f"{row.n_per_arm:,}",
+            str(row.looks),
+            f"{runs:,}",
+            _cell(detected, runs),
+            half,
+            median,
+            _status_text(row, rows),
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+    return lines
+
+
+def _planner_table(rows: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
+    return [
+        "| `abwise duration` figure | Planned | Simulated | Within 3 SE |",
+        "|---|---:|---:|---|",
+        *(
+            f"| {c.figure} | {c.planned} | {c.simulated} | {'yes' if c.agrees else '**no**'} |"
+            for c in planner_checks(rows)
+        ),
+    ]
 
 
 def _reliability_table(rows: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
@@ -991,12 +1260,32 @@ def render(data: dict[str, Any]) -> str:
     additive_verdict = (
         "misses its rule" if claim_misses(additive, rows) else "meets its rule in every judged bin"
     )
+    first_null = rows[f"{LOOKS}-looks/conv-5/group-sequential"]["0"]
+    fresh_null = rows[FRESH_NULL]["0"]
+    fresh_gap = abs(fresh_null["false_positives"] / fresh_null["runs"] - ALPHA)
+    excess_verdict = (
+        "so the excess in the smaller set is noise"
+        if fresh_gap <= 3 * mc_se(ALPHA, fresh_null["runs"])
+        else "so the rate really differs from 5%"
+    )
+    same_size = {
+        m: rows[f"detection/fixed-plan/{m}"]["1"]
+        for m in ("fixed", "group-sequential", "sequential")
+    }
+    detected = {m: _rate(detected_by(c, LOOKS), c["runs"]) for m, c in same_size.items()}
+    half_by = {}
+    for m in ("group-sequential", "sequential"):
+        counts = rows[f"detection/{m}-plan/{m}"]["1"]
+        k = median_look(counts, counts["runs"])
+        assert k is not None
+        half_by[m] = look_sizes(planned_n(m))[k - 1]
     scenario_lines = [f"- `{s.id}`: {s.description}" for s in SCENARIOS.values()]
     lines = [
         "# Validation",
         "",
         "This page shows how often each `abwise analyze` method reports a difference that is "
-        "not there, and how often its intervals contain the true lift. Every number comes from "
+        "not there, how often its intervals contain the true lift, and what that safety costs in "
+        "[power and time to detection](#power-and-time-to-detection). Every number comes from "
         "simulated experiments with a known truth, analysed by abwise's own code. It also shows "
         "what goes wrong when a method is used the wrong way, such as checking a fixed-horizon "
         "test every day.",
@@ -1009,8 +1298,8 @@ def render(data: dict[str, Any]) -> str:
         "## What is simulated",
         "",
         "Each row compares a control with one treatment at alpha = 0.05, on one of these "
-        "scenarios. Every method in both tables is run on the same simulated experiments of a "
-        "scenario, so the rows of a scenario compare methods on the same data:",
+        "scenarios. Unless a section says otherwise, every method is run on the same simulated "
+        "experiments of a scenario, so the rows of a scenario compare methods on the same data:",
         "",
         *scenario_lines,
         "",
@@ -1049,7 +1338,8 @@ def render(data: dict[str, Any]) -> str:
         "bound** column counts runs with a `null` bound at some look. Early looks of a "
         "sequential test often have an unbounded relative interval. Coverage is measured on "
         "`conv-5` only, and each set has 1,000 runs: the first 1,000 experiments of the "
-        "one-look rows, whose last look is the one-look analysis.",
+        "one-look rows, whose last look is the one-look analysis. The last row is the "
+        "exception, with 10,000 experiments of its own.",
         "",
         "- **fixed, checked at every look** and **bayesian, checked at every look** are the "
         "misuse: acting on the first look that looks significant.",
@@ -1061,6 +1351,54 @@ def render(data: dict[str, Any]) -> str:
         "group-sequential.",
         "",
         *_table(2, rows),
+        "",
+        "The first `conv-5` group-sequential row has "
+        f"{_rate(first_null['false_positives'], first_null['runs'])} false positives, which "
+        "leaves open whether the true rate is above 5%. The last row settles it with 10,000 new "
+        "experiments that share none with the first row: "
+        f"{_rate(fresh_null['false_positives'], fresh_null['runs'])}, {excess_verdict}.",
+        "",
+        "## Power and time to detection",
+        "",
+        "At 10,000 per arm no method detects a 5% lift reliably, so the tables above do not show "
+        "power. These rows use the same rates as the `conv-5` effect set, 5% against 5.25%, at "
+        "the sample sizes [`abwise duration`](duration.md) plans for 80% power. A run is "
+        "detected when the method flags the treatment, by the false-positive rule above.",
+        "",
+        f"The first four rows analyse the same 2,000 experiments of {planned_n('fixed'):,} per "
+        "arm, the size at which one fixed look has about 80% power. **At that size, fixed "
+        f"detects the lift in {detected['fixed']} of runs, group-sequential with {LOOKS} looks "
+        f"in {detected['group-sequential']} and sequential in {detected['sequential']}.** "
+        "Sequential buys the right to look at any time, without planning the looks or the end, "
+        f"and pays for it in visitors: its own plan for 80% power is {planned_n('sequential'):,} "
+        f"per arm, {planned_n('sequential') / planned_n('fixed'):.1f} times the fixed size, "
+        f"against {planned_n('group-sequential') / planned_n('fixed'):.2f} times for "
+        "group-sequential. The last two rows run those two methods at their own planned sizes, "
+        f"where half of the runs are detected by {half_by['group-sequential']:,} visitors per arm "
+        f"with group-sequential and {half_by['sequential']:,} with sequential.",
+        "",
+        "Fixed and Bayesian analyses are run once, because checking them at every look is the "
+        "misuse shown above. For the others, **half of all runs detected by** counts every run, "
+        "detected or not. The **detected runs only** median leaves out the runs that never "
+        "detect the lift, so it flatters a method that misses many of them. Looks are 5% of "
+        "the row's sample size apart, so both are rounded up to the next look.",
+        "",
+        *_detection_table(rows),
+        "",
+        "The sequential rows use the default `sequential_tau`, about 10% of the conversion "
+        "rate. The cost depends on how far the true lift is from tau, so it differs for other "
+        "lifts.",
+        "",
+        "### Does the planner agree?",
+        "",
+        "Each figure is what `abwise duration` reports for `--baseline-rate 0.05 "
+        "--relative-mde 0.05`, with "
+        f"`--looks {LOOKS}` for group-sequential, against the same runs. The sequential plan "
+        "counts only a test over the threshold at the planned size, so with earlier looks "
+        f"counted too, more than 80% are detected: "
+        f"{_rate(detected_by(rows[SEQUENTIAL_PLAN]['1'], LOOKS), rows[SEQUENTIAL_PLAN]['1']['runs'])} here.",
+        "",
+        *_planner_table(rows),
         "",
         "## Non-inferiority",
         "",
@@ -1235,6 +1573,10 @@ def render(data: dict[str, Any]) -> str:
         "- **fixed with a non-inferiority margin** claims that a treatment exactly `M` worse "
         "is called non-inferior at most 2.5% of the time (`alpha / 2`, one treatment). It "
         "rests on the same large-sample interval as the fixed rows above.",
+        "- **`abwise duration`** claims the planned figures in [Does the planner agree?]"
+        "(#does-the-planner-agree). A detection row at a method's own planned size meets its "
+        "claim when each of that method's figures is within three Monte Carlo SEs. The other "
+        "detection rows are reported only.",
         "",
         "`abwise did` is not simulated on this page, but its p-value and interval hold for one "
         "analysis at an end date fixed in advance, so decide that date before launch and treat "
@@ -1286,7 +1628,8 @@ def render(data: dict[str, Any]) -> str:
         "experiments use `numpy.random.default_rng([BASE, crc32(scenario), part])` with "
         f"`BASE = {data['base_seed']}` and part 0 for the null set, 1 for the effect set, 2 "
         "for the margin set and 3 for the calibration set, so every method sees the same data "
-        "and adding a row changes no other row. Each Bayesian "
+        "and adding a row changes no other row. The detection rows and the fresh "
+        "group-sequential row replace `scenario` with a key of their own. Each Bayesian "
         "run's `random_seed` comes from "
         '`SeedSequence([BASE, crc32("posterior/" + scenario), part, run])`. The counts below '
         "feed the tables and the tests.",
