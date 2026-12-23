@@ -469,6 +469,13 @@ def _frequentist_comparisons(
             # Both are asymptotically normal estimators with a variance per estimate.
             raw_p, stat, se = delta_ratio_z_test(c_mean, c_var, t_mean, t_var)
             ci = (diff, diff) if se <= 0.0 else (diff - z_crit * se, diff + z_crit * se)
+            if (
+                metric == "ratio"
+                and se <= 0.0
+                and abs(diff) <= _mean_rounding_error(c_n, c_mean, t_n, t_mean)
+            ):
+                # One price for every unit in both arms: the ratios differ by rounding alone.
+                raw_p, stat, ci = 1.0, 0.0, (min(diff, 0.0), max(diff, 0.0))
             t_part = t_var
         else:
             raw_p, stat, df, se = welch_t_test_from_moments(c_n, c_mean, c_var, t_n, t_mean, t_var)
