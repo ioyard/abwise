@@ -58,6 +58,7 @@ ANALYZE_RISK_FLAGS: tuple[str, ...] = (
     "past_planned_sample",
     "sparse_conversions",
     "stale_sequential_tau",
+    "running_interval_inconsistent",
     "blank_outcomes",
     "blank_unit_ids",
     "control_inferred",
@@ -433,8 +434,12 @@ def _sequential_state_settings_schema() -> dict[str, Any]:
                     "properties": {
                         "ci_low": {"type": ["number", "null"]},
                         "ci_high": {"type": ["number", "null"]},
+                        "null_reason": {
+                            "type": ["string", "null"],
+                            "description": "Why the bounds are null; null when they are not.",
+                        },
                     },
-                    "required": ["ci_low", "ci_high"],
+                    "required": ["ci_low", "ci_high", "null_reason"],
                     "additionalProperties": False,
                 },
                 "description": (
@@ -741,8 +746,12 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                     "properties": {
                         "ci_low": {"type": ["number", "null"]},
                         "ci_high": {"type": ["number", "null"]},
+                        "null_reason": {
+                            "type": ["string", "null"],
+                            "description": "Why the bounds are null; null when they are not.",
+                        },
                     },
-                    "required": ["ci_low", "ci_high"],
+                    "required": ["ci_low", "ci_high", "null_reason"],
                     "additionalProperties": False,
                 },
                 "description": (

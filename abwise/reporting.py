@@ -14,6 +14,7 @@ from .models import (
     InteractionContrast,
     NonInferiorityResult,
 )
+from .state import inconsistent_running_intervals
 
 _ROPE_STATUS_TEXT = {
     "above_rope": "above (the whole interval exceeds the upper bound)",
@@ -1156,12 +1157,32 @@ def _exec_data_quality_bullet(result: AnalysisResult) -> str:
     return f"- **Data quality**: {'; '.join(parts)}."
 
 
+def _exec_running_interval_bullets(result: AnalysisResult) -> list[str]:
+    """One bullet when ``running_interval_inconsistent`` fired, else none."""
+    settings = result.analysis_settings
+    state = settings.sequential_state or settings.group_sequential
+    if state is None:
+        return []
+    names = inconsistent_running_intervals(result.comparisons, state["running_intervals"])
+    if not names:
+        return []
+    return [
+        "- **Interval across looks**: Do not quote it for "
+        f"{', '.join(f'`{name}`' for name in names)}: it is empty or does not contain this "
+        "look's estimate (`running_interval_inconsistent`). This can happen by chance, or "
+        "because the lift changed between looks, as it does when users' values keep growing "
+        "after they are first counted. Quote this look's interval instead. The verdict does not "
+        "use the interval across looks."
+    ]
+
+
 def _executive_summary_lines(result: AnalysisResult) -> list[str]:
     focal, is_winner = _select_focal_comparison(result)
     return [
         "## Executive Summary",
         _exec_status_bullet(result, focal),
         _exec_lift_bullet(result, focal, is_winner),
+        *_exec_running_interval_bullets(result),
         _exec_evidence_bullet(result, focal),
         _exec_next_step_bullet(result),
         _exec_data_quality_bullet(result),
@@ -1488,7 +1509,7 @@ def _sequential_comparison_lines(result: AnalysisResult, comp: ComparisonResult)
     interval = (
         _fmt_lift_interval(running[0], running[1], comp.metric)
         if running is not None
-        else "n/a (no interval yet, or the looks' intervals do not overlap)"
+        else f"n/a ({seq['running_intervals'][comp.treatment]['null_reason']})"
     )
     label = "absolute lift"
     if seq["stopping_rule"] == "current_look":

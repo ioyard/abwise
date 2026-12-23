@@ -970,6 +970,7 @@ class TestGroupSequentialSrmFailedLooks:
         assert gs2["running_intervals"]["B"] == {
             "ci_low": comp2["ci_low"],
             "ci_high": comp2["ci_high"],
+            "null_reason": None,
         }
         assert gs2["srm_failed_looks"] == [1]
 
@@ -983,6 +984,7 @@ class TestGroupSequentialSrmFailedLooks:
         assert gs3["running_intervals"]["B"] == {
             "ci_low": max(comp2["ci_low"], comp3["ci_low"]),
             "ci_high": min(comp2["ci_high"], comp3["ci_high"]),
+            "null_reason": None,
         }
         assert validate_json_schema(out3, get_schema("analyze-output")) == []
         state3 = json.loads((tmp_path / "gs.state.json").read_text(encoding="utf-8"))

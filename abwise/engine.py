@@ -81,6 +81,7 @@ from .parsing import (
 from .parsing import _parse_payload as _parse_payload
 from .parsing import parse_payload as parse_payload
 from .parsing import resolve_expected_proportions as resolve_expected_proportions
+from .state import inconsistent_running_intervals
 from .stats import (
     CORRECTION_ERROR_RATES,
     CupedArm,
@@ -622,6 +623,11 @@ def _analyze(
         data_risk_flags.append("expected_loss_undefined")
     if sequential_state is not None and sequential_state["stale_sequential_tau"]:
         data_risk_flags.append("stale_sequential_tau")
+    look_state = sequential_state or group_sequential_state
+    if look_state is not None and inconsistent_running_intervals(
+        comparisons, look_state["running_intervals"]
+    ):
+        data_risk_flags.append("running_interval_inconsistent")
     if stratified_result is not None:
         for flag in stratified_result.risk_flags:
             if flag not in data_risk_flags:

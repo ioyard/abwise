@@ -44,6 +44,8 @@ STATE_SCHEMA_VERSION = "1"
 # there is one treatment: they then reject exactly when bonferroni does (see stopping_rule).
 STICKY_CORRECTIONS = frozenset({"none", "bonferroni", "holm"})
 
+INTERVALS_DO_NOT_OVERLAP = "the looks' intervals do not overlap"
+
 # Per-arm totals recorded in each look's ``arms`` snapshot, by metric.
 COUNT_FIELDS: dict[str, tuple[str, ...]] = {
     "conversion_rate": ("visitors", "conversions"),
@@ -712,32 +714,23 @@ class LookHistory:
         """``max_{s <= t} E_s`` per treatment over the counted earlier looks and this one."""
         return {comp.treatment: self._running_max(comp)[0] for comp in comparisons}
 
-    def running_intervals(
-        self, comparisons: list[ComparisonResult]
-    ) -> dict[str, dict[str, float | None]]:
+    def running_intervals(self, comparisons: list[ComparisonResult]) -> dict[str, dict[str, Any]]:
         """Per treatment, the intersection of the always-valid intervals of the counted looks.
 
         With tau and alpha fixed, the looks' intervals form one confidence sequence, which
         covers the true difference at every look at once, so its running intersection has
-        the same coverage. An unbounded interval adds nothing. The bounds are null when no
-        look has an interval, or when the intervals do not overlap (data that breaks the
-        test's assumptions, or a miss with probability at most alpha).
+        the same coverage. An unbounded interval adds nothing. ``intersect_intervals`` says
+        when the bounds are null.
         """
-        out: dict[str, dict[str, float | None]] = {}
-        for comp in comparisons:
-            intervals = [
-                (r["ci_low"], r["ci_high"])
-                for _, r in self._counted_looks(comp.treatment)
-                if r["ci_low"] is not None and r["ci_high"] is not None
-            ]
-            if comp.ci_low is not None and comp.ci_high is not None:
-                intervals.append((comp.ci_low, comp.ci_high))
-            low = max((lo for lo, _ in intervals), default=None)
-            high = min((hi for _, hi in intervals), default=None)
-            if low is None or high is None or low > high:
-                low = high = None
-            out[comp.treatment] = {"ci_low": low, "ci_high": high}
-        return out
+        return {
+            comp.treatment: intersect_intervals(
+                [
+                    *((r["ci_low"], r["ci_high"]) for _, r in self._counted_looks(comp.treatment)),
+                    (comp.ci_low, comp.ci_high),
+                ]
+            )
+            for comp in comparisons
+        }
 
     def decision_e_values(
         self, comparisons: list[ComparisonResult], correction: str
@@ -965,6 +958,40 @@ class LookHistory:
                 "comparisons": comparisons,
             }
         return out
+
+
+def intersect_intervals(
+    intervals: Iterable[tuple[float | None, float | None]],
+) -> dict[str, Any]:
+    """One ``running_intervals`` entry: the intersection of the looks' intervals.
+
+    The bounds are null, with a ``null_reason``, when no look has an interval or when the
+    intervals do not overlap (the lift changed between looks, or a miss by chance).
+    """
+    bounded = [(lo, hi) for lo, hi in intervals if lo is not None and hi is not None]
+    if not bounded:
+        return {"ci_low": None, "ci_high": None, "null_reason": "no look has an interval yet"}
+    low, high = max(lo for lo, _ in bounded), min(hi for _, hi in bounded)
+    if low > high:
+        return {"ci_low": None, "ci_high": None, "null_reason": INTERVALS_DO_NOT_OVERLAP}
+    return {"ci_low": low, "ci_high": high, "null_reason": None}
+
+
+def inconsistent_running_intervals(
+    comparisons: list[ComparisonResult], running_intervals: dict[str, dict[str, Any]]
+) -> list[str]:
+    """The treatments whose running interval is empty or excludes this look's estimate."""
+    out = []
+    for comp in comparisons:
+        entry = running_intervals[comp.treatment]
+        low, high = entry["ci_low"], entry["ci_high"]
+        if low is None or high is None:
+            inconsistent = entry["null_reason"] == INTERVALS_DO_NOT_OVERLAP
+        else:
+            inconsistent = not low <= comp.absolute_lift <= high
+        if inconsistent:
+            out.append(comp.treatment)
+    return out
 
 
 def guardrail_definition(item: GuardrailInput) -> dict[str, Any]:

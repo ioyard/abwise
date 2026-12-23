@@ -413,6 +413,7 @@ class TestStickyStopping:
         assert seq["running_intervals"]["B"] == {
             "ci_low": max(first["comparisons"][0]["ci_low"], comp["ci_low"]),
             "ci_high": min(first["comparisons"][0]["ci_high"], comp["ci_high"]),
+            "null_reason": None,
         }
 
     def test_not_sticky_once_the_estimate_changes_sign(self, tmp_path):
@@ -725,6 +726,7 @@ class TestRunningInterval:
         assert running == {
             "ci_low": max(lo for lo, _ in own),
             "ci_high": min(hi for _, hi in own),
+            "null_reason": None,
         }
         assert running["ci_low"] > 0  # agrees with the significant verdict
         assert seq["running_max_look_numbers"] == {"new_checkout": 2}
@@ -761,6 +763,7 @@ class TestRunningInterval:
         assert running["new_checkout"] == {
             "ci_low": max(own_1["ci_low"], comp["ci_low"]),
             "ci_high": min(own_1["ci_high"], comp["ci_high"]),
+            "null_reason": None,
         }
 
 
@@ -982,6 +985,7 @@ class TestSrmFailedLooks:
         assert seq2["running_intervals"]["B"] == {
             "ci_low": comp2["ci_low"],
             "ci_high": comp2["ci_high"],
+            "null_reason": None,
         }
         assert seq2["srm_failed_looks"] == [1]
         assert out2["recommendation"]["action"] == "continue_collecting_data"
@@ -997,6 +1001,7 @@ class TestSrmFailedLooks:
         assert seq3["running_intervals"]["B"] == {
             "ci_low": max(comp2["ci_low"], comp3["ci_low"]),
             "ci_high": min(comp2["ci_high"], comp3["ci_high"]),
+            "null_reason": None,
         }
         assert validate_json_schema(out3, get_schema("analyze-output")) == []
         assert validate_json_schema(read_state(tmp_path), get_schema("sequential-state")) == []
