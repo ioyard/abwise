@@ -311,3 +311,96 @@ def test_the_report_says_when_a_reused_cap_covers_far_more_rows_than_asked(
         result = _look(tmp_path, data, "sequential", *CAPPED, "--report", str(report))
         assert result.exit_code == 0, result.output
         assert (needle in report.read_text(encoding="utf-8")) == shown
+
+
+def test_a_default_tau_waits_for_the_look_that_sets_the_cap(tmp_path: Path) -> None:
+    # Look 1's cap is under 1, so its default tau would be blind to any real lift.
+    rng = np.random.default_rng(3)
+    rows = [("control" if i % 2 else "treatment", v) for i, v in enumerate((30, 45.5, 60, 80))]
+    rows += [("control" if i % 2 else "treatment", 0) for i in range(396)]
+    more = [
+        ("control" if i % 2 else "treatment", 0.0 if rng.random() > 0.1 else 20 + rng.random())
+        for i in range(4000)
+    ]
+    files = tmp_path / "look1.csv", tmp_path / "look2.csv"
+    for path, body in zip(files, (rows, rows + more), strict=True):
+        lines = [f"{arm},{value}" for arm, value in body]
+        path.write_text("\n".join(["variant,revenue", *lines]), encoding="utf-8")
+
+    taus = []
+    for path in files:
+        assert _look(tmp_path, path, "sequential", *CAPPED).exit_code == 0
+        taus.append(_state(tmp_path)["sequential_tau"]["treatment"])
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    assert _look(fresh, files[1], "sequential", *CAPPED).exit_code == 0
+    assert taus == [None, _state(fresh)["sequential_tau"]["treatment"]]
+
+    explicit = tmp_path / "explicit"
+    explicit.mkdir()
+    assert (
+        _look(explicit, files[0], "sequential", *CAPPED, "--sequential-tau", "0.5").exit_code == 0
+    )
+    assert _state(explicit)["sequential_tau"]["treatment"] == 0.5
+
+
+def test_the_report_says_when_every_one_of_few_payers_is_capped(tmp_path: Path) -> None:
+    def rows(n: int, payment: float) -> list[str]:  # 2% pay
+        return [
+            f"{'control' if i % 2 else 'treatment'},{payment + i % 7 if i % 100 < 2 else 0}"
+            for i in range(n)
+        ]
+
+    for name, body in (("1", rows(1000, 10.0)), ("2", rows(1000, 10.0) + rows(9000, 90.0))):
+        (tmp_path / name).with_suffix(".csv").write_text(
+            "\n".join(["variant,revenue", *body]), encoding="utf-8"
+        )
+        report = tmp_path / f"{name}.md"
+        result = _look(
+            tmp_path, tmp_path / f"{name}.csv", "sequential", *CAPPED, "--report", str(report)
+        )
+        block = _block(result)
+        assert block["capped_rate"] < 0.02
+        assert ("mainly measures who paid" in report.read_text("utf-8")) == (name == "2")
+
+
+def test_a_cap_look_beyond_the_recorded_looks_is_an_error(
+    tmp_path: Path, looks: tuple[Path, Path]
+) -> None:
+    assert _look(tmp_path, looks[0], "sequential", *CAPPED).exit_code == 0
+    data = _state(tmp_path)
+    data["winsorization"]["cap_look"] = 2
+    (tmp_path / "w.state.json").write_text(json.dumps(data), encoding="utf-8")
+    result = _look(tmp_path, looks[1], "sequential", *CAPPED)
+    assert result.exit_code == 1
+    assert "winsorization.cap_look is 2" in result.output
+
+
+@pytest.mark.parametrize(
+    ("payers", "verdicts"),
+    [
+        # Look 1 shows non-inferiority; look 2's estimate is within the margin, its bound not.
+        ([(500, 500), (1300, 750)], [(1, True), (None, False)]),
+        # Look 1 shows a loss beyond the margin; look 2's own verdict still stands at look 3.
+        ([(900, 100), (1400, 1400), (2500, 1400)], [(None, False), (2, True), (2, True)]),
+    ],
+    ids=["verdict", "loss"],
+)
+def test_non_inferiority_does_not_carry_from_before_the_cap(
+    tmp_path: Path, payers: list[tuple[int, int]], verdicts: list[tuple[int | None, bool]]
+) -> None:
+    # 1,000 payers in 100,000 rows put look 1's cap at 1% of the price, too low to keep. A given
+    # tau is the same at every look, so only the cap leaves look 1 out.
+    extra = (*CAPPED, "--non-inferiority-margin", "0.5", "--sequential-tau", "0.05")
+    got = []
+    for look, arms in enumerate(payers, start=1):
+        lines = ["variant,revenue"]
+        for arm, paid in zip(("control", "treatment"), arms, strict=True):
+            lines += [f"{arm},20"] * paid + [f"{arm},0"] * (50_000 * look - paid)
+        data = tmp_path / f"look{look}.csv"
+        data.write_text("\n".join(lines), encoding="utf-8")
+        result = _look(tmp_path, data, "sequential", *extra)
+        assert _block(result)["cap_look"] == (None if look == 1 else 2)
+        verdict = json.loads(result.stdout)["comparisons"][0]["non_inferiority"]
+        got.append((verdict["non_inferior_look"], verdict["non_inferior"]))
+    assert got == verdicts

@@ -1104,8 +1104,11 @@ _INTERPRETATION_SHAPES: dict[str, _Shape] = {
     ),
     "arpu_tail_diagnostics": _object(
         {
-            key: _number()
-            for key in ("max_arm_skewness", "max_to_mean_ratio", "kohavi_min_n", "max_cv")
+            "per_variant_mean": _map_of(_number()),
+            **{
+                key: _number()
+                for key in ("max_arm_skewness", "max_to_mean_ratio", "kohavi_min_n", "max_cv")
+            },
         }
     ),
     "cuped": _object(

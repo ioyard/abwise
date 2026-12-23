@@ -199,7 +199,8 @@ class TauPins:
 
     A treatment's tau is pinned at its first look, unless that look's default came from data
     with no signal (both means 0, a conversion tau at its floor, or sparse conversions with an
-    expected 2x2 cell below 5; see ``engine._default_tau_is_pinnable``). That default is
+    expected 2x2 cell below 5; see ``engine._default_tau_is_pinnable``) or from a
+    ``--winsorize`` cap too low to keep (``RowWinsorization.cap``). That default is
     recomputed at each look until it can be pinned. An explicit ``--sequential-tau`` is always
     pinned, and remembered as explicit.
 
@@ -1250,6 +1251,9 @@ def _winsorization_problem(data: dict[str, Any]) -> str | None:
             "covariates true or false, optionally with a cap and the cap_look that set it (or "
             "both null)."
         )
+    looks = data.get("looks")
+    if isinstance(looks, list) and (settings.get("cap_look") or 0) > len(looks):
+        return f"winsorization.cap_look is {settings['cap_look']}, but it has {len(looks)} look(s)."
     return None
 
 

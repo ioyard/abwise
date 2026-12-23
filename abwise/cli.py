@@ -1167,9 +1167,13 @@ def analyze(
             f"{config_source}: remove it there or pass --no-config."
         )
 
+    state_errors: list[ValueError] = []
+
     @functools.cache
     def load_history(effective_method: str) -> LookHistory:
         assert state_path is not None
+        if state_errors:
+            raise state_errors[0]
         # A new file starts a new ledger, so a mistyped or unmounted directory must not.
         # A symlink is followed, as the write follows it.
         target = os.path.realpath(state_path) if os.path.islink(state_path) else state_path
@@ -1195,7 +1199,8 @@ def analyze(
             return None, None
         try:
             return load_history(effective_method).winsorize_cap(quantile)
-        except ValueError:  # raised again below, once the options and input are checked
+        except ValueError as exc:  # raised again below, once the options and input are checked
+            state_errors.append(exc)
             return None, None
 
     try:

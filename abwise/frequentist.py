@@ -404,7 +404,11 @@ def _frequentist_comparisons(
                 tau = own_default
             if sequential_taus is not None:
                 # A default from data with no signal yet is recomputed at the next look.
-                pinnable = _default_tau_is_pinnable(metric, control, treatment, c_mean, t_mean)
+                # Nor a default from a cap that is itself not kept (RowWinsorization.cap).
+                capped = inp.winsorization
+                pinnable = (capped is None or capped.cap is not None) and _default_tau_is_pinnable(
+                    metric, control, treatment, c_mean, t_mean
+                )
                 sequential_taus.use(
                     treatment.name,
                     tau,
