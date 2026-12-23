@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 
 
 def _write_text(path: str, content: str) -> None:
-    # Delegate to abwise.cli so every command shares its atomic file writes.
     from .cli import _write_text as write_text
 
     write_text(path, content)
@@ -49,7 +48,6 @@ def _reject_path_clashes(paths: list[tuple[str, str | None]], *, reads_config: b
 
 
 def _parse_positional_expected_split(raw: str) -> list[float]:
-    """Parse --expected-split for duration/power, requiring positional weights (control first)."""
     try:
         parsed = _parse_expected_split_option(raw)
     except ValueError as exc:
@@ -73,7 +71,6 @@ _METHOD_HINTS = {
 def _missing_method_error(
     choices: tuple[str, ...], *, from_input: bool = False, exit_one: bool = False
 ) -> click.ClickException:
-    """Planning commands have no default method, so a plan never silently switches framework."""
     sources = "a flag, a 'method' input field, or" if from_input else "a flag or"
     where = f" (as {sources} method in [tool.abwise] in pyproject.toml)"
     hint = "Use " + ", ".join(_METHOD_HINTS[c] for c in choices) + "."
@@ -82,7 +79,6 @@ def _missing_method_error(
 
 
 def _config_method_error(problem: str, config: dict[str, Any], config_source: str | None):
-    """Exit-1 error for an unusable ``[tool.abwise]`` method, naming the key like other config errors."""
     blamed = config_error_message(
         problem,
         config=config,
@@ -94,9 +90,8 @@ def _config_method_error(problem: str, config: dict[str, Any], config_source: st
 
 
 def _split_differs(configured: Any, plan_split: list[float] | None, n_variants: int) -> bool:
-    """Whether a config ``expected_split`` would allocate traffic differently from the plan."""
     if isinstance(configured, dict):
-        return True  # keyed by variant name, which a plan's variant order cannot map onto
+        return True
     planned = list(plan_split) if plan_split is not None else [1.0] * n_variants
     if len(configured) != len(planned):
         return True
@@ -117,10 +112,6 @@ def _config_unused(
     expected_split: list[float] | None,
     n_variants: int,
 ) -> list[str]:
-    """Config ``alpha``/``expected_split`` that would change this plan but were not applied.
-
-    ``alpha`` is None for a plan that does not use one (bayesian duration).
-    """
     unused = []
     configured_alpha = config.get("alpha")
     if (
@@ -159,7 +150,6 @@ def _cluster_design(
     *,
     from_input_only: bool = False,
 ) -> ClusterDesign | None:
-    """``ClusterDesign`` for the clustering settings, or None when none are given."""
     error_cls = click.ClickException if from_input_only else click.UsageError
     if icc is None and cluster_size is None:
         if cluster_size_cv is not None:
@@ -207,18 +197,14 @@ _BAYESIAN_ONLY = (
     "primary_direction",
 )
 _GROUP_SEQUENTIAL_ONLY = ("looks", "spending")
-# A group-sequential ratio analysis counts clusters, not members, toward --max-n-total, so a
-# member-count plan would not fit it.
 _CLUSTER_SETTINGS = ("icc", "cluster_size", "cluster_size_cv")
 _METHOD_SCOPED = ("alpha", "power", "sequential_tau", *_GROUP_SEQUENTIAL_ONLY, *_BAYESIAN_ONLY)
 _CONVERSION_ONLY = ("baseline_rate",)
 _ARPU_ONLY = ("baseline_mean", "baseline_sd", "baseline_cv")
-# absolute_mde is in the metric's units, so a file's value does not carry to another metric.
 _METRIC_SCOPED = (*_CONVERSION_ONLY, *_ARPU_ONLY, "absolute_mde")
 
 
 def _file_metric(file_req: dict[str, Any], default: str) -> str | None:
-    """The metric an --input file was written for; None when only its ARPU columns say."""
     if "metric" in file_req:
         return file_req["metric"]
     return None if any(k in file_req for k in _ARPU_ONLY) else default
@@ -592,8 +578,6 @@ def duration(
                 source = "stdin" if input_path == "-" else input_path
                 reason = _read_reason(exc)
                 raise click.ClickException(f"Could not read {source}: {reason}") from exc
-            # When --method or --metric overrides the input's value, settings scoped to the
-            # overridden method/metric were written for a different mode, so ignore them.
             method_overridden = method is not None and file_req.get("method", method) != method
             file_metric = _file_metric(file_req, default=req["metric"])
             metric_overridden = metric is not None and file_metric not in (None, metric)
@@ -663,7 +647,6 @@ def duration(
                 "group-sequential."
             )
 
-        # Reject settings the chosen metric or planner would silently ignore.
         explicit_flags = {k for k, v in flags.items() if v is not None}
         explicit = explicit_flags | file_keys
         not_applicable_metric = {
@@ -804,7 +787,6 @@ def duration(
                     sequential_tau=req.get("sequential_tau"),
                 )
             elif req["method"] in {"fixed", "group-sequential"}:
-                # Group-sequential looks use z, so the plan they scale is the z-test's.
                 plan = fixed_horizon_duration_arpu(
                     **arpu_common,
                     alpha=req["alpha"],

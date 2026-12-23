@@ -1,8 +1,4 @@
-"""Input text decoding, and JSON loading that fails cleanly on pathological nesting and
-repeated keys.
-
-Standard library only, so the CLI modules and ``state`` can import it without numpy.
-"""
+"""Input text decoding, and JSON loading that rejects deep nesting and repeated keys."""
 
 from __future__ import annotations
 
@@ -17,15 +13,7 @@ class WorkbookInputError(ValueError):
 
 
 def decode_utf8(data: bytes, *, piped: bool = False) -> str:
-    """Decode input bytes as UTF-8, dropping one byte-order mark as Excel's "CSV UTF-8" adds.
-
-    Raise ``ValueError`` naming the encoding problem and how to re-save the file: UTF-16
-    (Excel's "Unicode Text" or Windows PowerShell's default, found by its byte-order mark or a
-    NUL byte in the first character) or any other byte that is not UTF-8, such as a
-    Windows-1252 accent, by its line. The fix names JSON when the text starts with ``{`` or
-    ``[`` and CSV otherwise. An Excel workbook (a zip archive) is named as such, with a fix
-    for ``piped`` stdin, which no command reads as a workbook.
-    """
+    """Decode input bytes as UTF-8, dropping one byte-order mark as Excel's "CSV UTF-8" adds."""
     if data.startswith(b"PK\x03\x04"):
         fix = (
             "Pass the .xlsx file as INPUT (workbooks cannot be piped on stdin)"
@@ -66,9 +54,7 @@ def decode_utf8(data: bytes, *, piped: bool = False) -> str:
         ) from None
 
 
-# Far deeper than any abwise input or state file (the deepest, a CUPED covariate gram inside
-# a stratum, is under 10 levels), and far below the recursion limit that dataclasses.asdict,
-# json.dumps and the parser itself hit.
+# Far below the recursion limit that dataclasses.asdict, json.dumps and the parser hit.
 MAX_JSON_DEPTH = 64
 
 
@@ -100,14 +86,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def loads_json(raw: str) -> Any:
-    """``json.loads`` that rejects nesting deeper than ``MAX_JSON_DEPTH`` and repeated keys.
-
-    Both raise ``ValueError``. ``json.loads`` alone keeps the last value of a repeated key,
-    so a concatenated payload was analysed with its second copy and no warning.
-
-    Input past the interpreter's recursion limit used to crash the parser, and input just
-    under it parsed, then crashed later in ``dataclasses.asdict`` with a traceback.
-    """
+    """``json.loads`` that rejects nesting deeper than ``MAX_JSON_DEPTH`` and repeated keys."""
     try:
         value = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
     except RecursionError:

@@ -35,19 +35,12 @@ def _fmt_pct(value: float | None) -> str:
 
 
 def _fmt_pp(value: float | None) -> str:
-    """A rate's absolute lift in signed percentage points, as the Executive Summary prints it.
-
-    A difference of proportions is not a proportion, so it gets ``pp`` rather than
-    the ``%`` the relative lift uses (#317). Small lifts keep extra decimals instead
-    of rounding to ``0.00 pp``.
-    """
     if value is None:
         return "n/a"
     return _fmt_exec_delta(value, "conversion_rate")
 
 
 def _fmt_level(level: float) -> str:
-    """Confidence level as a percentage, never rounded up to 100% (0.99995 -> 99.995%, not 100%)."""
     pct = level * 100
     text = f"{pct:.4g}"
     for digits in range(5, 16):
@@ -64,14 +57,12 @@ def _fmt_float(value: float | None, digits: int = 6) -> str:
 
 
 def _fmt_evidence(evidence: DecisionEvidence) -> str:
-    """Name the kind of number, so a p-value is never read as a probability of being right."""
     if evidence.value is None:
         return f"`{evidence.kind}` (decided by a rule, not a statistic; the rationale names it)"
     return f"`{evidence.kind}` = {_fmt_float(evidence.value, 4)}"
 
 
 def _fmt_tau(value: float | None) -> str:
-    """Significant digits, not decimals: a tau can be tiny (a rare rate) or large (dollars)."""
     return "n/a" if value is None else f"{value:.6g}"
 
 
@@ -161,7 +152,6 @@ def _fmt_exec_loss(value: float | None, metric: str) -> str:
 
 
 def _quantile_label(quantile: float | None) -> str:
-    """``p95`` for the 0.95 quantile, ``p99.9`` for 0.999."""
     return "quantile" if quantile is None else f"p{quantile * 100:.10g}"
 
 
@@ -176,7 +166,6 @@ def _metric_plain_name(metric: str, quantile: float | None = None) -> str:
 
 
 def _blocks(g: GuardrailResult) -> bool:
-    """A failed guardrail blocks its variant; an inconclusive one only holds it (issue #172)."""
     return not g.passed and g.outcome != "inconclusive"
 
 
@@ -187,7 +176,6 @@ class _Crossing(NamedTuple):
 
 
 def _alpha_spent_early_look(gs: dict[str, Any], treatment: str) -> int | None:
-    """The look before the planned final one at which ``treatment`` spent the last of its alpha."""
     fractions = [
         *(look["comparisons"][treatment]["information_fraction"] for look in gs["previous_looks"]),
         gs["information_fractions"][treatment],
@@ -213,7 +201,6 @@ def _lower_is_better(result: AnalysisResult) -> bool:
 
 
 def _gain(result: AnalysisResult, comp: ComparisonResult) -> float:
-    """The primary metric's absolute lift, signed so that above 0 is better than control."""
     return -comp.absolute_lift if _lower_is_better(result) else comp.absolute_lift
 
 
@@ -222,7 +209,6 @@ def _improvement(result: AnalysisResult) -> str:
 
 
 def _decided_direction(result: AnalysisResult, comp: ComparisonResult) -> int:
-    """1 when ``comp`` is significantly better than control, -1 when worse, 0 when undecided."""
     if not comp.significant:
         return 0
     crossing = _first_crossing(result, comp)
@@ -244,10 +230,6 @@ class _RopeReading(NamedTuple):
 def _at_look_that_spent_alpha(
     result: AnalysisResult, comp: ComparisonResult
 ) -> tuple[ComparisonResult, int | None]:
-    """``comp`` with the interval and ROPE status of the look that spent its alpha, and that look.
-
-    Later group-sequential looks have no interval, but that look's reading still holds.
-    """
     settings = result.analysis_settings
     gs = settings.group_sequential
     if gs is None or settings.rope is None or comp.rope_status != "undefined":
@@ -270,12 +252,6 @@ def _at_look_that_spent_alpha(
 def _rope_reading(
     result: AnalysisResult, comparisons: list[ComparisonResult]
 ) -> _RopeReading | None:
-    """What the intervals of undecided ``comparisons`` say about the ROPE bound that ships.
-
-    ``None`` without a ROPE, below the planned sample size, or when no comparison has an
-    interval to compare with it. One comparison without an interval keeps the whole reading
-    from being ruled out.
-    """
     if "before_planned_sample" in result.risk_flags:
         return None
     settings = result.analysis_settings
@@ -376,7 +352,6 @@ _UNIT_FLAG_CAUSES = {
 
 
 def _unit_flag_cause(flags: list[str]) -> str | None:
-    """The unit-check flags among ``flags``, in words, or None when neither fired."""
     fired = [flag for flag in _UNIT_FLAG_CAUSES if flag in flags]
     if not fired:
         return None
@@ -393,7 +368,6 @@ _ASSIGNMENT_FLAG_CAUSES = {
 
 
 def _data_quality_cause(flags: list[str]) -> str | None:
-    """The non-SRM gating flags among ``flags``, in words, or None when none fired."""
     parts = [
         f"{_ASSIGNMENT_FLAG_CAUSES[flag]} (`{flag}`)"
         for flag in _ASSIGNMENT_FLAG_CAUSES
@@ -406,7 +380,6 @@ def _data_quality_cause(flags: list[str]) -> str | None:
 
 
 def _data_quality_next_step(flags: list[str], method: str) -> str | None:
-    """Audit advice for non-SRM gating flags when no decision policy is enabled."""
     actions: list[str] = []
     if _unit_flag_cause(flags) is not None:
         actions.append("deduplicate exposures and drop or audit units seen in both arms")
@@ -562,7 +535,6 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"- **Decision**: Do not ship — {names} {verb} significantly better than "
                     f"`{result.control_variant}`, but {reason}."
                 )
-            # Bayesian losers and stratum regressions also give do_not_ship, for other reasons.
             rope_decided = rec.evidence.kind != "rule" and any(
                 c.rope_status in _rope_side(result).ruled_out for c in eligible
             )
@@ -692,11 +664,6 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
 
 
 def _interval_level(result: AnalysisResult) -> str:
-    """Level of the primary metric's intervals, such as '95%', for text about several of them.
-
-    ``1 - alpha`` for Bayesian, which applies no correction, else ``1 - alpha_per_comparison``.
-    A line about one interval prints that row's own ``ci_level``.
-    """
     if result.method == "bayesian":
         return _fmt_level(1.0 - result.analysis_settings.alpha)
     return _fmt_level(1.0 - result.analysis_settings.multiple_comparisons["alpha_per_comparison"])
@@ -708,11 +675,6 @@ def _arm_means_cuped_adjusted(result: AnalysisResult) -> bool:
 
 
 def _custom_prior_name(result: AnalysisResult) -> str | None:
-    """The user's primary-metric prior, such as ``Beta(20500, 479500)``; None for a default prior.
-
-    Under a custom prior the lift is still the observed difference while the interval is the
-    posterior's, so the report labels the two apart (#559).
-    """
     if result.method != "bayesian":
         return None
     priors = result.analysis_settings.priors
@@ -728,11 +690,6 @@ def _custom_prior_name(result: AnalysisResult) -> str | None:
 
 
 def _crossed_at_this_look(result: AnalysisResult, comp: ComparisonResult) -> bool:
-    """Whether ``comp`` first crossed its boundary at this ``--state`` look, an early stop.
-
-    Not at a group-sequential comparison's last look, where a crossing does not cut the test
-    short, nor when an earlier look's evidence carries the verdict.
-    """
     if not comp.significant:
         return False
     settings = result.analysis_settings
@@ -756,7 +713,6 @@ def _crossed_at_this_look(result: AnalysisResult, comp: ComparisonResult) -> boo
 
 
 def _early_stop_note(result: AnalysisResult) -> str:
-    """A sentence on the lifts estimated at the look that crossed the boundary (#631)."""
     if result.failed_srm is not None or _data_quality_cause(result.risk_flags) is not None:
         return ""
     names = [f"`{c.treatment}`" for c in result.comparisons if _crossed_at_this_look(result, c)]
@@ -798,7 +754,6 @@ def _exec_lift_bullet(
         lo = _fmt_exec_delta(focal.ci_low, metric)
         hi = _fmt_exec_delta(focal.ci_high, metric)
         span = f"{lo} to {hi}"
-        # Under sequential, the relative range is this look's: running intervals are absolute.
         if focal.relative_ci_low is not None and focal.relative_ci_high is not None:
             rel_lo = _fmt_exec_rel(focal.relative_ci_low)
             rel_hi = _fmt_exec_rel(focal.relative_ci_high)
@@ -816,9 +771,6 @@ def _exec_lift_bullet(
         else:
             ci_part = f"{level} always-valid interval: {span}"
             seq = result.analysis_settings.sequential_state
-            # Under current_look (bh, ebh with several treatments) the verdict is this look's,
-            # so the summary quotes this look's interval only, as it does when the interval
-            # across looks is inconsistent.
             running = (
                 _running_interval(result, focal)
                 if seq is not None
@@ -873,7 +825,6 @@ def _exec_lift_bullet(
 
 
 def _non_inferiority_text(ni: NonInferiorityResult, *, lower_is_better: bool = False) -> str:
-    """One comparison's non-inferiority verdict, with the bound it was decided on."""
     if ni.non_inferior is None or ni.deciding_bound is None:
         return f"undetermined ({ni.null_reason})"
     bound = f"{ni.deciding_bound:.2%}"
@@ -1257,7 +1208,6 @@ def _exec_data_quality_bullet(result: AnalysisResult) -> str:
 
 
 def _exec_running_interval_bullets(result: AnalysisResult) -> list[str]:
-    """One bullet when ``running_interval_inconsistent`` fired, else none."""
     settings = result.analysis_settings
     state = settings.sequential_state or settings.group_sequential
     if state is None:
@@ -1296,11 +1246,6 @@ def _comparison_lines(
     custom_prior: bool = False,
     lower_is_better: bool = False,
 ) -> list[str]:
-    """One comparison's report lines.
-
-    ``custom_prior`` marks a primary-metric comparison under a user prior: the lift is then the
-    observed difference and the interval the posterior's, so both say which they are.
-    """
     if comp.metric == "conversion_rate":
         metric_label = "CR"
         control_display = _fmt_pct(comp.control_rate)
@@ -1464,7 +1409,6 @@ def _comparison_lines(
 def _fmt_allowed(g: GuardrailResult) -> str:
     allowed = _fmt_pct(g.max_relative_change)
     if (g.control == 0 or g.relative_change is None) and g.max_relative_change != 0:
-        # A relative limit on a control of 0 (or cancellation residue) is an absolute margin of 0.
         allowed += " (0 absolute: control is 0)"
     return allowed
 
@@ -1517,12 +1461,6 @@ def _guardrail_lines(guardrails: list[GuardrailResult], method: str) -> list[str
 
 
 def _multiple_comparisons_line(mc: dict, *, stratified: bool = False) -> str:
-    """The summary line for the correction, without naming one that does nothing.
-
-    With a single comparison Bonferroni divides alpha by one, so labelling a plain
-    two-arm test ``bonferroni`` reads as if a correction had been applied (#317). With strata
-    the count is of pooled comparisons; ``_per_stratum_tests_line`` counts the rest.
-    """
     n = mc.get("n_comparisons")
     alpha_per = mc.get("alpha_per_comparison")
     if n == 1:
@@ -1535,7 +1473,6 @@ def _multiple_comparisons_line(mc: dict, *, stratified: bool = False) -> str:
 
 
 def _stratum_regression_rule(result: AnalysisResult) -> str:
-    """The cutoff a stratum regression needs, in the method's own evidence."""
     strat = result.stratified
     assert strat is not None
     n_strata = len(strat.strata)
@@ -1548,7 +1485,6 @@ def _stratum_regression_rule(result: AnalysisResult) -> str:
 
 
 def _per_stratum_tests_line(result: AnalysisResult) -> str | None:
-    """How many per-stratum tests ran, what corrects them, and the regression check's level."""
     strat = result.stratified
     if strat is None:
         return None
@@ -1572,7 +1508,6 @@ def _per_stratum_tests_line(result: AnalysisResult) -> str | None:
 
 
 def _error_rate_label(multiple_comparisons: dict) -> str:
-    """What alpha bounds under the run's correction."""
     return {
         "fwer": "family-wise",
         "fdr": "false discovery rate",
@@ -1583,7 +1518,6 @@ def _error_rate_label(multiple_comparisons: dict) -> str:
 def _decided_at_earlier_look(
     result: AnalysisResult, comp: ComparisonResult
 ) -> tuple[float, int] | None:
-    """``(e-value, look number)`` when ``comp`` was decided on an earlier look's e-value."""
     seq = result.analysis_settings.sequential_state
     if seq is None or comp.e_value is None:
         return None
@@ -1594,7 +1528,6 @@ def _decided_at_earlier_look(
 
 
 def _running_interval(result: AnalysisResult, comp: ComparisonResult) -> tuple[float, float] | None:
-    """The intersection of ``comp``'s always-valid intervals across looks, when tracked."""
     seq = result.analysis_settings.sequential_state
     if seq is None:
         return None
@@ -1605,7 +1538,6 @@ def _running_interval(result: AnalysisResult, comp: ComparisonResult) -> tuple[f
 
 
 def _sequential_comparison_lines(result: AnalysisResult, comp: ComparisonResult) -> list[str]:
-    """Per-comparison lines for a look tracked with ``--state``."""
     seq = result.analysis_settings.sequential_state
     if seq is None or comp.treatment not in seq["running_max_e_values"]:
         return []
@@ -1617,7 +1549,6 @@ def _sequential_comparison_lines(result: AnalysisResult, comp: ComparisonResult)
     )
     label = "absolute lift"
     if seq["stopping_rule"] == "current_look":
-        # The intervals are simultaneous Bonferroni intervals; bh and ebh decide on this look.
         correction = result.analysis_settings.multiple_comparisons.get("correction", "bh")
         label += f", Bonferroni level; not what the {correction} verdict is decided on"
     return [
@@ -1629,7 +1560,6 @@ def _sequential_comparison_lines(result: AnalysisResult, comp: ComparisonResult)
 
 
 def _stopped_arm_lines(result: AnalysisResult) -> list[str]:
-    """The arms switched off with ``--stopped-arm``, as their last look left them."""
     if not result.stopped_arms:
         return []
     metric = result.analysis_settings.primary_metric
@@ -1661,7 +1591,6 @@ def _stopped_arm_lines(result: AnalysisResult) -> list[str]:
 
 
 def _group_sequential_lines(gs: dict | None, looks_before_cap: list[int] | None) -> list[str]:
-    """The boundary and look-history lines of a group-sequential look."""
     if gs is None:
         return []
     lines = [
@@ -1715,10 +1644,6 @@ def _group_sequential_lines(gs: dict | None, looks_before_cap: list[int] | None)
 
 
 def _capped_revenue_share(result: AnalysisResult, winsor: dict[str, Any]) -> float:
-    """The share of the capped revenue that the rows at the ``--winsorize`` cap hold.
-
-    It is 1 when every payment is capped. 0 when the output does not hold the arms' means.
-    """
     interp = result.analysis_settings.input_interpretation
     means = (interp.get("arpu_tail_diagnostics") or {}).get("per_variant_mean") or {}
     counts = dict(zip(result.srm.variants or [], result.srm.observed, strict=False))
@@ -1730,7 +1655,6 @@ def _capped_revenue_share(result: AnalysisResult, winsor: dict[str, Any]) -> flo
 def _sequential_state_lines(
     seq: dict | None, winsor: dict | None, looks_before_cap: list[int] | None
 ) -> list[str]:
-    """Summary lines for a look tracked with ``--state``."""
     if seq is None:
         return []
     uncapped = (
@@ -1789,7 +1713,6 @@ def _nig_params(priors: dict[str, Any]) -> str:
 
 
 def _prior_line(priors: dict[str, Any]) -> str:
-    """The prior in words, e.g. ``Beta(1, 1) on each arm's conversion rate (default)``."""
     family = priors.get("family")
     if family == "beta_binomial":
         a, b = priors["alpha_prior"], priors["beta_prior"]
@@ -1811,7 +1734,6 @@ def _prior_line(priors: dict[str, Any]) -> str:
 
 
 def _prior_outweighs_data_line(result: AnalysisResult) -> str:
-    """The arms, pooled and within strata, with fewer visitors than the prior's pseudo-count."""
     priors = result.analysis_settings.priors
     if priors["family"] == "beta_binomial":
         pseudo_count = priors["alpha_prior"] + priors["beta_prior"]
@@ -1835,7 +1757,6 @@ def _prior_outweighs_data_line(result: AnalysisResult) -> str:
 
 
 def _decision_policy_line(policy: dict[str, Any]) -> str:
-    """The ship rule in words, naming the relative expected-loss threshold when one applied."""
     if not policy.get("enabled"):
         return (
             "- Decision policy: off (add `--recommend` or set `decision_policy.enabled` to opt in)"
@@ -2024,8 +1945,6 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
             f"capped={winsor.get('capped_count')} ({_fmt_pct(float(winsor.get('capped_rate', 0.0)))}), "
             f"variance reduction={_fmt_pct(float(winsor.get('variance_reduction_ratio', 0.0)))}"
         )
-        # Both cutoffs are rare when look 1 had enough payers. The second is for few payers,
-        # where capping every one of them may still be under twice the target.
         target = 1.0 - float(winsor.get("quantile") or 0.0)
         rate = float(winsor.get("capped_rate", 0.0))
         most = _capped_revenue_share(result, winsor) > 0.85
@@ -2220,12 +2139,10 @@ def _fmt_metric_value(value: float, metric: str) -> str:
 
 
 def _fmt_lift(value: float | None, metric: str) -> str:
-    """An absolute lift: signed percentage points for a rate (#317), plain decimals otherwise."""
     return _fmt_pp(value) if metric == "conversion_rate" else _fmt_float(value, 6)
 
 
 def _fmt_lift_interval(lo: float | None, hi: float | None, metric: str) -> str:
-    """An absolute-lift interval, in percentage points for a rate (#317)."""
     if lo is None or hi is None:
         return "n/a"
     if metric == "conversion_rate":
@@ -2234,13 +2151,11 @@ def _fmt_lift_interval(lo: float | None, hi: float | None, metric: str) -> str:
 
 
 def _fmt_contrast_interval(c: InteractionContrast, metric: str) -> str:
-    """A contrast's interval and its level, which can differ between the rows of one table."""
     interval = _fmt_lift_interval(c.ci_low, c.ci_high, metric)
     return interval if c.ci_level is None else f"{interval} ({_fmt_level(c.ci_level)})"
 
 
 def _excluded_strata_note(names: list[str]) -> str:
-    """Suffix naming the strata Cochran's Q left out, or nothing when it used them all."""
     if not names:
         return ""
     quoted = ", ".join(f"`{n}`" for n in names)
@@ -2257,7 +2172,6 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
     rate_label = "CR" if metric == "conversion_rate" else ("Ratio" if metric == "ratio" else "ARPU")
     lines: list[str] = ["", "## Stratified Analysis", "", "### Stratum-Weighted Overall"]
     level = _interval_level(result)
-    # Under a custom prior, lifts stay observed while intervals are the posterior's (#559).
     custom = _custom_prior_name(result) is not None
     obs = "Observed " if custom else ""
     prior_tag = " (custom prior)" if custom else ""
@@ -2458,11 +2372,6 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
     return lines
 
 
-# ---------------------------------------------------------------------------------------------
-# ``abwise did``. These render the JSON payload (``abwise schema did-output``), and use
-# significant digits because a panel outcome can be in any unit.
-
-
 def _fmt_did(value: float | None, *, signed: bool = False) -> str:
     if value is None:
         return "n/a"
@@ -2475,7 +2384,6 @@ def _did_confidence(alpha: float) -> str:
 
 
 def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
-    """Plain-English text for every flag in the result, in the result's order."""
     share = result["panel"]["negative_weight_share"]
     overturning = [f"`{unit}`" for unit in result["leave_one_out"]["overturning_units"]]
     change = (
@@ -2520,7 +2428,7 @@ def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
 def _did_status_bullet(result: dict[str, Any]) -> str:
     effect = result["effect"]
     warnings = _did_warnings(result)
-    warnings.pop("pre_trend_untested", None)  # reported under Data quality
+    warnings.pop("pre_trend_untested", None)
     notes = "; ".join(f"{text} (`{flag}`)" for flag, text in warnings.items())
     if "pre_trend_violation" in warnings or "zero_variance" in warnings:
         return f"- **Status**: Warning — {notes}."

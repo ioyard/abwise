@@ -1,7 +1,4 @@
-"""CLI inputs: help sections, option parsers, ``[tool.abwise]`` config, and payload loading.
-
-Kept free of numpy, openpyxl, and engine imports so ``abwise --help`` starts fast.
-"""
+"""CLI inputs: help sections, option parsers, ``[tool.abwise]`` config, and payload loading."""
 
 from __future__ import annotations
 
@@ -20,14 +17,9 @@ import click
 from .jsonio import WorkbookInputError, decode_utf8, loads_json
 from .models import BAYESIAN_POLICY_KEYS
 
-# A tabular input's rows, and how to build the analysis payload from them (or from the same
-# rows reassigned to arms, for --aa-resamples).
 Rows = Sequence[dict[str, Any]]
-# The rows and a payload builder; ``build(rows, tail_diagnostics=False)`` skips the row-level
-# tail diagnostics, which --aa-resamples does not read.
 TableSource = tuple[Rows, Callable[..., dict[str, Any]]]
 
-# `--help` sections for commands with many options. Order here is the order in --help.
 IO = "Input/Output"
 METHOD = "Method"
 ASSUMPTIONS = "Planning assumptions"
@@ -63,11 +55,9 @@ class SectionedOption(click.Option):
 
 
 def _option(section: str, *param_decls: str, **attrs: Any):
-    """``click.option`` for a ``SectionedCommand``: ``section`` picks its ``--help`` heading."""
     return click.option(*param_decls, cls=SectionedOption, help_section=section, **attrs)
 
 
-# Each command keeps one name for its metric flag; the other commands' name gets a pointer.
 _METRIC_FLAG_HINTS = {
     ("analyze", "--metric"): "--primary-metric",
     ("duration", "--primary-metric"): "--metric",
@@ -76,7 +66,6 @@ _METRIC_FLAG_HINTS = {
 
 
 def _metric_flag_hint(command: str, flag: str) -> str | None:
-    """The message for ``flag`` on ``command`` when it is another command's metric flag."""
     canonical = _METRIC_FLAG_HINTS.get((command, flag))
     if canonical is None:
         return None
@@ -101,11 +90,7 @@ class HintedCommand(click.Command):
 
 
 class SectionedCommand(HintedCommand):
-    """A command whose ``--help`` lists options under ``HELP_SECTIONS`` headings.
-
-    Declare options with ``_option(SECTION, "--flag", ...)``; anything else, such as
-    ``--help``, is listed last under "Options".
-    """
+    """A command whose ``--help`` lists options under ``HELP_SECTIONS`` headings."""
 
     def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         rows: dict[str, list[tuple[str, str]]] = {}
@@ -122,8 +107,6 @@ class SectionedCommand(HintedCommand):
 
 _ATOMIC_MERGE_KEYS = {"expected_split", "priors", "rope", "relative_rope"}
 
-# Mutually exclusive settings: one given at a higher-precedence layer (CLI over input over
-# config) replaces the other from lower layers. Both given in one layer stays an error.
 _EXCLUSIVE_PAIRS = {
     "max_expected_loss": "max_relative_expected_loss",
     "max_relative_expected_loss": "max_expected_loss",
@@ -161,7 +144,6 @@ def _parse_finite_cli_float(raw: str, label: str, *, positive: bool = False) -> 
 
 
 def _parse_prior_beta_option(raw: str) -> dict[str, dict[str, float]]:
-    """Parse --prior-beta 'ALPHA,BETA' into {'beta': {'alpha_prior': ..., 'beta_prior': ...}}."""
     text = raw.strip()
     if not text:
         raise ValueError("--prior-beta cannot be empty; expected 'ALPHA,BETA' (e.g. '2,18').")
@@ -176,7 +158,6 @@ def _parse_prior_beta_option(raw: str) -> dict[str, dict[str, float]]:
 
 
 def _parse_prior_nig_option(raw: str) -> dict[str, dict[str, float]]:
-    """Parse --prior-nig 'MU0,KAPPA0,ALPHA0,BETA0' into {'nig': {...}}."""
     text = raw.strip()
     if not text:
         raise ValueError(
@@ -195,10 +176,6 @@ def _parse_prior_nig_option(raw: str) -> dict[str, dict[str, float]]:
 
 
 def _parse_rope_option(raw: str, *, flag: str = "--rope") -> list[float]:
-    """Parse --rope / --relative-rope 'HALF' -> [-HALF, HALF] or 'LOW,HIGH' -> [LOW, HIGH].
-
-    The bounds' signs are checked once the primary direction is known (``rope_bounds_error``).
-    """
     text = raw.strip()
     example = "0.02" if flag == "--relative-rope" else "0.005"
     if not text:
@@ -222,7 +199,6 @@ def _parse_rope_option(raw: str, *, flag: str = "--rope") -> list[float]:
 
 
 def _parse_expected_split_option(raw: str) -> list[float] | dict[str, float]:
-    """Parse --expected-split into a list of weights or a variant-name mapping."""
     text = raw.strip()
     if not text:
         raise ValueError("--expected-split cannot be empty.")
@@ -283,8 +259,6 @@ def _parse_expected_split_option(raw: str) -> list[float] | dict[str, float]:
     return weights
 
 
-# Every `[tool.abwise]` key and the TOML value types it takes. Deeper checks (ranges,
-# nested fields) happen where each value is used, as for the same value in JSON input.
 _NUMBER = ("int", "float")
 _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
     "experiment_name": ("str",),
@@ -385,7 +359,6 @@ def config_error_message(
 
 
 def _toml_type(value: Any) -> str:
-    """The TOML type name of a value ``tomllib`` parsed."""
     if isinstance(value, bool):
         return "bool"
     for py_type, name in ((int, "int"), (float, "float"), (str, "str"), (list, "array")):
@@ -395,13 +368,6 @@ def _toml_type(value: Any) -> str:
 
 
 def _load_project_config(use_config: bool = True) -> tuple[dict[str, Any], str | None]:
-    """Return the validated ``[tool.abwise]`` from ``./pyproject.toml`` and the file's path.
-
-    The path is ``None`` when config is disabled, the file is missing, or it has no
-    ``[tool.abwise]`` table, so callers can report exactly where settings came from. A file
-    that does not parse, or a ``[tool.abwise]`` with an unknown key or a wrongly typed value,
-    exits 1 naming the file and the key.
-    """
     if not use_config:
         return {}, None
     pyproject_path = Path.cwd() / "pyproject.toml"
@@ -641,12 +607,6 @@ def _reject_row_only_options_for_json(merged_defaults: dict[str, Any]) -> None:
 def _drop_unused_method_settings(
     settings: dict[str, Any], method: str, *, bootstrap: bool, cuped_cross_fit: bool = False
 ) -> dict[str, Any]:
-    """Drop method-scoped settings the effective method would not use.
-
-    Applied to ``[tool.abwise]`` project defaults (e.g. ``samples`` for Bayesian runs) and
-    to an input file whose method ``--method`` overrides: neither is an explicit request
-    for this run, so neither may trip the engine's method-scoped rejections.
-    """
     unused: set[str] = set()
     if method != "bayesian":
         unused.update({"samples", "priors"})
@@ -654,7 +614,6 @@ def _drop_unused_method_settings(
             unused.add("random_seed")
     if method != "sequential":
         unused.add("sequential_tau")
-        # Only sequential mode has the e-values e-BH needs; Bayesian mode takes no correction.
         if method == "bayesian" or settings.get("correction") == "ebh":
             unused.add("correction")
         if method in ("bayesian", "group-sequential"):
@@ -664,11 +623,8 @@ def _drop_unused_method_settings(
     kept = {k: v for k, v in settings.items() if k not in unused}
     policy = kept.get("decision_policy")
     if method != "bayesian" and isinstance(policy, dict):
-        # The thresholds only Bayesian recommendations read; whether one is on stays.
         kept["decision_policy"] = {k: v for k, v in policy.items() if k not in BAYESIAN_POLICY_KEYS}
     if method != "sequential":
-        # Statistical guardrails and secondary metrics carry their own sequential_tau. A
-        # threshold guardrail keeps it, so the engine still rejects it as malformed.
         for key in ("guardrails", "secondary_metrics"):
             if isinstance(kept.get(key), list):
                 kept[key] = [_drop_submetric_tau(entry) for entry in kept[key]]
@@ -699,16 +655,6 @@ _VALID_METRICS = frozenset({"conversion_rate", "arpu", "ratio"})
 
 
 def _filter_config_priors(priors: Any, *, primary_metric: str, has_cuped: bool) -> Any:
-    """Narrow ``[tool.abwise.priors]`` to the family used by this run.
-
-    Allows a project's ``pyproject.toml`` to declare both ``[tool.abwise.priors.beta]``
-    and ``[tool.abwise.priors.nig]`` without breaking runs of the other metric family or
-    ratio metrics. ``priors.nig`` from project config only auto-applies to ``arpu``
-    (raw or CUPED ARPU) and never to CUPED ``conversion_rate``, because currency-scale
-    ARPU priors do not match 0-1 proportions; use explicit JSON ``priors.nig`` or
-    ``--prior-nig`` for CUPED conversion rate. Malformed values (non-dict, empty, or
-    unknown keys) are returned unchanged so engine validation reports them clearly.
-    """
     if not isinstance(priors, dict) or not priors or not set(priors).issubset({"beta", "nig"}):
         return priors
     if primary_metric == "arpu":
@@ -723,15 +669,6 @@ def _filter_config_priors(priors: Any, *, primary_metric: str, has_cuped: bool) 
 def _filter_config_rope(
     rope: Any, *, effective_metric: str, config_primary_metric: str | None
 ) -> Any:
-    """Scope ``[tool.abwise]`` ``rope`` to the active metric's unit.
-
-    Supports either a per-metric ``[tool.abwise.rope]`` table (keys subset of
-    ``{"conversion_rate", "arpu", "ratio"}``) or a flat ``[low, high]`` list.
-    A flat list only applies when ``effective_metric`` matches the config's
-    ``primary_metric`` (defaulting to ``"conversion_rate"``), so a conversion-rate
-    ROPE never leaks into ARPU or ratio runs. Malformed table shapes (empty dict or
-    unknown metric keys) raise a clear ``ValueError`` rather than being silently dropped.
-    """
     if isinstance(rope, dict):
         if not rope:
             raise ValueError(
@@ -758,13 +695,11 @@ def _drop_submetric_tau(entry: Any) -> Any:
 
 
 def _resolve_input(input_arg: str | None, input_opt: str | None) -> str | None:
-    """Return the positional INPUT or its ``--input`` alias; both given is a usage error."""
     if input_arg is not None and input_opt is not None:
         raise click.UsageError("Specify input as a positional INPUT or --input, not both.")
     return input_arg if input_arg is not None else input_opt
 
 
-# analyze runs no method by default: the method decides what every number means (AGENTS.md).
 MISSING_METHOD_ERROR = (
     "analyze needs a method: pass --method bayesian, sequential, group-sequential or fixed, "
     'or set "method" in the input JSON or method in [tool.abwise] (pyproject.toml). When '
@@ -773,7 +708,6 @@ MISSING_METHOD_ERROR = (
 
 
 def _require_method(*sources: Any) -> str:
-    """The first method given, in order of precedence; exit 2 when no source gave one."""
     method = next((m for m in sources if m is not None), None)
     if method is None:
         raise click.UsageError(MISSING_METHOD_ERROR)
@@ -781,9 +715,7 @@ def _require_method(*sources: Any) -> str:
 
 
 def _require_input(input_arg: str | None, input_opt: str | None, example: str) -> str:
-    """Stdin is read only when asked for with ``-``. Reading it implicitly would hang
-    callers such as agents and CI jobs whose stdin is an open pipe that never closes.
-    """
+    """Stdin is read only for ``-``: an open pipe that never closes would hang the caller."""
     path = _resolve_input(input_arg, input_opt)
     if path is None:
         raise click.UsageError(
@@ -794,7 +726,6 @@ def _require_input(input_arg: str | None, input_opt: str | None, example: str) -
 
 
 def _stdin_format(raw: str, input_format: str | None) -> str:
-    """``--input-format`` if given, else JSON when stdin starts with ``{`` or ``[``."""
     return input_format or ("json" if raw.lstrip().startswith(("{", "[")) else "csv")
 
 
@@ -808,11 +739,6 @@ def _load_analysis_payload(
     config_source: str | None = None,
     winsorize_cap: Callable[[str, float], tuple[float | None, int | None]] | None = None,
 ) -> tuple[dict[str, Any], TableSource | None]:
-    """The analysis payload, and for CSV/XLSX/stdin tables the rows it was built from.
-
-    ``winsorize_cap`` gives, for the method and ``--winsorize`` quantile, the cap to use and the
-    ``--state`` look it comes from (see ``LookHistory.winsorize_cap``).
-    """
     from .connectors import (
         ColumnMapping,
         UsageOptionError,
@@ -829,9 +755,6 @@ def _load_analysis_payload(
     cuped_cross_fit = (
         defaults.get("cuped_folds") is not None or config_payload.get("cuped_folds") is not None
     )
-    # A [tool.abwise] column mapping is a default for tables only: --columns replaces it
-    # whole, and JSON input ignores it, as it names its fields already. cuped_r_squared is
-    # a planning default for duration/power only.
     config_columns = config_payload.get("columns")
     config_payload = {
         k: v for k, v in config_payload.items() if k not in {"columns", "cuped_r_squared"}
@@ -916,8 +839,6 @@ def _load_analysis_payload(
     elif input_format == "json" or (input_format is None and suffix == ".json"):
         return load_json(_read_text_file(input_path)), None
 
-    # A table has no method field, so --method or [tool.abwise] must give one, checked before
-    # the rows are read.
     method = _require_method(defaults.get("method"), config_method)
     reject_config_recommendation(method)
     merged_defaults = _deep_merge(
@@ -1123,8 +1044,6 @@ _DID_EXAMPLE_PANEL = "\n".join(
     ]
 )
 
-# What ``abwise example-input TARGET`` prints: JSON for analyze, duration and srm, and a
-# balanced CSV panel for did, each ready to pipe into its command.
 EXAMPLE_INPUTS: dict[str, str] = {
     "analyze": json.dumps(example_payload(), indent=2),
     "duration": json.dumps(
@@ -1152,7 +1071,6 @@ EXAMPLE_INPUTS: dict[str, str] = {
 
 
 def _cli_stratum_flag(stratum_column: str | None, columns: str | None) -> str | None:
-    """The analyze flag that asked for a stratified analysis, or None."""
     if stratum_column is not None:
         return "--stratum-column"
     for part in (columns or "").split(","):
@@ -1170,7 +1088,6 @@ def _reject_aa_under_group_sequential(method_source: str) -> NoReturn:
 
 
 def _quantile_decision_error(names: Sequence[str], primary_direction: object = None) -> str:
-    """Message for directional decision flags/keys rejected on a quantile primary metric."""
     joined = ", ".join(names)
     verb = "does not" if len(names) == 1 else "do not"
     omit = f"Omit {names[0]}" if len(names) == 1 else "Omit them"

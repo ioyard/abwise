@@ -74,11 +74,8 @@ if TYPE_CHECKING:
 
 
 def _no_events_either_way(comp: ComparisonResult) -> bool:
-    """Nobody converted in either arm, or everybody did in both.
-
-    The arms' Beta posteriors then differ by arm size alone: under ``Beta(1, 1)`` with no
-    conversions, P(treatment beats control) is the control's share of users, 0.99 at a 99/1
-    split. That is the prior, not evidence of a difference (#829).
+    """Nobody converted in either arm, or everybody did in both, so the Beta posteriors differ by
+    arm size alone.
     """
     return (
         comp.metric == "conversion_rate"
@@ -88,8 +85,7 @@ def _no_events_either_way(comp: ComparisonResult) -> bool:
 
 
 def is_exact_null(comp: ComparisonResult) -> bool:
-    """Whether the data cannot show a difference, whatever ``probability_beats_control`` says:
-    an exact zero-width tie (identical zero-variance arms, where it is 0), or no events."""
+    """Whether the data cannot show a difference: a zero-width tie, or no events either way."""
     zero_width_tie = comp.absolute_lift == 0.0 and comp.ci_low == 0.0 and comp.ci_high == 0.0
     return zero_width_tie or _no_events_either_way(comp)
 
@@ -107,14 +103,9 @@ def _is_bayesian_aa_flagged(comp: ComparisonResult, alpha: float) -> bool:
 def _evaluate_aa_submetrics(
     result: AnalysisResult, inp: AnalysisInput
 ) -> tuple[list[dict[str, str]], str, str]:
-    """The secondary metrics and guardrails that differ from control in an A/A run, the failure
-    that names them (empty when none does), and a note on what was and was not tested.
+    """The sub-metrics that differ from control in an A/A run, the failure message and a note.
 
-    Each comparison is tested two-sided against no difference on its unadjusted p-value (the
-    posterior tail under ``bayesian``) at ``alpha / K`` for the ``K`` comparisons that have a
-    test. A guardrail's direction, margin and test type are not read: in an A/A run an
-    "improvement" is a broken metric too. A threshold guardrail has no test, so it cannot fail
-    the check and is named as not tested.
+    Each of ``K`` comparisons is tested two-sided at ``alpha / K``.
     """
     tested: list[tuple[str, str, ComparisonResult]] = []
     untested: list[str] = []
@@ -161,14 +152,12 @@ def _srm_failed_strata(stratified: StratifiedResult | None) -> list[str]:
 
 
 def _describe_failed_strata(stratified: StratifiedResult | None) -> str:
-    """``strata 'mobile' (p=1e-09), 'desktop' (p=2e-09)`` for the strata failing SRM."""
     failed = [s for s in stratified.strata if not s.srm.passed] if stratified else []
     noun = "stratum" if len(failed) == 1 else "strata"
     return f"{noun} " + ", ".join(f"'{s.name}' (p={s.srm.p_value:.6g})" for s in failed)
 
 
 def _stratum_regression_note(stratified: StratifiedResult | None) -> str:
-    """`` Stratum 'ios' regressed significantly for treatment (stratum_regression_detected).``"""
     if stratified is None or not stratified.regressions:
         return ""
     harmed: dict[str, list[str]] = {}
@@ -190,7 +179,7 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
     if inp.method in {"fixed", "sequential", "group-sequential"}:
         flagged_variants = [c.treatment for c in result.comparisons if c.significant]
     elif inp.method == "bayesian":
-        # Bonferroni over treatments, as fixed and sequential correct by default.
+        # Bonferroni over treatments.
         level = inp.alpha / max(len(result.comparisons), 1)
         flagged_variants = [
             c.treatment for c in result.comparisons if _is_bayesian_aa_flagged(c, level)
@@ -353,13 +342,7 @@ def _submetric_analysis_input(
 
 
 def effective_expected_loss_threshold(inp: AnalysisInput) -> tuple[str, float, bool]:
-    """Effective Bayesian expected-loss setting: ``(kind, value, is_implicit_default)``.
-
-    When neither ``max_expected_loss`` nor ``max_relative_expected_loss`` was supplied,
-    ``arpu`` and ``ratio`` default to ``max_relative_expected_loss = 0.01`` (1% of
-    ``|control value|``) so decisions stay unit-invariant, while ``conversion_rate`` keeps
-    the absolute default ``max_expected_loss = 0.001``.
-    """
+    """Effective Bayesian expected-loss setting: ``(kind, value, is_implicit_default)``."""
     thresholds = inp.decision_policy.thresholds
     assert thresholds is not None
     if thresholds.max_relative_expected_loss is not None:
@@ -372,13 +355,7 @@ def effective_expected_loss_threshold(inp: AnalysisInput) -> tuple[str, float, b
 
 
 def expected_loss_cutoff(inp: AnalysisInput, control: VariantInput) -> float | None:
-    """Absolute expected-loss cutoff for the Bayesian ship rule.
-
-    ``max_relative_expected_loss`` scales with ``|unadjusted control value|`` (the same
-    baseline ``relative_lift`` uses), so the cutoff is in metric units and the decision does
-    not depend on them. Returns ``None`` when that baseline is 0 up to rounding: a loss
-    relative to 0 is undefined, so no treatment can meet it.
-    """
+    """Absolute expected-loss cutoff in metric units, or ``None`` when the control is 0."""
     kind, value, _ = effective_expected_loss_threshold(inp)
     if kind == "absolute":
         return value
@@ -404,10 +381,8 @@ def expected_loss_scale_mismatch(inp: AnalysisInput, control: VariantInput) -> b
     return value > 0.5 * control_rate
 
 
-# A threshold guardrail's relative change this many ulps (of ``|treatment / control| + 1 +
-# limit``) past its limit counts as at the limit: the decimal inputs, the subtraction and the
-# division each round, so a move of exactly the limit (0.1 to 0.09 at 10%) can land a few ulps
-# beyond it (#514).
+# Rounding slack, in ulps of ``|treatment / control| + 1 + limit``: the decimal inputs, the
+# subtraction and the division each round, so a move of exactly the limit can land beyond it.
 _THRESHOLD_ROUNDING_ULPS = 4
 
 
@@ -416,26 +391,19 @@ def _relative_change(control: float, treatment: float) -> float | None:
 
 
 def _regression_margin(max_relative_change: float, control: float) -> float:
-    """Absolute regression margin for a relative limit. A relative limit on a control of 0
-    allows no change at all, so the margin is 0 then (any regression counts)."""
     return max_relative_change * abs(control)
 
 
 def _zero_control_note(control: float, max_relative_change: float) -> str:
-    """Note for a guardrail reason when a control of 0 turns a non-zero relative limit into
-    a margin of 0. A limit of 0 already allows no regression, so it gets no note."""
     if control == 0 and max_relative_change != 0:
         return "control is 0, so a relative limit allows no regression"
     return ""
 
 
 def guardrail_test_level(alpha: float) -> float:
-    """One-sided level of every statistical guardrail's tests (issue #173).
+    """One-sided level of every statistical guardrail's tests: ``alpha``, uncorrected across arms.
 
-    Each arm's guardrail is tested on its own at ``alpha`` in each direction, with no
-    correction across arms, whatever the method. It is capped at 0.5, where a fixed-horizon
-    one-sided bound reaches the point estimate, so a larger ``alpha`` cannot both show a
-    regression and rule it out.
+    Capped at 0.5, where a fixed-horizon one-sided bound reaches the point estimate.
     """
     return min(alpha, 0.5)
 
@@ -457,8 +425,8 @@ def _guardrail_reason(
 
 def _agresti_caffo(v: VariantInput) -> tuple[float, float]:
     """A conversion rate and its variance with one success and one failure added (Agresti &
-    Caffo 2000; Price & Bonett 2004 for linear contrasts), so a zero or full arm keeps a
-    positive variance."""
+    Caffo 2000; Price & Bonett 2004 for linear contrasts).
+    """
     rate = (v.conversions + 1) / (v.visitors + 2)
     return rate, rate * (1.0 - rate) / (v.visitors + 2)
 
@@ -487,8 +455,7 @@ def metric_diagnostics(
     heavy_tailed: bool,
     cuped: bool = False,
 ) -> list[str]:
-    """What weakens a result on this metric's data: the primary's ``risk_flags``, and the
-    ``diagnostics`` of a secondary metric or a statistical guardrail."""
+    """What weakens a result on this metric's data."""
     arms = [control, *treatments]
     flags: list[str] = []
     if heavy_tailed:
@@ -522,8 +489,6 @@ Moments = tuple[float, float]
 def _arm_mean_and_variance(
     v: VariantInput, metric: str, quantile: float | None = None
 ) -> tuple[float, float] | None:
-    """An arm's mean (for a quantile metric, its sample ``quantile``) and the variance of that
-    estimate, for a relative-margin contrast; ``None`` when the variance cannot be estimated."""
     if metric == "ratio":
         return _ratio_mean_and_var(v)
     if metric == "quantile":
@@ -549,9 +514,7 @@ def _risk_ratio_score_se(control: VariantInput, treatment: VariantInput, k: floa
 
 
 def _sparse_at_ratio(control: VariantInput, treatment: VariantInput, k: float) -> bool:
-    """True when an expected cell of the 2x2 table is below 5 on the boundary
-    ``p_t = k * p_c``, where a non-inferiority test of the ratio is decided. Equal rates
-    (``_is_sparse_table``) can miss it: 0.02 against 0.2 with 30 users leaves 0.6 events."""
+    """Whether an expected cell of the 2x2 table is below 5 on the boundary ``p_t = k * p_c``."""
     if k <= 0.0:
         return True
     p_c, p_t = _risk_ratio_null(control, treatment, k)
@@ -567,8 +530,7 @@ def _sparse_at_ratio(control: VariantInput, treatment: VariantInput, k: float) -
 def _control_sign_is_established(
     control: VariantInput, metric: str, level: float, quantile: float | None = None
 ) -> bool:
-    """Whether the control's mean is shown to be non-zero, one-sided at ``level`` in its own
-    direction. A conversion rate cannot be negative, so its sign is always known."""
+    """Whether the control's mean is shown to be non-zero, one-sided at ``level``."""
     if metric == "conversion_rate":
         return True
     moments = _arm_mean_and_variance(control, metric, quantile)
@@ -591,24 +553,12 @@ def _relative_contrast_interval(
 ) -> tuple[float, float] | None:
     """Interval for ``treatment - k * control`` whose bounds are one-sided at ``level``.
 
-    ``moments``: the control's and the treatment's ``_arm_mean_and_variance``, when the caller
-    evaluates many ``k`` and has computed them once (a quantile's sorts them each time).
-
-    A relative margin ``r * |control|`` is a margin on this contrast at 0, with ``k = 1 + r``
-    or ``1 - r``. Testing the contrast counts the control's noise ``k`` times over; comparing
-    the interval for ``treatment - control`` with ``r`` times the observed control would count
-    it once, and passes non-inferiority too often as ``r`` grows (issue #172).
-
-    A fixed conversion guardrail tests the risk ratio with the score test, whose standard error
-    is taken at the boundary, so ``estimate +/- z * se`` is beyond 0 exactly when the test
-    rejects; the Agresti-Caffo Wald interval passed non-inferiority up to 0.09 of the time at
-    alpha 0.05 near rates of 0 or 1. A sequential one keeps the Agresti-Caffo contrast: the
-    mSPRT's width grows with the square of the standard error at a small tau, and the score
-    test's, taken at the boundary, missed the 3 -> 40 in 10,000 rise of issue #106.
+    Fixed conversion rates use the Miettinen-Nurminen score standard error at the boundary.
+    Sequential ones use the Agresti-Caffo contrast, because the mSPRT width grows with the square
+    of the standard error at a small tau.
     """
     if metric == "conversion_rate":
         if k <= 0.0:
-            # treatment - k * control >= 0 always: the margin allows a fall to 0.
             return None
         if inp.method == "sequential":
             (c_rate, c_var), (t_rate, t_var) = _agresti_caffo(control), _agresti_caffo(treatment)
@@ -633,8 +583,8 @@ def _relative_contrast_interval(
         se = math.sqrt(t_var + scaled_c_var)
         df = None
         if metric == "arpu" and se > 0.0:
-            # Welch-Satterthwaite degrees of freedom for the scaled contrast, from each arm's
-            # share of the variance so that tiny units do not underflow.
+            # Welch-Satterthwaite degrees of freedom for the scaled contrast, from each arm's share
+            # of the variance so that tiny units do not underflow.
             t_share, c_share = t_var / se**2, scaled_c_var / se**2
             df = 1.0 / (t_share**2 / (treatment.visitors - 1) + c_share**2 / (control.visitors - 1))
     if inp.method == "sequential":
@@ -652,11 +602,8 @@ def _relative_contrast_interval(
 def _largest_over(
     f: Callable[[float], float | None], lo: float, hi: float
 ) -> tuple[float, float] | None:
-    """The largest value of ``f`` on ``[lo, hi]`` and where it is, or ``None`` when ``f`` is
-    ``None`` anywhere it was evaluated.
-
-    ``f`` need not be concave or monotone: a grid brackets each local maximum and golden-section
-    search refines it, so the result is exact up to a relative step of about 1e-10 in ``k``.
+    """The largest value of ``f`` on ``[lo, hi]`` and where it is, by a grid and golden-section
+    search.
     """
     steps = 64
     grid = [lo + (hi - lo) * i / steps for i in range(steps)] + [hi]
@@ -686,11 +633,7 @@ def _largest_over(
 
 
 def _fisher_one_sided_p(control: VariantInput, treatment: VariantInput, higher: bool) -> float:
-    """One-sided Fisher exact p-value that the treatment's rate is higher (or lower).
-
-    Half the two-sided p-value is not a one-sided test for an unbalanced table: the two-sided
-    test sums tables by probability, not by direction.
-    """
+    """One-sided Fisher exact p-value that the treatment's rate is higher (or lower)."""
     return fisher_one_sided_p_value(
         control.conversions,
         control.visitors,
@@ -709,10 +652,8 @@ def _evaluate_statistical_guardrail(
     )
     test = item.test or "harm"
     level = guardrail_test_level(inp.alpha)
-    # Every method tests each arm at one-sided ``level``, uncorrected across arms (issue #173).
-    # Fixed and sequential runs get there through the two-sided interval at 2 * level: its
-    # bounds are the one-sided bounds, the harm test reads one and the non-inferiority test
-    # the other.
+    # The bounds of the two-sided interval at 2 * level are the one-sided bounds at level: the harm
+    # test reads one and the non-inferiority test the other.
     sub_inp = _submetric_analysis_input(
         inp,
         name=item.name,
@@ -729,8 +670,6 @@ def _evaluate_statistical_guardrail(
     verdicts: list[tuple[ComparisonResult, bool, bool, str]] = []
     if inp.method == "bayesian":
         rates, draws, _ = _draw_bayesian_samples(sub_inp, [control, *treatments])
-        # The verdict reads the draws the comparison does, where arms whose constant ratios or
-        # means tie up to rounding share one value (#830).
         snapped: dict[str, np.ndarray] = {}
         comparisons, _ = _summarize_bayesian_draws(
             ordered,
@@ -744,8 +683,8 @@ def _evaluate_statistical_guardrail(
         )
         c_draws = snapped[control.name]
         effective_control = 0.0 if control_is_zero else rates[0]
-        # The margin moves with each control draw, so the posterior carries the control's own
-        # uncertainty about the margin (issue #172).
+        # The margin moves with each control draw, so the posterior carries the control's
+        # uncertainty.
         margin = 0.0 if control_is_zero else item.max_relative_change * np.abs(c_draws)
         note = _zero_control_note(effective_control, item.max_relative_change)
         note = f"; {note}" if note else ""
@@ -755,14 +694,12 @@ def _evaluate_statistical_guardrail(
             prob = float(np.mean(beyond))
             no_events = _no_events_either_way(comp)
             regressed = prob >= 1.0 - level and not no_events
-            # Ruling a regression out needs the boundary itself excluded, which matters when the
-            # posterior has an atom there (identical all-zero arms).
+            # Ruling a regression out excludes the boundary, where the posterior can have an atom.
             at_or_beyond = diff >= margin if direction == "decrease" else diff <= -margin
             prob_at_or_beyond = float(np.mean(at_or_beyond))
             safe = not regressed and prob_at_or_beyond <= level
-            # A treatment with no successes (no failures, for "decrease") is all evidence for
-            # the unsafe side; a Beta posterior can still put it on the safe side, through the
-            # prior alone, when the boundary is at the edge of [0, 1].
+            # With no successes (no failures, for "decrease") only the prior puts the posterior on
+            # the safe side.
             unsupported = item.metric == "conversion_rate" and (
                 treatment.conversions == 0
                 if direction == "increase"
@@ -785,7 +722,6 @@ def _evaluate_statistical_guardrail(
                     f", but the treatment has no {missing}, so only the prior rules it out"
                 )
             if test == "harm":
-                # The wording of the reasons from before the non-inferiority test.
                 reason = (
                     f"Statistically significant regression detected ({harm_detail})"
                     if regressed
@@ -795,8 +731,6 @@ def _evaluate_statistical_guardrail(
                 reason = _guardrail_reason(test, limit, regressed, safe, harm_detail, safe_detail)
             verdicts.append((comp, regressed, safe, reason))
     else:
-        # With a sequential --state history the guardrail's tau is pinned as the primary
-        # metric's is, and its verdicts carry across looks (issue #484).
         tracked = history if inp.method == "sequential" else None
         comparisons, _ = _run_metric_comparisons(
             sub_inp,
@@ -813,34 +747,24 @@ def _evaluate_statistical_guardrail(
                 and item.metric == "conversion_rate"
                 and _is_sparse_table(control, treatment)
             )
-            # The harm test at a margin of 0. A regression beyond a positive margin is one beyond
-            # 0 too, so a positive margin also needs this test: otherwise the switch to the
-            # contrast below can show a regression that a margin of 0 does not (#513).
             lift = comp.absolute_lift
             harmful = lift > 0 if direction == "decrease" else lift < 0
             if sparse:
-                # Fisher's exact test is not symmetric, so the one-sided p-value, not half the
-                # two-sided one, tests a regression at a margin of 0.
+                # Fisher's exact test is not symmetric, so half the two-sided p-value is not
+                # one-sided.
                 p_one = _fisher_one_sided_p(control, treatment, direction == "decrease")
                 zero_regressed = p_one <= level
                 zero_detail = f"one-sided Fisher p={p_one:.6g}"
             else:
-                # The z, t and mSPRT tests are symmetric, so the two-sided test at 2 * level in
-                # the harm direction is the one-sided test at level.
+                # The z, t and mSPRT tests are symmetric, so the two-sided test at 2 * level in the
+                # harm direction is the one-sided test at level.
                 zero_regressed = bool(comp.significant) and harmful
                 p_display = f"{comp.p_value:.6g}" if comp.p_value is not None else "n/a"
                 zero_detail = f"p={p_display}, two-sided at {2.0 * level:g}"
-            # Branch on the effective margin, not the configured limit: a control of 0 makes
-            # every relative limit a margin of 0, and the significance test and the interval
-            # bound can disagree at 0 (Fisher's exact p vs the Newcombe interval).
             if margin == 0.0:
-                # (bound, name, op): the bound rules a regression out when it lies beyond 0 in
-                # the direction of op.
                 ks = [1.0]
                 low, high, of = comp.ci_low, comp.ci_high, None
                 if inp.method == "fixed" and item.metric == "conversion_rate":
-                    # The score test, as for any other margin, so the verdict does not jump as
-                    # the margin leaves 0.
                     interval = _relative_contrast_interval(
                         inp, item.metric, control, treatment, 1.0, level, None
                     )
@@ -850,15 +774,12 @@ def _evaluate_statistical_guardrail(
                 safe, safe_detail = _interval_beyond(*safe_side, 0.0, of)
                 regressed, harm_detail = zero_regressed, zero_detail
             else:
-                # A relative margin is a margin of 0 on treatment - k * control. The p-value
-                # tests a zero difference, not the margin, so show the bound that decided.
                 sign = 1.0 if direction == "decrease" else -1.0
                 k = 1.0 + sign * item.max_relative_change * math.copysign(1.0, effective_control)
                 ks = [k]
                 if not _control_sign_is_established(control, item.metric, level, item.quantile):
-                    # |control| is control or -control, and the data do not say which: decide
-                    # under both readings (k and 2 - k), so that a control near 0 cannot pick
-                    # the reading that passes.
+                    # |control| is control or -control, and the data do not say which: decide under
+                    # both (k, 2 - k).
                     ks.append(2.0 - k)
                 intervals = [
                     _relative_contrast_interval(
@@ -888,10 +809,9 @@ def _evaluate_statistical_guardrail(
                 if regressed and not zero_regressed:
                     blocker = f"{zero_detail} at a margin of 0"
                 elif regressed:
-                    # The contrast's bound need not fall as k moves away from 1: with few
-                    # control users its variance shrinks with k faster than the estimate moves.
-                    # So every k between the margin's and 1, the margin's limit at 0, must show
-                    # harm too, which keeps the verdict monotone in the margin (#513).
+                    # The contrast's bound need not fall as k moves away from 1, because the
+                    # control's variance shrinks with k. Requiring harm at every k up to 1 keeps the
+                    # verdict monotone in the margin.
                     moments = None
                     if item.metric != "conversion_rate":
                         moments = (
@@ -931,8 +851,8 @@ def _evaluate_statistical_guardrail(
                 and item.metric == "conversion_rate"
                 and any(_sparse_at_ratio(control, treatment, kk) for kk in ks)
             ):
-                # The score test and the sequential contrast can pass non-inferiority well
-                # above alpha this sparse (an expected count below 5 at the boundary).
+                # The score test and the sequential contrast are unreliable with an expected count
+                # below 5.
                 safe = False
                 safe_detail += ", but the table is too sparse to rule a regression out"
             safe = safe and not regressed
@@ -963,7 +883,6 @@ def _evaluate_statistical_guardrail(
                 regressed, safe = regressed_look is not None, safe_look is not None
             verdicts.append((comp, regressed, safe, reason))
 
-    # Read over all arms: one that shows the metric can be negative rules a heavy tail out.
     metric_flags = _submetric_diagnostics(inp.method, item.metric, control, treatments)
     return [
         GuardrailResult(
@@ -993,8 +912,6 @@ def _evaluate_statistical_guardrail(
 def _interval_beyond(
     bound: float | None, name: str, op: str, cut: float, of: str | None = None
 ) -> tuple[bool, str]:
-    """Whether an interval bound lies strictly beyond ``cut`` in the direction of ``op``,
-    and the detail a guardrail reason quotes for it (``of`` names the interval's quantity)."""
     if bound is None:
         return False, "no interval"
     beyond = bound > cut if op == ">" else bound < cut
@@ -1006,8 +923,7 @@ def _interval_beyond(
 def evaluate_guardrails(
     inp: AnalysisInput, history: LookHistory | None = None
 ) -> list[GuardrailResult]:
-    """Every guardrail's verdict. ``history``: a sequential ``--state`` history, which pins
-    each statistical guardrail's tau and carries its verdicts across looks (issue #484)."""
+    """Every guardrail's verdict, with tau and verdicts carried by a sequential ``history``."""
     results: list[GuardrailResult] = []
     for item in inp.guardrails:
         direction = item.direction.lower().strip()
@@ -1022,7 +938,6 @@ def evaluate_guardrails(
         assert item.control is not None and item.treatment is not None
         relative_change = _relative_change(item.control, item.treatment)
         if relative_change is None:
-            # Control is 0: any move in the bad direction is unbounded in relative terms.
             change = item.treatment - item.control
             passed = change <= 0 if direction == "decrease" else change >= 0
         else:
@@ -1076,9 +991,8 @@ def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult
             SecondaryMetricResult(sec.name, sec.metric, comparisons, bayesian_arms, diagnostics)
         )
     if inp.secondary_correction == "bh":
-        # One family across every (secondary metric, treatment) pair: Benjamini-Hochberg on
-        # the raw p-values, or e-BH on the mSPRT e-values for sequential (the same procedure
-        # on min(1, 1/e)). Intervals keep each metric's own correction.
+        # Benjamini-Hochberg on the raw p-values, or e-BH on the mSPRT e-values, over every
+        # (secondary metric, treatment) pair.
         family = [comp for sec_result in results for comp in sec_result.comparisons]
         _apply_correction(
             family,
@@ -1095,9 +1009,6 @@ def _assignment_imbalance(
     cuped: dict[str, Any] | None,
     interpretation: dict[str, Any] | None = None,
 ) -> Recommendation | None:
-    """``investigate_data_quality`` when the arms hold different populations: a stratum fails
-    SRM, the CUPED pre-experiment covariate is imbalanced, or blank outcome rates differ across
-    arms. ``risk_flags`` holds the gating flags only; the caller adds the guardrail flags."""
     flags: list[str] = []
     reasons: list[str] = []
     audits: list[str] = []
@@ -1146,9 +1057,6 @@ def _assignment_imbalance(
 def _covariate_leakage(
     cuped: dict[str, Any] | None, gate: Recommendation | None
 ) -> Recommendation | None:
-    """``gate`` with the CUPED leakage gate added (or alone) when a covariate copies the outcome
-    or the covariates explain nearly all of its variance, as a value measured after assignment
-    would. Returns ``gate`` unchanged otherwise."""
     if cuped is None or not cuped.get("covariate_leakage_suspected"):
         return gate
     copies = cuped.get("covariates_equal_to_outcome")
@@ -1181,9 +1089,6 @@ def _covariate_leakage(
     return gate
 
 
-# What each frequentist method's adjusted p-value is. A method missing here must fail rather
-# than borrow another's label. A group-sequential p-value is neither fixed-horizon nor always
-# valid: it is the repeated p-value from the alpha-spending boundary, valid at the planned looks.
 _FREQUENTIST_EVIDENCE_KIND = {
     "fixed": "p_value",
     "sequential": "always_valid_p_value",
@@ -1202,8 +1107,7 @@ def _frequentist_evidence_kind(method: str) -> str:
 
 
 def guardrail_is_inconclusive(g: GuardrailResult) -> bool:
-    """A non-inferiority guardrail that neither showed a regression nor ruled one out: it
-    holds its variant's ship decision rather than blocking the variant (issue #172)."""
+    """A non-inferiority guardrail that neither showed a regression nor ruled one out."""
     return g.variant is not None and not g.passed and g.outcome == "inconclusive"
 
 
@@ -1214,12 +1118,6 @@ def _hold_inconclusive_winner(
     *,
     clean_runners_up: list[str] | None = None,
 ) -> Recommendation | None:
-    """Turn ``ship_<v>`` into a hold when a non-inferiority guardrail on ``v`` is inconclusive.
-
-    More data can still settle the guardrail, so sequential and Bayesian runs keep collecting
-    (and mention any guardrail-clean qualifying runner-up in ``rationale``). A fixed-horizon
-    run has had its one look, so it keeps the control when no clean runner-up qualifies.
-    """
     if rec is None or guardrails is None or not rec.action.startswith("ship_"):
         return rec
     winner = rec.action.removeprefix("ship_")
@@ -1263,13 +1161,6 @@ def _recommend_non_inferior(
     excluded: bool,
     undecided_flags: list[str],
 ) -> Recommendation | None:
-    """Recommendation under a non-inferiority margin (issues #372 and #494).
-
-    Ships the non-inferior treatment with the best relative lift. Otherwise ``fixed`` keeps
-    the control and ``sequential`` collects more data. The evidence is the deciding bound: the
-    lower bound of the relative interval (the upper one when lower is better). None when a sequential run has no non-inferior
-    treatment and every one is significantly worse, which the rules without a margin decide.
-    """
     fixed = inp.method == "fixed"
     margin = inp.non_inferiority_margin
     assert margin is not None
@@ -1299,8 +1190,6 @@ def _recommend_non_inferior(
     if passed:
         clean = [c for c in passed if c.treatment not in inconclusive_variants]
         ranked = sorted(passed, key=lambda c: -rel_gain(c))
-        # A sequential run can still settle a guardrail, so it holds the leader for it, as
-        # without a margin; a fixed one ships the best treatment with no guardrail pending.
         winner = next((c for c in ranked if c in clean), ranked[0]) if fixed else ranked[0]
         held = [
             c.treatment
@@ -1313,8 +1202,6 @@ def _recommend_non_inferior(
         assert winner.non_inferiority is not None
         bound = winner.non_inferiority.deciding_bound
         assert bound is not None
-        # Superiority is the two-sided test's verdict, not the interval's: on a sparse table
-        # Fisher's exact test decides `significant` and no reported interval inverts it.
         against_zero = ""
         if winner.significant and sign * winner.absolute_lift > 0:
             against_zero = " Its test against 0 is also significant, so it beats the control too."
@@ -1422,12 +1309,9 @@ def recommend(
     state_compromised: bool = False,
     bayesian_draws: dict[str, np.ndarray] | None = None,
 ) -> Recommendation | None:
-    """``decision_e_values``: the e-values the sequential verdicts were decided on, when they
-    are not each comparison's own (the running maxima of a ``--state`` history).
-    ``stratified`` and ``cuped`` gate the decision on within-stratum SRM and CUPED covariate
-    imbalance, which mean the arms differ in who they hold, and on a CUPED covariate that
-    copies or nearly determines the outcome. ``state_compromised`` gates when a ``--state``
-    history has been compromised by a ``--force`` look."""
+    """The opt-in recommendation. ``decision_e_values`` are the e-values the verdicts were decided
+    on.
+    """
     rec = _recommend(
         inp,
         comparisons,
@@ -1457,11 +1341,7 @@ def recommend(
 
 
 def planned_sample_flag(inp: AnalysisInput) -> str | None:
-    """Where this read falls against ``planned_n_total``: early, late, or None for on plan.
-
-    Late means more than 10% past the plan. Whole numbers keep a read at exactly 1.1 times
-    the plan unflagged.
-    """
+    """Where this read falls against ``planned_n_total``: early, late, or None for on plan."""
     if inp.planned_n_total is None:
         return None
     n_total = sum(v.visitors for v in inp.variants)
@@ -1493,7 +1373,6 @@ def _recommend(
     if inp.method == "bayesian" and inp.decision_policy.thresholds is None:
         return None
 
-    # A guardrail that is only inconclusive has not failed (issue #172).
     only_inconclusive = guardrails is not None and all(
         g.passed or guardrail_is_inconclusive(g) for g in guardrails
     )
@@ -1584,14 +1463,11 @@ def _recommend(
         return Recommendation(
             action="do_not_ship",
             rationale="One or more guardrails failed. Keep test running or roll back.",
-            # Threshold guardrails are deterministic rules, not statistical tests.
             evidence=DecisionEvidence("rule", None),
             next_best_action="Fix guardrail regressions or reduce impact before re-testing.",
             risk_flags=["guardrail_failure"],
         )
 
-    # A significant regression in a stratum the caller named blocks the treatment, as a
-    # failed per-variant guardrail does; _stratum_regression_note names the strata.
     guarded = set(inp.decision_policy.must_not_break_strata)
     broke = {
         r.treatment for r in (stratified.regressions if stratified else []) if r.stratum in guarded
@@ -1608,7 +1484,6 @@ def _recommend(
     )
 
     if not eligible and broke:
-        # With guardrail failures too, say which treatment was blocked by which.
         mixed = (
             f" or failed a guardrail.{broke_note} Excluded due to guardrail failure: "
             f"{', '.join(excluded)}."
@@ -1662,8 +1537,6 @@ def _recommend(
             + (["some_variants_guardrail_failure"] if excluded else []),
         )
 
-    # An ARPU arm with fewer than 2 visitors (or facing such a control) has no variance
-    # estimate, so it neither decides nor blocks a decision in any method (issue #243).
     control_arm, treatment_arms = _split_arms(inp.variants)
     undecidable = (
         {t.name for t in treatment_arms if control_arm.visitors < 2 or t.visitors < 2}
@@ -1758,9 +1631,6 @@ def _recommend(
             plan_command += " --primary-direction decrease"
         prob_threshold = inp.decision_policy.thresholds.bayes_prob_beats_control
         loss_threshold = expected_loss_cutoff(inp, control_arm)
-        # An arm whose posterior mean has no expected value (2 ARPU visitors under the reference
-        # prior) has a divergent expected loss, reported as None: it cannot pass the loss gate
-        # (#549).
         undefined_loss = [
             c.treatment
             for c in eligible
@@ -1785,10 +1655,7 @@ def _recommend(
             and loss_threshold is not None
             and c.expected_loss <= loss_threshold
         ]
-        # Measure multi-arm regret only against arms that themselves pass the pairwise bar
-        # (plus control), so a tiny noisy arm cannot block a clear winner (#305). For a single
-        # pairwise winner (including all 2-arm A/B tests), regret against {control, candidate}
-        # is identically its pairwise expected_loss.
+        # Regret is measured only against control and the arms that pass the pairwise bar.
         candidate_losses: dict[str, float | None] = {}
         if len(pairwise_winners) == 1:
             only = pairwise_winners[0]
@@ -1857,8 +1724,6 @@ def _recommend(
                 and winner.multi_arm_expected_loss is not None
                 else ""
             )
-            # Arms that fail the pairwise bar inflate multi_arm_expected_loss without gating
-            # the ship, so name the regret the gate used too.
             gated_regret = candidate_losses.get(winner.treatment)
             if (
                 multi_arm_detail
@@ -2019,8 +1884,6 @@ def _recommend(
                 ),
                 risk_flags=[*risk_flags, "relative_expected_loss_undefined"],
             )
-        # Stopping at the first look that meets the thresholds ships null changes far more
-        # often than deciding once (#176), so the advice names a single planned look.
         next_best_action = (
             f"Decide once at a sample size planned in advance ({plan_command}); "
             "for repeated looks use --method sequential --state."
@@ -2046,8 +1909,6 @@ def _recommend(
             risk_flags=risk_flags,
         )
 
-    # Fixed-horizon and sequential share the decision logic; only the evidence and the advice
-    # differ, because a fixed-horizon test is valid for one planned look only.
     fixed = inp.method == "fixed"
     p_kind = _frequentist_evidence_kind(inp.method)
 
@@ -2194,10 +2055,6 @@ def _recommend(
             risk_flags=["guardrail_failure"] if excluded else [],
         )
 
-    # The leading comparison among treatments that are not significantly worse: there are no
-    # winners here, so its p-value stays above alpha unless a ROPE gate held a statistically
-    # significant arm. A significant loser's p-value would sit below alpha on an action that
-    # did not act on it.
     not_losing = [c for c in eligible if not (c.significant and gain(c) < 0)]
     best_p = min((c.p_value for c in not_losing if c.p_value is not None), default=1.0)
     base_flags = (

@@ -65,7 +65,6 @@ from .stats import (
 
 
 def _stratum_arm_mean_var_n(variant: VariantInput, metric: str) -> tuple[float, float, int]:
-    """Return ``(mean, var_of_mean, n)`` for a single arm within a stratum."""
     n = variant.visitors
     if metric == "conversion_rate":
         p = variant.conversions / n
@@ -81,15 +80,9 @@ def _combined_stratified_ratio_mean_and_var(
     weights: list[float],
     arm_by_stratum: list[VariantInput],
 ) -> tuple[float, float]:
-    """Combined stratified ratio estimator and its bivariate Delta-method variance.
+    """Combined stratified ratio and its Delta-method variance, with weights ``w_s = N_s / N``.
 
-    With stratum weights ``w_s = N_s / N``:
-        X_bar_strat = sum_s w_s * (numerator_sum_s / n_s)
-        D_bar_strat = sum_s w_s * (denominator_sum_s / n_s)
-        R_strat = X_bar_strat / D_bar_strat
-        Var(R_strat) = (1 / D_bar_strat^2) * sum_s (w_s^2 / n_s) *
-                       max(s^2_{X,s} - 2 R_strat s_{XD,s} + R_strat^2 s^2_{D,s}, 0)
-    A positive spread is raised to its own rounding error, as in ``ratio_arm_mean_and_var``.
+    Var(R) = (1 / D_bar^2) * sum_s (w_s^2 / n_s) * max(s^2_X,s - 2 R s_XD,s + R^2 s^2_D,s, 0)
     """
     x_bar_strat = 0.0
     d_bar_strat = 0.0
@@ -148,7 +141,6 @@ def _stratified_control_is_zero(
 
 
 def _untestable_subject(names: list[str]) -> str:
-    """``stratum 'a' has`` / ``strata 'a' and 'b' have`` / ``strata 'a', 'b' and 'c' have``."""
     quoted = [repr(n) for n in names]
     if len(quoted) == 1:
         return f"stratum {quoted[0]} has"
@@ -158,7 +150,6 @@ def _untestable_subject(names: list[str]) -> str:
 def _untested_contrast(
     strata: list[StratumInput], lifts: list[float], untestable: set[int], a: int, b: int
 ) -> InteractionContrast:
-    """A contrast left untested because a stratum's effect variance is zero or not estimable."""
     subject = _untestable_subject([strata[s].name for s in (a, b) if s in untestable])
     return InteractionContrast(
         stratum_a=strata[a].name,
@@ -174,11 +165,6 @@ def _untested_contrast(
 
 
 def _insufficient_arpu_reason(short: list[tuple[str, str]]) -> str:
-    """``null_reason`` for a stratified ARPU comparison a stratum arm cannot support.
-
-    Matches ``frequentist._no_variance_reason``: the comparison is not tested, so its
-    numbers are null rather than a p-value of 1.0 that reads as a tested non-result.
-    """
     where = ", ".join(f"stratum {s!r} arm {a!r}" for s, a in short)
     return (
         f"fewer than 2 visitors in {where}, so ARPU variance cannot be estimated and the "
@@ -218,10 +204,7 @@ def _regressed(
 ) -> bool:
     """A per-stratum lift significantly worse than control at ``level`` (two-sided).
 
-    Worse is a negative lift, or a positive one with ``lower_is_better``.
-    Frequentist p-values are already adjusted across treatments. Bayesian probabilities are
-    not, so the rule is Bonferroni over treatments on the two-sided analogue of a p-value
-    used by the A/A check.
+    Bayesian probabilities get Bonferroni over treatments; p-values are already adjusted.
     """
     if comp.absolute_lift == 0.0 or (comp.absolute_lift > 0.0) != lower_is_better:
         return False
@@ -232,12 +215,7 @@ def _regressed(
 
 
 def stratum_data_risk_flags(inp: AnalysisInput) -> list[str]:
-    """Data-quality flags read from the strata alone, before any test is run.
-
-    ``evaluate_stratified`` reports them in ``stratified.risk_flags`` and ``--validate-only``
-    raises them too, so a dry run flags the same strata as the analysis. Sparse strata use the
-    fixed-horizon rule under both frequentist methods, so they flag the same tables.
-    """
+    """Data-quality flags read from the strata alone, before any test is run."""
     metric = inp.primary_metric
     primary_by_name = {v.name: v for v in inp.variants}
     strata = [_ordered_stratum_variants(inp.variants, s, primary_by_name) for s in inp.strata]
@@ -289,10 +267,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
     stratum_results: list[StratumResult] = []
     stratum_controls: list[VariantInput] = []
     stratum_treatments_list: list[list[VariantInput]] = []
-    # Per-stratum arm moments: list over strata of (c_mean, c_var, c_n) and per-treatment list
     c_moments: list[tuple[float, float, int]] = []
     t_moments: list[list[tuple[float, float, int]]] = []
-    # For Bayesian mode: weighted overall draws (non-ratio) and per-stratum lift draws
     overall_rates_bayes: list[float] = [0.0] * (1 + n_treatments)
     overall_draws_bayes: list[np.ndarray] | None = None
     overall_undefined_mean: list[bool] = [False] * (1 + n_treatments)
@@ -397,8 +373,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             )
         )
 
-    # Bonferroni over the strata, as the per-stratum SRM cutoff, so more strata do not raise
-    # the flag by chance.
+    # Bonferroni over the strata.
     regression_test_level = inp.alpha / n_strata
     regressions = [
         StratumRegression(stratum=s.name, treatment=c.treatment)
@@ -415,7 +390,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
     if regressions:
         risk_flags.append("stratum_regression_detected")
 
-    # 2. Stratum-weighted overall comparisons
     combined_ratio_ctrl: tuple[float, float] | None = None
     combined_ratio_trts: list[tuple[float, float]] = []
     if metric == "ratio":
@@ -575,7 +549,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     overall_control_rate,
                     t_rate,
                     relative_lift=rel_lift,
-                    # Pooled per-unit means would not match the stratum-weighted rates.
                     ratio_components=None,
                     test=test if raw_p is not None else None,
                     raw_p_value=float(raw_p) if raw_p is not None else None,
@@ -589,7 +562,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             )
         _apply_correction(overall_comparisons, correction, inp.alpha, sequential=False)
     else:
-        # Sequential stratum-weighted overall effect
         for t_idx, treatment in enumerate(treatments):
             if metric == "ratio":
                 assert combined_ratio_ctrl is not None
@@ -621,8 +593,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     )
                     exact = se_strat == 0.0
             elif any(c_moments[s][2] < 2 or t_moments[s][t_idx][2] < 2 for s in range(n_strata)):
-                # No variance estimate: the comparison is not tested, so every number is
-                # null and null_reason says why, as the unstratified path already does.
                 short = [
                     (inp.strata[s].name, stratum_controls[s].name)
                     for s in range(n_strata)
@@ -689,7 +659,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     overall_control_rate,
                     t_rate,
                     relative_lift=rel_lift,
-                    # Pooled per-unit means would not match the stratum-weighted rates.
                     ratio_components=None,
                     test="stratified_msprt",
                     raw_p_value=min(1.0, 1.0 / e_val) if e_val > 0 else 1.0,
@@ -709,20 +678,14 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         lower_is_better=inp.lower_is_better,
     )
 
-    # 3. Interaction tests & pairwise contrasts
     interactions: list[InteractionResult] = []
     interaction_detected = False
 
     for t_idx, treatment in enumerate(treatments):
         lifts = [t_moments[s][t_idx][0] - c_moments[s][0] for s in range(n_strata)]
         variances = [c_moments[s][1] + t_moments[s][t_idx][1] for s in range(n_strata)]
-        # A zero plug-in effect variance, or an ARPU arm under two units, leaves a stratum's
-        # lift with no usable SE: a contrast against it would carry only the other stratum's
-        # SE. Such contrasts go untested, and omnibus_q leaves the stratum out. Some never collapse:
-        # sequential conversion SEs are smoothed, Bayesian conversion uses Beta posteriors,
-        # and a custom NIG prior has beta0 > 0, so the posterior of an ARPU mean stays spread
-        # even when the data are constant. The default NIG prior scales beta0 by the sample
-        # variance, so it has no spread of its own and the plug-in rule applies.
+        # A zero effect variance leaves a stratum's lift with no usable SE. Smoothed conversion SEs,
+        # Beta posteriors and a custom NIG prior (beta0 > 0) never collapse.
         never_collapses = (metric == "conversion_rate" and inp.method != "fixed") or (
             metric == "arpu"
             and inp.method == "bayesian"
@@ -752,7 +715,6 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         omnibus_reason: str | None = None
 
         if inp.method == "fixed":
-            # Q runs over the strata the pairwise contrasts can test, with df = testable - 1.
             testable = [s for s in range(n_strata) if s not in untestable]
             omnibus_excluded = [inp.strata[s].name for s in sorted(untestable)]
             omnibus_q, omnibus_df, omnibus_p, omnibus_sig = _cochran_q_test(
@@ -883,9 +845,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 interaction_detected = True
 
         else:
-            # Bayesian pairwise interaction contrasts: reported intervals stay at (1 - alpha),
-            # while the interaction flag uses the Bonferroni-adjusted level (1 - alpha / m) across
-            # the m tested stratum pairs so adding strata does not inflate null false positives.
+            # Bonferroni over the m tested stratum pairs for the flag; reported intervals stay at 1
+            # - alpha.
             flag_alpha = inp.alpha / len(tested_pairs) if tested_pairs else inp.alpha
             for a, b in tested_pairs:
                 lift_a, lift_b = lifts[a], lifts[b]

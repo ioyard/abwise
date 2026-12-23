@@ -15,9 +15,8 @@ from .models import VariantInput
 # of them, as in the Cauchy-Schwarz and variance checks) must stay below the largest double.
 MAX_AGGREGATE_MAGNITUDE = 1e150
 
-# Smallest supported significance level. Quantiles are taken at 1 - alpha / 2, which rounds
-# to 1 below about 2e-16 and loses tail precision well before that (relative error near 1e-5
-# at 1e-10 after a 19-way Bonferroni split, 1e-1 at 1e-15).
+# Quantiles are taken at 1 - alpha / 2, which rounds to 1 below about 2e-16 and loses tail
+# precision well before that.
 MIN_ALPHA = 1e-10
 
 
@@ -32,16 +31,11 @@ def check_alpha_floor(alpha: float) -> None:
 
 
 def interval_level(alpha: float) -> float:
-    """``1 - alpha`` without binary rounding noise: 0.93 at alpha 0.07, not 0.9299999999999999.
-
-    Subtracts in decimal from alpha's shortest repr, so the level reads as the alpha the caller
-    typed. Alpha below float precision gives 1.0.
-    """
+    """``1 - alpha`` subtracted in decimal: 0.93 at alpha 0.07, not 0.9299999999999999."""
     return float(Decimal(1) - Decimal(repr(float(alpha))))
 
 
 def _describe_number(value: float) -> str:
-    """``value`` exactly enough to tell it apart from any other, even past the float range."""
     if isinstance(value, int) and abs(value) > 10**21:
         return f"a {len(str(abs(value)))}-digit integer"
     return repr(value) if isinstance(value, float) else str(value)
@@ -71,8 +65,8 @@ _EPS = sys.float_info.epsilon
 # Slack for the consistency checks below, on top of the n-ulp summation bound: the squares and
 # products of single values, and the centring and comparison done here.
 _CONSISTENCY_ULPS = 16
-# Relative floor on those tolerances: aggregates exported to 10+ significant digits (Excel,
-# R's write.csv, a rounded SQL export) carry more error than float64 summation. Still unit-free.
+# Relative floor on those tolerances: aggregates exported to 10+ significant digits carry more
+# error than float64 summation.
 _CONSISTENCY_FLOOR = 1e-9
 
 
@@ -80,7 +74,6 @@ class _CentredSums(NamedTuple):
     s_yy: float
     s_xx: float
     s_xy: float
-    # The first sum that is inconsistent with the others: "y", "x", "xy" (Cauchy-Schwarz) or None.
     inconsistent: Literal["y", "x", "xy"] | None
 
 
@@ -94,15 +87,8 @@ def _centred_sums(
 ) -> _CentredSums:
     """Centred sums of squares and cross products, checked for consistency up to rounding.
 
-    Summed one value at a time in any order (a SQL ``SUM``, ``numpy.sum``), a
-    sum of ``n`` values is off by at most about ``n / 2`` ulps of the sum of their magnitudes
-    (Higham, *Accuracy and Stability of Numerical Algorithms*, 4.2), and pairwise summation does
-    better. Through ``sum_sq - sum ** 2 / n`` that is under ``1.5 * n`` ulps of the raw sum of
-    squares, and ``sqrt(yy * xx)`` bounds the raw cross product. Each tolerance is a multiple of
-    those raw sums alone, with no absolute part, so the checks give the same answer in any unit,
-    and exact zeros (all sums 0) pass. Past ``n = 2**51`` the bound reaches the raw sums
-    themselves, where only the sign of each raw sum of squares can be checked. A relative floor
-    of ``_CONSISTENCY_FLOOR`` covers sums rounded on export.
+    Tolerances are multiples of the raw sums, so unit-free: a sum of ``n`` values is off by at
+    most about ``n / 2`` ulps (Higham, *Accuracy and Stability of Numerical Algorithms*, 4.2).
     """
     ulps = max(_rounding_ss_tolerance(n), _CONSISTENCY_FLOOR)
     y_scale = max(abs(y_sum_sq), (y_sum * y_sum) / n)
@@ -120,25 +106,19 @@ def _centred_sums(
         return _CentredSums(s_yy, s_xx, s_xy, "y")
     if x_sum_sq < 0 or s_xx_raw < -tol_x:
         return _CentredSums(s_yy, s_xx, s_xy, "x")
-    # The true centred sums are within the tolerances of these, and obey |s_xy| <= sqrt(s_yy *
-    # s_xx). Square roots taken one at a time, so tiny or huge sums neither underflow nor overflow.
+    # |s_xy| <= sqrt(s_yy * s_xx). Square roots taken one at a time, so tiny or huge sums neither
+    # underflow nor overflow.
     if abs(s_xy) > math.sqrt(s_yy + tol_y) * math.sqrt(s_xx + tol_x) + tol_xy:
         return _CentredSums(s_yy, s_xx, s_xy, "xy")
     return _CentredSums(s_yy, s_xx, s_xy, None)
 
 
-# Relative shortfall of a sum of squares below ``sum**2 / n`` still put down to rounding. Looser
-# than ``_CONSISTENCY_FLOOR``: ARPU aggregates are often exported to 7-9 significant digits, and
-# a shortfall this small only clamps a variance that is already about zero.
+# ARPU aggregates are often exported to 7-9 significant digits.
 _SUM_OF_SQUARES_ROUNDING = 1e-6
 
 
 def sum_of_squares_is_feasible(n: int, total: float, total_sq: float) -> bool:
-    """Whether ``n`` real values can have this sum and sum of squares, up to rounding.
-
-    Any ``n`` values satisfy ``total_sq >= total**2 / n``; a sum of squares well below that is a
-    variance, a centred sum, or the wrong column, not rounding error. Unit-free.
-    """
+    """Whether ``total_sq >= total**2 / n``, up to rounding, as any ``n`` real values satisfy."""
     floor = (total * total) / n
     tol = max(_rounding_ss_tolerance(n), _SUM_OF_SQUARES_ROUNDING) * max(abs(total_sq), floor)
     return total_sq >= 0 and total_sq - floor >= -tol
@@ -154,10 +134,10 @@ def validate_ratio_aggregates(
     *,
     label: str = "variant",
 ) -> tuple[float, float, float]:
-    """Validate ratio sufficient statistics and return centered sums ``(s_yy, s_xx, s_xy)``.
+    """Validate ratio sufficient statistics and return centred sums ``(s_yy, s_xx, s_xy)``.
 
-    Enforces ``n >= 2``, ``den_sum > 0``, finite numeric inputs, non-negative second moments,
-    and the Cauchy-Schwarz inequality ``s_xy**2 <= s_xx * s_yy`` (up to floating-point tolerance).
+    Enforces ``n >= 2``, ``den_sum > 0``, finite inputs, non-negative second moments, and
+    Cauchy-Schwarz.
     """
     if isinstance(n, bool) or n < 2:
         raise ValueError(f"{label}: ratio metric requires at least 2 visitors, got {n!r}.")
@@ -214,11 +194,9 @@ def ratio_mean_and_var(
     *,
     label: str = "variant",
 ) -> tuple[float, float]:
-    """Ratio estimate ``sum(Y) / sum(X)`` and its first-order bivariate Delta-method variance.
+    """Ratio estimate ``sum(Y) / sum(X)`` and its Delta-method variance (Deng, Knoblich & Lu 2018).
 
-    Implements Deng, Knoblich & Lu (2018):
-        Var(Y_bar / X_bar) = (s_Y^2 - 2 * R * s_XY + R^2 * s_X^2) / (n * X_bar^2)
-    where s_Y^2, s_X^2, s_XY are unbiased sample variances/covariance across ``n`` units.
+    Var(Y_bar / X_bar) = (s_Y^2 - 2 * R * s_XY + R^2 * s_X^2) / (n * X_bar^2)
     """
     s_yy, s_xx, s_xy = validate_ratio_aggregates(
         n,
@@ -235,7 +213,6 @@ def ratio_mean_and_var(
 def _ratio_delta(
     n: int, num_sum: float, den_sum: float, s_yy: float, s_xx: float, s_xy: float
 ) -> tuple[float, float]:
-    """Ratio ``num_sum / den_sum`` and its Delta-method variance from centred sums."""
     ratio = num_sum / den_sum
     dof = n - 1
     var_y = s_yy / dof
@@ -249,7 +226,6 @@ def _ratio_delta(
 
 
 def _ratio_sums(v: VariantInput) -> tuple[float, float, float, float, float]:
-    """A ratio arm's five raw sums, which validation has already checked."""
     return (
         float(v.numerator_sum or 0.0),
         float(v.numerator_sum_squares or 0.0),
@@ -260,26 +236,20 @@ def _ratio_sums(v: VariantInput) -> tuple[float, float, float, float, float]:
 
 
 def ratio_centred_sums(v: VariantInput, *, label: str) -> tuple[float, float, float]:
-    """A ratio arm's centred ``(s_yy, s_xx, s_xy)``: exact from raw rows when they were centred.
-
-    The raw sums still pass :func:`validate_ratio_aggregates`, so a row-level arm gets the same
-    checks as an aggregated one.
-    """
+    """A ratio arm's centred ``(s_yy, s_xx, s_xy)``: exact from raw rows when they were centred."""
     centred = validate_ratio_aggregates(v.visitors, *_ratio_sums(v), label=label)
     return centred if v.ratio_centred_sums is None else v.ratio_centred_sums
 
 
-# Fewer effective clusters than this in an arm and the ratio z-test's normal reference rejects
-# a true null well above alpha, even with equal cluster sizes (#472): ``few_clusters``.
+# With fewer effective clusters the ratio z-test's normal reference rejects a true null well
+# above alpha, even with equal cluster sizes.
 FEW_CLUSTERS_THRESHOLD = 20
 
 
 def ratio_effective_clusters(v: VariantInput, *, label: str) -> float:
-    """Kish's effective number of rows in a ratio arm, ``(sum d)^2 / sum d^2`` over denominators.
+    """Kish's effective number of rows, ``(sum d)^2 / sum d^2`` over the arm's denominators.
 
-    Taken as ``n / (1 + n * s_xx / (sum d)^2)`` from the centred denominator sum of squares, so
-    rows of equal size give exactly ``n``. One row holding a share ``p`` of the denominator caps
-    it at ``1 / p^2``.
+    Computed as ``n / (1 + n * s_xx / (sum d)^2)``, so equal rows give exactly ``n``.
     """
     _, s_xx, _ = ratio_centred_sums(v, label=label)
     den_sum = float(v.denominator_sum or 0.0)
@@ -288,10 +258,7 @@ def ratio_effective_clusters(v: VariantInput, *, label: str) -> float:
 
 
 def has_few_clusters(variants: list[VariantInput]) -> bool:
-    """Whether any ratio arm has fewer than ``FEW_CLUSTERS_THRESHOLD`` effective clusters.
-
-    A relative slack of 1e-9 keeps equal-sized rows summed with rounding at their count.
-    """
+    """Whether any ratio arm has fewer than ``FEW_CLUSTERS_THRESHOLD`` effective clusters."""
     return any(
         ratio_effective_clusters(v, label=f"Variant {v.name!r}")
         < FEW_CLUSTERS_THRESHOLD * (1.0 - 1e-9)
@@ -300,12 +267,10 @@ def has_few_clusters(variants: list[VariantInput]) -> bool:
 
 
 def ratio_arm_mean_and_var(v: VariantInput, *, label: str) -> tuple[float, float]:
-    """A ratio arm's estimate and Delta-method variance, exact from raw rows when centred.
+    """A ratio arm's estimate and Delta-method variance.
 
-    A positive variance is raised to its own rounding error. Arms whose ratios tie pass
-    :func:`check_ratio_precision` with an unresolved variance, and a remnant of it far below the
-    truth made an A/A test significant. Exactly zero stays zero, which every method reads as no
-    evidence when the ratios tie.
+    A positive variance is raised to its own rounding error, so a remnant of cancellation cannot
+    fake significance.
     """
     num_sum, _, den_sum, _, _ = _ratio_sums(v)
     ratio, var = _ratio_delta(v.visitors, num_sum, den_sum, *ratio_centred_sums(v, label=label))
@@ -315,8 +280,7 @@ def ratio_arm_mean_and_var(v: VariantInput, *, label: str) -> tuple[float, float
 def normal_sf(z: float) -> float:
     """Upper-tail probability ``P(Z >= z)`` of a standard normal.
 
-    Uses ``erfc`` so the result keeps full relative precision far into the tail, where
-    ``1 - cdf(z)`` cancels to 0.0 (from about ``z = 8.3``).
+    ``erfc`` keeps relative precision where ``1 - cdf(z)`` cancels to 0 (from about ``z = 8.3``).
     """
     return 0.5 * math.erfc(z / math.sqrt(2.0))
 
@@ -332,10 +296,7 @@ def delta_ratio_z_test(
     treatment_ratio: float,
     treatment_var: float,
 ) -> tuple[float, float | None, float]:
-    """Two-sided asymptotic z-test for a difference of two independent ratio estimators.
-
-    Returns ``(raw_p_value, z_statistic, standard_error)``.
-    """
+    """Two-sided z-test for two independent ratios: ``(raw_p_value, z_statistic, standard_error)``."""
     diff = treatment_ratio - control_ratio
     total_var = max(control_var + treatment_var, 0.0)
     if total_var <= 0.0:
@@ -351,26 +312,13 @@ def delta_ratio_z_test(
 def fieller_interval(
     num: float, den: float, num_se: float, den_se: float, cov: float, q: float
 ) -> tuple[float, float] | None:
-    """Fieller (1954) interval for ``E[num] / E[den]`` from jointly normal estimates.
+    """Fieller (1954) interval ``{r : (num - r * den)^2 <= q^2 * Var(num - r * den)}``, computed in
+    the notation of Franz (2007).
 
-    The interval is ``{r : (num - r * den)^2 <= q^2 * Var(num - r * den)}``, the ratios that a
-    level-``q`` z-test of ``E[num] - r * E[den] = 0`` does not reject. It is bounded exactly when
-    ``|den| > q * den_se``, i.e. when the denominator's own interval excludes 0; otherwise the
-    set is unbounded and this returns ``None``. In the notation of Franz (2007), with
-    ``g = q^2 * den_se^2 / den^2`` and ``r = num / den``::
-
-        (r - g * cov / den_se^2 +/- (q / |den|) * sqrt(num_se^2 - 2 r cov + r^2 den_se^2
-                                                        - g * (num_se^2 - cov^2 / den_se^2)))
-        / (1 - g)
-
-    ``cov`` must be consistent with the standard errors (``|cov| <= num_se * den_se``); rounding
-    beyond that is clamped. The inputs are first rescaled by powers of two (exactly), so the
-    arithmetic neither overflows nor depends on the unit; ``None`` also when the bounds
-    themselves overflow.
+    None when unbounded, which is when ``|den| <= q * den_se``.
     """
     if not all(math.isfinite(v) for v in (num, den, num_se, den_se, cov)):
         return None
-    # Unbounded (or q invalid) unless q * den_se < |den|; checked before any rescaling.
     if not (q >= 0.0 and q * den_se < abs(den)):
         return None
     e_num, e_den = math.frexp(max(abs(num), num_se))[1], math.frexp(den)[1]
@@ -419,16 +367,10 @@ def fieller_interval(
 def welch_fieller_df(
     t_var: float, t_df: float, c_var: float, c_df: float, den_var: float, cov: float
 ) -> float:
-    """Smallest Welch-Satterthwaite degrees of freedom of ``num - r * den`` over every ``r``.
+    """Smallest Welch-Satterthwaite df of ``num - r * den`` over every ``r``.
 
-    ``num`` is a treatment part minus a control part (variances ``t_var`` and ``c_var``, with
-    ``t_df`` and ``c_df`` degrees of freedom), ``den`` a control mean with variance ``den_var``
-    and ``Cov(num, den) = cov``. The control part of ``num - r * den`` has variance
-    ``v(r) = c_var - 2 r cov + r^2 den_var``, and the Welch df is ``1 / f(w)`` with
-    ``f(w) = (1 - w)^2 / t_df + w^2 / c_df`` and ``w = v(r) / (t_var + v(r))``. ``f`` is convex,
-    so over the range of ``w`` (from its value at the minimum of ``v`` up to 1, as ``r`` grows)
-    the df is smallest at one end. A Fieller interval at ``t`` for this df contains every ratio
-    that a Welch test at the ratio's own df accepts, which need not be an interval itself.
+    ``1 / df`` is convex in the control part's share of the variance, so the smallest df is at one
+    end of that share's range.
     """
 
     def welch_df(w: float) -> float:
@@ -449,11 +391,9 @@ def welch_fieller_df(
 def winsorize_pooled(
     groups: dict[str, np.ndarray], quantile: float, *, cap: float | None = None
 ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """Cap row-level ARPU outcomes at the pooled ``quantile`` across all variants.
+    """Cap row-level ARPU outcomes at the pooled ``quantile``, or at a given ``cap``.
 
-    Pooling prevents any treatment arm from shifting its own upper cap (post-treatment
-    selection bias). A given ``cap`` (an earlier look's) is used instead of this data's
-    quantile. Returns ``(capped_groups, diagnostics)``.
+    Pooling keeps a treatment from shifting its own cap (post-treatment selection bias).
     """
     if (
         isinstance(quantile, bool)
@@ -499,7 +439,7 @@ def winsorize_pooled(
 
 
 def _sample_skewness_and_kurtosis(values: np.ndarray) -> tuple[float, float]:
-    """Return Fisher-Pearson skewness g1 and excess kurtosis g2 (0.0 when degenerate)."""
+    """Fisher-Pearson skewness g1 and excess kurtosis g2 (0.0 when degenerate)."""
     if values.size < 3:
         return 0.0, 0.0
     largest = float(np.max(np.abs(values)))
@@ -518,13 +458,10 @@ def _sample_skewness_and_kurtosis(values: np.ndarray) -> tuple[float, float]:
 
 
 def row_level_tail_diagnostics(groups: dict[str, np.ndarray]) -> dict[str, Any]:
-    """Compute skewness, max-to-mean ratio, and Kohavi CLT adequacy diagnostics for row-level ARPU.
+    """Skewness, max-to-mean ratio and CLT adequacy of row-level ARPU.
 
-    Flags ``heavy_tailed=True`` when any arm (or pooled data) has ``|skewness| > 2.0`` and
-    sample size below Kohavi's CLT threshold ``355 * skewness^2``, or when any arm has
-    ``max(|y|) / mean(|y|) > 20``. On nonnegative revenue that ratio is ``max / mean``; dividing
-    by ``mean(|y|)`` rather than ``|mean|`` keeps a signed metric whose mean is near 0 from
-    flagging on its mean alone (#560).
+    Heavy-tailed: ``|skewness| > 2`` with n below ``355 * skewness^2`` (Kohavi), or
+    ``max(|y|) / mean(|y|) > 20``.
     """
     non_empty = {name: arr for name, arr in groups.items() if arr.size > 0}
     if not non_empty:
@@ -572,28 +509,23 @@ def row_level_tail_diagnostics(groups: dict[str, np.ndarray]) -> dict[str, Any]:
 
 def sample_cv(n: int, mean: float, centred_ss: float) -> float:
     """Sample ``sd / |mean|``, or 0.0 when undefined (``n < 2`` or a mean of 0)."""
-    # No absolute cut-off on the mean, so rescaling revenue leaves the CV unchanged (#544).
     if n < 2 or mean == 0.0:
         return 0.0
     cv = math.sqrt(centred_ss / (n - 1)) / abs(mean)
-    # Only a signed arm's mean can be tiny enough against its sd to overflow; 0.0 is valid JSON.
     return float(cv) if math.isfinite(cv) else 0.0
 
 
 def aggregated_arpu_tail_diagnostics(
     variants: list[tuple[str, int, float, float]],
 ) -> dict[str, Any]:
-    """Estimate heavy-tail risk from aggregated ARPU moments ``(name, n, sum, sum_sq)``.
+    """Heavy-tail risk from aggregated ARPU moments ``(name, n, sum, sum_sq)``: ``sd / mean > 3``.
 
-    Flags ``heavy_tailed=True`` when any arm has sample coefficient of variation ``sd / mean > 3.0``.
-    Only nonnegative revenue ties a high CV to a heavy tail, so an arm whose sums prove the metric
-    takes negative values turns the rule off for every arm (#560): a mean of 0 or below, or
-    ``sum_sq > sum**2``, which ``y >= 0`` rules out because ``sum(y**2) <= sum(y)**2``.
+    Off for every arm when any arm's sums prove negative values (a sum of 0 or below, or
+    ``sum_sq > sum**2``), where a high CV does not mean a heavy tail.
     """
     signed = False
     per_variant_cv: dict[str, float] = {}
     for name, n, rev_sum, rev_sum_sq in variants:
-        # Relative tolerance so float noise on a single paying row does not count as signed.
         if rev_sum_sq > rev_sum * rev_sum * (1.0 + 1e-9):
             signed = True
         if n < 2:
@@ -614,17 +546,13 @@ def aggregated_arpu_tail_diagnostics(
     }
 
 
-# The bracketing order statistics of a sample quantile sit at the ranks of its 95% binomial
-# interval, whatever alpha the comparison uses: they estimate a standard error, not an interval.
+# The order statistics estimate a standard error, not an interval, so this ignores alpha.
 QUANTILE_BRACKET_Z = NormalDist().inv_cdf(0.975)
-# Fewest distinct values a tied bracket may hold (tie-free brackets always pass).
 QUANTILE_MIN_DISTINCT = 7
 
 
 def _quantile_bracket(n: int, p: float) -> tuple[int, int] | None:
-    """1-based ranks ``(L, U)`` of the order statistics bracketing the ``p``-quantile of ``n``
-    values, ``n p -/+ z sqrt(n p (1 - p))`` rounded outwards, or ``None`` when either falls
-    outside the sample."""
+    """1-based ranks ``n p -/+ z sqrt(n p (1 - p))``, rounded outwards, or None outside the sample."""
     half = QUANTILE_BRACKET_Z * math.sqrt(n * p * (1.0 - p))
     lo = math.floor(n * p - half)
     hi = math.ceil(n * p + half)
@@ -645,22 +573,10 @@ def min_quantile_sample(p: float) -> int:
 
 
 def quantile_and_variance(values: Any, p: float, *, label: str) -> tuple[float, float]:
-    """Sample ``p``-quantile of ``values`` and the asymptotic variance of that estimate.
+    """Type 7 sample ``p``-quantile (Hyndman & Fan) and its variance ``p (1 - p) / (n f(q)^2)``.
 
-    The estimate interpolates linearly between order statistics (Hyndman-Fan type 7, the
-    default of NumPy, pandas, Excel's PERCENTILE.INC and SQL's percentile_cont). Its variance
-    is ``p (1 - p) / (n f(q)^2)``, with the density ``f`` at the quantile estimated from the
-    order statistics at the ranks of the quantile's 95% binomial interval: the standard error
-    is that interval's width over ``2 z`` (Deng, Knoblich & Lu 2018; Liu et al. 2019), a
-    Siddiqui-type sparsity estimate that needs only a sort. Rows are taken as independent
-    observations, one per randomization unit, from a distribution with a positive density at
-    the quantile.
-
-    Rounded values break that assumption when the bracket spans only a few distinct values:
-    the estimate then jumps between neighbouring values while the bracket stays narrow, and
-    at n = 1e6 integer-ms latency gives false positives about half the time. With at least
-    ``QUANTILE_MIN_DISTINCT`` distinct values in each bracket, simulated false-positive rates
-    are back at the nominal 5%, so fewer, when ties cause it, is an input error.
+    The standard error is the width of the quantile's 95% binomial interval over ``2 z`` (Deng,
+    Knoblich & Lu 2018; Liu et al. 2019). Raises when ties leave too few distinct values.
     """
     arr = np.asarray(values, dtype=float)
     n = int(arr.size)
@@ -694,7 +610,7 @@ def quantile_and_variance(values: Any, p: float, *, label: str) -> tuple[float, 
     return float(np.quantile(ordered, p)), var
 
 
-# Resampled observations per bootstrap run (resamples x rows): about 10 s of CPU at the limit.
+# Resamples x rows per bootstrap run.
 MAX_BOOTSTRAP_DRAWS = 1_000_000_000
 
 
@@ -725,7 +641,6 @@ def bootstrap_mean_diff_ci(
     n_c = control.size
     n_t = treatment.size
     diffs = np.empty(n_bootstrap, dtype=float)
-    # Keep peak temporary allocation bounded (~8 MB max per chunk) even on large row tables.
     max_elems = 1_000_000
     chunk_size = max(1, min(n_bootstrap, max_elems // max(n_c, n_t)))
 
@@ -755,18 +670,11 @@ class CupedSums(NamedTuple):
 
 
 class CupedArm(NamedTuple):
-    """CUPED-adjusted arm moments: mean, sample variance, centered sum of squares, size.
+    """CUPED-adjusted arm moments.
 
-    ``pool_loading`` is the arm's loading ``L' theta_k`` on a standard normal shift of the
-    pooled covariate mean, with ``L L' = S_x / N`` (see :func:`_slope_spread_vars`). A
-    treatment's ``var`` and ``ss`` already include its share of the difference from the
-    control's loading, ``|a_j - a_c|^2 n_j``; joint posterior draws need the loadings.
-    ``var`` and ``ss`` also include ``var_scale``, the degrees-of-freedom correction for the
-    arm's own slope (1 for none; for cross-fitting, the correction of the out-of-fold residual
-    variance for slopes shared across folds, see :func:`_cross_fit_residual_ss`);
-    ``theta_x_se`` is the standard error of the adjustment ``theta_k' X_bar_k``. For a
-    treatment, ``control_cov`` and ``control_spread`` are what the relative interval needs
-    from the control's own rows (0 for the control; see :func:`_control_terms`).
+    ``pool_loading`` is ``L' theta_k`` with ``L L' = S_x / N``; ``var`` and ``ss`` include
+    ``var_scale``, the degrees-of-freedom correction; ``theta_x_se`` is the SE of ``theta_k'
+    X_bar_k``.
     """
 
     mean: float
@@ -790,11 +698,7 @@ def validate_cuped_aggregates(
     *,
     label: str = "variant",
 ) -> tuple[float, float, float]:
-    """Validate CUPED sufficient statistics and return centered sums ``(s_yy, s_xx, s_xy)``.
-
-    Enforces ``n >= 2``, finite numeric inputs, non-negative second moments, and
-    Cauchy-Schwarz bounds ``s_xy^2 <= s_xx * s_yy`` (up to floating-point tolerance).
-    """
+    """Validate CUPED sufficient statistics and return centred sums ``(s_yy, s_xx, s_xy)``."""
     if isinstance(n, bool) or n < 2:
         raise ValueError(f"{label}: CUPED requires at least 2 visitors, got {n!r}.")
 
@@ -842,13 +746,8 @@ def mean_and_var_from_aggregates(
 ) -> tuple[float, float]:
     """Mean and sample variance from ``n``, the sum and the sum of squares.
 
-    For an arm where every user spent the same amount, the centred sum of squares is pure
-    rounding error: a few ulps of ``value_sum_squares`` when the aggregates come from pairwise
-    summation (``np.sum``, warehouses). Below ``_ZERO_VARIANCE_ULPS * eps * value_sum_squares``
-    it is reported as zero variance, so 1000 x 0.70 is exact rather than a round-off variance of
-    about 1e-13 and a Welch t of about 1e9. The bound must stay this tight: one scaled by ``n``
-    would erase real variance at A/B scale (1e6 users paying 9.99, ~100 paying 10.00).
-    Rounding that slips past it still gives a huge t, and so p of about 0 or 1, not a crash.
+    A centred sum of squares below ``_ZERO_VARIANCE_ULPS * eps * value_sum_squares`` is 0. A bound
+    scaled by ``n`` would erase real variance at A/B scale.
     """
     mean = value_sum / max(n, 1)
     if n <= 1:
@@ -869,11 +768,7 @@ def arpu_mean_and_var(v: VariantInput) -> tuple[float, float]:
 
 
 def _hidden_arpu_variance(v: VariantInput) -> float:
-    """Sample variance an ARPU arm's aggregates may hide behind the zero-variance rule.
-
-    A centred sum of squares under the rounding floor of :func:`mean_and_var_from_aggregates`
-    may be exactly 0 or any value up to that floor: revenue far from zero relative to its spread.
-    """
+    """Largest sample variance an ARPU arm's sums may hide behind the zero-variance rule."""
     n = v.visitors
     if v.revenue_centred_ss is not None or n <= 1:
         return 0.0
@@ -883,22 +778,12 @@ def _hidden_arpu_variance(v: VariantInput) -> float:
     return _ZERO_VARIANCE_ULPS * _EPS * abs(total_sq) / (n - 1)
 
 
-# The variance that rounding may hide must raise a comparison's standard error by less than this
-# fraction of the larger of that standard error and the difference.
+# Rounding may hide less than this fraction of the larger of the SE and the difference.
 _HIDDEN_SE_FRACTION = 1e-3
 
 
 def check_arpu_precision(control: VariantInput, treatment: VariantInput, label: str) -> None:
-    """Reject ARPU sums whose centred variance is lost to float64 cancellation.
-
-    Revenue values far from zero with a small spread (``1e7 + {0, 1}``) leave a centred sum of
-    squares far below the rounding error of ``revenue_sum_squares``. Read as zero variance, a
-    real difference became p = 0 with a zero-width interval. Constant arms (every user paid
-    0.70 vs 0.80) keep zero variance: there the standard error rounding could add is negligible
-    beside the difference. Equal means give no such scale, so a variance both arms may hide
-    is rejected there too. A pair with a one-visitor arm is never tested (issue #243), so
-    there is no standard error for the hidden variance to fake and nothing to reject.
-    """
+    """Reject ARPU sums whose centred variance is lost to float64 cancellation."""
     if control.visitors < 2 or treatment.visitors < 2:
         return
     hidden = sum(_hidden_arpu_variance(v) / v.visitors for v in (control, treatment))
@@ -926,11 +811,7 @@ def check_arpu_precision(control: VariantInput, treatment: VariantInput, label: 
 def _ratio_rounding(v: VariantInput) -> tuple[float, float, float]:
     """Rounding error of a ratio arm's centred ``(s_yy, s_xx, s_xy)``.
 
-    Each raw sum of squares is uncertain by about ``sqrt(n)`` ulps for ``n`` values added one at
-    a time (a SQL ``SUM``), the spread of ``n`` independent roundings. The worst case of
-    :func:`_centred_sums`, ``2n`` ulps, would reject exact sums over a billion users. Digits
-    dropped on export are not covered. Row-level arms were centred exactly and added pairwise
-    here, so only a few ulps of their centred sums are uncertain at any ``n``.
+    About ``sqrt(n)`` ulps of each raw sum: the spread of ``n`` independent roundings.
     """
     n = v.visitors
     if v.ratio_centred_sums is not None:
@@ -945,21 +826,15 @@ def _ratio_rounding(v: VariantInput) -> tuple[float, float, float]:
 
 
 def ratio_spread_rounding(v: VariantInput, ratio: float) -> float:
-    """Rounding error of an arm's ``s_yy - 2 * ratio * s_xy + ratio**2 * s_xx``.
-
-    Those terms cancel when the numerator is nearly proportional to the denominator.
-    """
+    """Rounding error of ``s_yy - 2 * ratio * s_xy + ratio**2 * s_xx``, whose terms can cancel."""
     err_y, err_x, err_xy = _ratio_rounding(v)
     return err_y + 2.0 * abs(ratio) * err_xy + ratio * ratio * err_x
 
 
 def _hidden_ratio_variance(v: VariantInput) -> tuple[float, float]:
-    """Delta-method variance a ratio arm's sums may hide or add through float64 rounding.
+    """``(offset, total)`` Delta-method variance a ratio arm's sums may hide or add by rounding.
 
-    Returns ``(offset, total)``. ``total`` is the variance of :func:`ratio_spread_rounding`.
-    ``offset`` is the part from centred sums that are themselves unresolved, where the
-    uncertainty exceeds ``_HIDDEN_SE_FRACTION`` of the sum (of ``sqrt(s_yy * s_xx)`` for the
-    cross product): the cancellation of a large offset.
+    ``offset`` is the part from centred sums that are themselves unresolved.
     """
     n = v.visitors
     if n <= 1:
@@ -984,20 +859,7 @@ def _hidden_ratio_variance(v: VariantInput) -> tuple[float, float]:
 
 
 def check_ratio_precision(control: VariantInput, treatment: VariantInput, label: str) -> None:
-    """Reject ratio arms whose variance is lost to float64 cancellation (issues #402, #515).
-
-    Numerators and denominators far from zero with a small spread (``1e9 + {0, 1}``) leave
-    centred sums far below the rounding error of the raw sums of squares and cross products.
-    Numerators nearly proportional to their denominators leave a Delta-method spread far below
-    the rounding error of its three terms, even from raw rows. Either way the variance came out
-    zero (p = 0 with a zero-width interval) or many times too large. As in
-    :func:`check_arpu_precision`, reject when the variance rounding may hide or add would move
-    the standard error by more than ``_HIDDEN_SE_FRACTION`` of the larger of that standard error
-    and the difference. Exactly proportional arms (every order at one price) pass: at different
-    prices the difference dwarfs the rounding, and at the same price the ratios tie up to
-    rounding. A tie is no evidence of a difference as long as its variance is not understated,
-    which the floor in :func:`ratio_arm_mean_and_var` ensures.
-    """
+    """Reject ratio arms whose variance is lost to float64 cancellation."""
     c_offset, c_total = _hidden_ratio_variance(control)
     t_offset, t_total = _hidden_ratio_variance(treatment)
 
@@ -1051,24 +913,19 @@ def _constant_shift_threshold(
 ) -> float:
     """Largest mean difference a covariate that looks constant could show by chance.
 
-    A centred sum of squares at or below its rounding bound ``ss_tol`` may be exactly 0 or any
-    variance up to that bound (a large offset relative to the spread), so a difference only
-    proves imbalance when it exceeds 10 standard errors of that hidden variance.
+    Ten standard errors of the variance that the rounding bound ``ss_tol`` may hide.
     """
     hidden_se = math.sqrt(ss_tol1 / (n1 * (n1 - 1)) + ss_tol2 / (n2 * (n2 - 1)))
     return max(_mean_rounding_error(n1, mean1, n2, mean2), 10.0 * hidden_se)
 
 
-# A row-level column whose spread is within this many ulps of its mean is constant up to
-# rounding (0.3 beside 0.1 + 0.2).
+# Constant up to rounding (0.3 beside 0.1 + 0.2).
 _ROW_CONSTANT_ULPS = 4
 
-# Smallest supported spread of row-level outcome values about their mean. abwise carries
-# variances, so a spread whose square underflows would read as zero variance (issue #537).
+# abwise carries variances, so a spread whose square underflows would read as zero variance.
 MIN_ROW_SPREAD = 1e-140
 
-# A covariate spreading less than this about its origin is divided by a power of two before
-# its squares and cross products are formed, which would otherwise underflow (issue #537).
+# Below this, squares and cross products underflow, so divide by a power of two first.
 _SMALL_COVARIATE_SPREAD = 2.0**-400
 
 
@@ -1085,11 +942,7 @@ def _check_row_spread(residuals: np.ndarray, what: str) -> None:
 
 
 def _covariate_units(x: np.ndarray, origin: np.ndarray) -> np.ndarray:
-    """Per covariate, a power of two that brings a tiny spread near 1, else 1.
-
-    Dividing by a power of two is exact, so the CUPED adjustment in these units is the one in
-    the caller's units; :func:`_unscale_cuped_diagnostics` restores the slopes and means.
-    """
+    """Per covariate, a power of two that brings a tiny spread near 1, else 1. Dividing is exact."""
     spread = np.max(np.abs(x - origin), axis=0)
     small = (spread > 0.0) & (spread < _SMALL_COVARIATE_SPREAD)
     return np.where(small, np.ldexp(1.0, np.frexp(spread)[1]), 1.0)
@@ -1129,8 +982,7 @@ def _unscale_cuped_diagnostics(diagnostics: dict[str, Any], units: np.ndarray) -
 class _CentredArm(NamedTuple):
     """One arm's centred CUPED moments, from uncentred aggregates or from raw rows.
 
-    Covariate means are also held as offsets from an origin shared by all arms (0 for
-    aggregates), so differences between arms keep full precision on a large constant offset.
+    Covariate means are offsets from an origin shared by all arms, which keeps precision.
     """
 
     name: str
@@ -1146,7 +998,6 @@ class _CentredArm(NamedTuple):
     # Rounding bounds: a centred sum of squares at or below these is not evidence of variance.
     y_tol: float
     x_tol: np.ndarray
-    # Rounding error of ``x_mean`` beyond what summing ``x_offset`` adds.
     x_mean_floor: np.ndarray
 
 
@@ -1161,7 +1012,6 @@ class _PooledArms(NamedTuple):
 
 
 def _pool_arms(arms: Sequence[_CentredArm]) -> _PooledArms:
-    """Within-arm sums of the centred moments, and the pooled covariate mean offset."""
     p = arms[0].x_offset.size
     total_n = 0
     total_x = np.zeros(p, dtype=float)
@@ -1210,10 +1060,7 @@ def _pool_loadings(
 ) -> list[np.ndarray]:
     """Each arm's loading ``a_k = L' theta_k`` on the chance shift of the pooled covariate mean.
 
-    ``L L' = S_x / N``, with ``S_x`` the pooled within-arm covariate covariance, so the shift
-    ``X_bar_pool - mu_X`` moves arm ``k``'s adjusted mean by ``a_k . z`` for a standard normal
-    ``z`` shared by all arms. ``L`` is the square root of the correlation matrix with each
-    covariate's scale put back, so covariates of very different scales keep their precision.
+    ``L L' = S_x / N``, with ``S_x`` the pooled within-arm covariate covariance.
     """
     dof = pooled.n - len(arms)
     if dof <= 0:
@@ -1230,13 +1077,8 @@ def _pool_loadings(
 def _slope_spread_vars(arms: Sequence[_CentredArm], loadings: Sequence[np.ndarray]) -> list[float]:
     """Variance each arm takes on because its slope differs from the control's (Lin 2013).
 
-    With a slope ``theta_k`` per arm and every arm centred on the pooled covariate mean,
-    treatment ``j`` minus control has variance ``v_j / n_j + v_c / n_c + d' S_x d / N``:
-    ``v_k`` is arm ``k``'s residual variance about its own slope, ``d = theta_j - theta_c``,
-    ``S_x`` the pooled within-arm covariate covariance, and the last term, ``|a_j - a_c|^2``
-    in :func:`_pool_loadings`, the chance shift of the pooled mean. Adding
-    ``|a_j - a_c|^2 n_j`` to treatment ``j``'s variance, and nothing to the control's, keeps
-    each comparison's variance the sum of its two arms'.
+    Treatment ``j`` minus control has variance ``v_j / n_j + v_c / n_c + d' S_x d / N`` with
+    ``d = theta_j - theta_c``; the last term goes to ``j``.
     """
     control = next((load for arm, load in zip(arms, loadings, strict=True) if arm.is_control), None)
     if control is None:
@@ -1250,14 +1092,10 @@ def _slope_spread_vars(arms: Sequence[_CentredArm], loadings: Sequence[np.ndarra
 def _control_terms(
     arms: Sequence[_CentredArm], thetas: Sequence[np.ndarray], n_total: int
 ) -> list[tuple[float, float]]:
-    """Per treatment, the pooled covariate mean's part in ``Cov(D, Y_bar_c)`` and in ``D``.
+    """Per treatment, the pooled covariate mean's part in ``Cov(D, Y_bar_c)`` and in ``Var(D)``.
 
-    ``D`` holds ``d' X_bar_pool`` with ``d = theta_t - theta_c``, and ``X_bar_pool`` holds the
-    control's ``(n_c / N) X_bar_c``. So ``Cov(d' X_bar_pool, Y_bar_c) = d' S_xy,c / ((n_c - 1) N)``
-    and that share of ``d' X_bar_pool`` has variance ``n_c d' S_x,c d / ((n_c - 1) N^2)``, both
-    from the control's own centred sums with no model. The pooled ``S_x`` of
-    :func:`_pool_loadings` can differ from the control's enough, with heavy-tailed covariates in
-    small arms, to imply a correlation beyond 1. ``(0, 0)`` for the control.
+    ``d' S_xy,c / ((n_c - 1) N)`` and ``n_c d' S_x,c d / ((n_c - 1) N^2)``, ``d = theta_t -
+    theta_c``.
     """
     control = next(
         ((arm, theta) for arm, theta in zip(arms, thetas, strict=True) if arm.is_control), None
@@ -1278,11 +1116,7 @@ def _control_terms(
 
 
 def _variance_reduction_pct(arms: Sequence[_CentredArm], arm_stats: dict[str, CupedArm]) -> float:
-    """Percentage fall in the variance of the treatment-minus-control differences.
-
-    Adjusted against unadjusted, summed over the treatments (with two arms, the variance of
-    the one difference). Negative when adjusting added variance.
-    """
+    """Percentage fall in the variance of the treatment-minus-control differences."""
     n_treat = sum(not arm.is_control for arm in arms)
     unadjusted = 0.0
     adjusted = 0.0
@@ -1295,20 +1129,13 @@ def _variance_reduction_pct(arms: Sequence[_CentredArm], arm_stats: dict[str, Cu
     return min((1.0 - adjusted / unadjusted) * 100.0, 100.0)
 
 
-# Share of the outcome's within-arm variance that CUPED covariates may remove before they look
-# like the outcome itself or a value measured after assignment (issue #156). Pre-experiment
-# covariates remove about half (Deng, Xu, Kohavi & Walker 2013); at 0.99 the residual standard
-# deviation is a tenth of the outcome's, a correlation of 0.995 for one covariate.
+# Pre-experiment covariates remove about half of the variance (Deng, Xu, Kohavi & Walker 2013);
+# 0.99 is a correlation of 0.995 for one covariate.
 COVARIATE_LEAKAGE_R_SQUARED = 0.99
 
 
 def _covariate_leakage_suspected(residual_ss: float, pooled_s_yy: float) -> bool:
-    """Whether the covariates leave at most 1% of the outcome's within-arm variance.
-
-    ``residual_ss`` sums the arms' adjusted sums of squares on ``n - 1`` degrees of freedom
-    (see :func:`_residual_ss`; out-of-fold when cross-fitted), so slopes fitted on few rows do
-    not count as explained variance. ``pooled_s_yy`` must be above its rounding bound.
-    """
+    """Whether the covariates leave at most 1% of the outcome's within-arm variance."""
     return bool(residual_ss <= (1.0 - COVARIATE_LEAKAGE_R_SQUARED) * pooled_s_yy)
 
 
@@ -1329,7 +1156,6 @@ def _row_arm(
     s_xx: np.ndarray,
     s_xy: np.ndarray,
 ) -> _CentredArm:
-    """A centred arm from moments of raw rows, whose only noise is that of the values."""
     ulps = _ROW_CONSTANT_ULPS * _EPS
     x_mean = origin + x_offset
     x_floor = ulps * np.abs(x_mean)
@@ -1387,8 +1213,8 @@ def row_ratio_centred_sums(
 ) -> tuple[float, float, float]:
     """Centred ``(s_yy, s_xx, s_xy)`` of raw numerators and denominators, exact on an offset.
 
-    Added with ``np.sum``, which is pairwise: a BLAS dot product of a few distinct values (whole
-    items at one price) drifts by thousands of ulps, and by a different amount per thread count.
+    ``np.sum`` is pairwise; a BLAS dot product drifts by thousands of ulps, and by a different
+    amount per thread count.
     """
     _, yc = _centre_values(num)
     _, xc = _centre_values(den)
@@ -1400,7 +1226,6 @@ def row_ratio_centred_sums(
 def _centre_rows(
     name: str, is_control: bool, y: np.ndarray, x: np.ndarray, origin: np.ndarray
 ) -> _CentredArm:
-    """Centre one arm's outcomes ``y`` (n,) and covariates ``x`` (n, p)."""
     y_mean, yc = _centre_values(y)
     x_offset, xc = _centre_columns(x, origin)
     s_xx = xc.T @ xc
@@ -1422,14 +1247,11 @@ def row_level_cuped_moments(
 ) -> tuple[list[float], dict[str, dict[str, Any]]]:
     """Centred CUPED moments of raw rows: ``(covariate_origin, {name: moments})``.
 
-    Each entry of ``arms`` is ``(name, y, x)`` with ``x`` of shape ``(n, p)``. Subtracting
-    ``sum(x) ** 2 / n`` from ``sum(x * x)`` loses the whole spread of a covariate with a large
-    constant offset (a timestamp, a high account balance), so rows are centred directly.
+    ``sum(x * x) - sum(x) ** 2 / n`` loses the spread of a covariate with a large offset.
     """
     with np.errstate(over="ignore", invalid="ignore"):
         x_all = np.vstack([x for _, _, x in arms])
         origin = np.mean(x_all, axis=0)
-        # A tiny covariate unit is divided out first; the moments are then in those units.
         units = _covariate_units(x_all, origin)
         moments: dict[str, dict[str, Any]] = {}
         for name, y, x in arms:
@@ -1453,11 +1275,7 @@ def compute_row_level_cuped(
     *,
     covariate_names: Sequence[str] | None = None,
 ) -> tuple[dict[str, CupedArm], dict[str, Any]]:
-    """CUPED from :func:`row_level_cuped_moments` instead of the uncentred sums in ``variants``.
-
-    The sums are only checked for magnitude: on a large offset their rounding error exceeds the
-    covariate's spread, so they can neither give nor validate the centred moments.
-    """
+    """CUPED from :func:`row_level_cuped_moments` instead of the uncentred sums in ``variants``."""
     origin = np.asarray(covariate_origin, dtype=float)
     p = origin.size
     first = next(iter(arm_moments.values()), {})
@@ -1525,23 +1343,15 @@ def compute_row_level_cuped(
 def compute_cuped_adjustment(
     variants: list[CupedSums],
 ) -> tuple[dict[str, CupedArm], dict[str, Any]]:
-    """Compute CUPED-adjusted arm moments and diagnostics, with a slope per arm.
+    """CUPED-adjusted arm moments and diagnostics, with a slope per arm (Lin 2013).
 
-    Each arm ``k`` is adjusted by its own within-arm slope (Lin 2013):
-        theta_k = S_{xy,k} / S_{xx,k},   Y_adj_k = Y_bar_k - theta_k (X_bar_k - X_bar_pool)
-    so the slopes are invariant to treatment-effect shifts in Y. The adjusted treatment effects
-    equal the treatment coefficients of the interacted OLS fit ``Y ~ arm * (X - X_bar_pool)``,
-    which, unlike one pooled slope (Deng et al. 2013; Freedman 2008), is asymptotically never
-    less precise than the unadjusted difference, whatever the split. See
-    :func:`_slope_spread_vars` for the variance.
+    theta_k = S_{xy,k} / S_{xx,k},   Y_adj_k = Y_bar_k - theta_k (X_bar_k - X_bar_pool)
     """
     arms: list[_CentredArm] = []
     for name, is_ctrl, n, y_sum, y_sum_sq, x_sum, x_sum_sq, xy_sum in variants:
         s_yy, s_xx, s_xy = validate_cuped_aggregates(
             n, y_sum, y_sum_sq, x_sum, x_sum_sq, xy_sum, label=f"Variant {name!r}"
         )
-        # Per-arm summation rounding bounds on the raw sums of squares: a pooled centred sum
-        # below this is rounding noise, not variance (issue #103). Purely relative.
         tol = _rounding_ss_tolerance(n)
         x_bar = np.array([x_sum / n])
         arms.append(
@@ -1565,7 +1375,6 @@ def compute_cuped_adjustment(
 
 
 def _constant_covariate_threshold(control: _CentredArm, treatment: _CentredArm, j: int) -> float:
-    """Largest mean difference in covariate ``j`` that two constant-looking arms may show."""
     return max(
         _constant_shift_threshold(
             control.n,
@@ -1646,7 +1455,6 @@ def _adjust_univariate(
         var_red_pct = 0.0
         leakage = False
 
-    # Pre-experiment covariate balance check (Bonferroni-adjusted across treatments).
     min_balance_p = 1.0
     if control is not None and treatments:
         cn = control.n
@@ -1657,7 +1465,6 @@ def _adjust_univariate(
             t_sxx = float(treatment.s_xx[0, 0])
             se_x_sq = (c_sxx / (cn - 1) / cn) + (t_sxx / (tn - 1) / tn)
             diff_x = float(treatment.x_offset[0]) - float(control.x_offset[0])
-            # Per pair: another, much larger arm must not make these two look constant.
             is_const = (
                 c_sxx <= float(control.x_tol[0]) and t_sxx <= float(treatment.x_tol[0])
             ) or se_x_sq <= 0.0
@@ -1703,13 +1510,9 @@ def chi2_survival(x: float, df: int) -> float:
 
 
 def binomial_two_sided_p(k: int, n: int, p: float) -> float:
-    """Exact two-sided binomial test p-value, ``scipy.stats.binomtest(k, n, p).pvalue``.
+    """Exact two-sided binomial p-value, as ``scipy.stats.binomtest(k, n, p).pvalue``.
 
-    Sums the probability of every count no more likely than ``k`` under ``Binomial(n, p)``,
-    with scipy's ``1 + 1e-7`` relative tolerance for ties. Meant for a small mean ``n * p``:
-    the probabilities are built up from 0 in log space, a step per count, which stays exact for
-    ``n`` far beyond what ``math.lgamma`` can difference and ends where the remaining upper tail
-    is below double precision.
+    Sums every count no more likely than ``k``. For a small mean ``n * p``: one step per count.
     """
     if n == 0 or k * 1.0 == n * p:
         return 1.0
@@ -1736,14 +1539,8 @@ def monte_carlo_chi_square_p(
 ) -> float:
     """Monte Carlo p-value of the Pearson chi-square statistic under ``Multinomial(n, p)``.
 
-    Draws splits from the expected proportions until ``exceedances`` of them have a statistic at
-    least the observed one, or ``max_draws`` were drawn: ``h / l`` after ``l`` draws in the
-    first case, ``(g + 1) / (max_draws + 1)`` with ``g`` exceedances in the second (Besag and
-    Clifford 1991). Over fresh draws either is a valid p-value, ``P(p <= a) <= a`` under the
-    null for every ``a``, and ``1 / (max_draws + 1)`` is its floor. The fixed ``seed`` makes the
-    same counts give the same p-value, but it also reuses one set of draws for every split of
-    the same ``n`` and ``proportions``, so the test's size is ``a`` only up to Monte Carlo error,
-    about ``1 / sqrt(a * max_draws)`` relative, and may sit slightly above ``a``.
+    Stops at ``exceedances`` (``h / l``) or ``max_draws`` (``(g + 1) / (max_draws + 1)``), as in
+    Besag & Clifford (1991).
     """
     n = int(sum(observed))
     if n == 0:
@@ -1772,12 +1569,7 @@ def monte_carlo_chi_square_p(
 
 
 def chi2_contingency_2xk(row_a: Sequence[int], row_b: Sequence[int]) -> tuple[float, float]:
-    """2xK Pearson chi-square test of independence (no Yates correction).
-
-    Matches ``scipy.stats.chi2_contingency([row_a, row_b], correction=False)`` and returns
-    ``(chi2_statistic, p_value)``. Returns ``(0.0, 1.0)`` when fewer than 2 columns exist or
-    either row sums to 0.
-    """
+    """2xK Pearson chi-square test of independence, no Yates correction: ``(chi2, p_value)``."""
     if len(row_a) != len(row_b):
         raise ValueError("Contingency table rows must have equal length.")
     k = len(row_a)
@@ -1857,18 +1649,16 @@ def _betainc(x: float, a: float, b: float) -> float:
     return min(max(1.0 - bt * _betacf(1.0 - x, b, a) / b, 0.0), 1.0)
 
 
-# Above this many denominator degrees of freedom x = df2 / (df2 + z) rounds towards 1 and the
-# incomplete beta degrades (wrong in the first digit by df2 = 1e15). Measured against mpmath for
-# df1 <= 30, the shifted chi-square limit is accurate to 3e-8 from here and to 1e-13 from
-# df2 = 1e10; its error grows with df1.
+# Above this x = df2 / (df2 + z) rounds towards 1 and the incomplete beta degrades. For
+# df1 <= 30 the shifted chi-square limit is accurate to 3e-8 from here.
 _F_LARGE_DF2 = 4e6
 
 
 def f_survival(f_stat: float, df1: int, df2: float) -> float:
     """Upper-tail probability ``P(F_{df1, df2} >= f_stat)``.
 
-    Measured against mpmath for ``df1 <= 30``: relative error below 1e-7 when the probability is
-    under 0.99, and absolute error below 1e-5 closer to 1.
+    For ``df1 <= 30``: relative error below 1e-7 under a probability of 0.99, else absolute error
+    below 1e-5.
     """
     if f_stat <= 0.0:
         return 1.0
@@ -1943,12 +1733,9 @@ def validate_multivariate_cuped_aggregates(
     *,
     label: str = "variant",
 ) -> tuple[float, np.ndarray, np.ndarray]:
-    """Validate multivariate CUPED sufficient statistics and return centered ``(s_yy, s_xx, s_xy)``.
+    """Validate multivariate CUPED sufficient statistics and return centred ``(s_yy, s_xx, s_xy)``.
 
-    Enforces ``n >= 2``, finite numeric inputs within magnitude bounds, exact shapes
-    ``(p,)``, ``(p, p)``, ``(p,)``, symmetry of ``covariate_gram``, non-negative centered
-    sums of squares, pairwise Cauchy-Schwarz bounds, and positive semi-definiteness of the
-    ``(p + 1) x (p + 1)`` centered augmented Gram matrix (up to scale-invariant rounding tolerance).
+    Enforces symmetry, Cauchy-Schwarz and a positive semi-definite augmented Gram matrix.
     """
     if isinstance(n, bool) or not isinstance(n, int) or n < 2:
         raise ValueError(f"{label}: CUPED requires at least 2 visitors, got {n!r}.")
@@ -1984,8 +1771,7 @@ def validate_multivariate_cuped_aggregates(
         for k in range(j + 1, p):
             g_jk = float(gram[j, k])
             g_kj = float(gram[k, j])
-            # Scale by the Cauchy-Schwarz bound sqrt(g_jj * g_kk), not a fixed floor, so the
-            # check means the same thing in any covariate units (#538).
+            # Scale by the Cauchy-Schwarz bound sqrt(g_jj * g_kk), so the check is unit-free.
             pair_scale = math.sqrt(abs(float(gram[j, j]))) * math.sqrt(abs(float(gram[k, k])))
             sym_tol = 1e-9 * max(abs(g_jk), abs(g_kj), pair_scale)
             if abs(g_jk - g_kj) > sym_tol:
@@ -2030,7 +1816,6 @@ def validate_multivariate_cuped_aggregates(
             s_xx[j, j] = 0.0
     s_xy = xy_arr - y_mean * x_arr
 
-    # Pairwise Cauchy-Schwarz checks (identical to single-covariate CUPED when p == 1).
     sqrt_y = math.sqrt(s_yy + tol_y)
     sqrt_y_scale = math.sqrt(y_scale)
     for j in range(p):
@@ -2050,7 +1835,6 @@ def validate_multivariate_cuped_aggregates(
                     "Cauchy-Schwarz bounds for the given covariate sums."
                 )
 
-    # Scale-invariant PSD check on the (p + 1) x (p + 1) centered augmented Gram matrix.
     if p >= 2:
         aug = np.empty((p + 1, p + 1), dtype=float)
         aug[0, 0] = s_yy
@@ -2090,7 +1874,9 @@ def _solve_scaled_ols(
     y_tol: float,
     x_tol: np.ndarray,
 ) -> tuple[np.ndarray, int]:
-    """Scale-invariant pseudoinverse OLS solve ``S_XX theta = S_XY`` via standardized eigendecomposition."""
+    """Scale-invariant pseudoinverse OLS solve ``S_XX theta = S_XY`` via standardized
+    eigendecomposition.
+    """
     p = pooled_s_xy.size
     theta = np.zeros(p, dtype=float)
     basis = _scaled_eigenbasis(pooled_s_xx, x_tol) if pooled_s_yy > y_tol else None
@@ -2106,11 +1892,8 @@ def _solve_scaled_ols(
 def _scaled_eigenbasis(
     s_xx: np.ndarray, x_tol: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
-    """The kept eigenpairs of the standardized active block of ``S_XX``.
-
-    Returns ``(active, inv_d, vectors, values)``: the covariates above their rounding bound,
-    the inverse square roots of their diagonal, and the eigenpairs above ``1e-10`` of the
-    largest. ``None`` when none is kept.
+    """``(active, inv_d, vectors, values)``: eigenpairs of standardized ``S_XX`` above ``1e-10`` of
+    the largest, or None.
     """
     active = np.flatnonzero(np.diag(s_xx) > x_tol)
     if active.size == 0:
@@ -2144,11 +1927,8 @@ def _scaled_pinv(s_xx: np.ndarray, x_tol: np.ndarray) -> np.ndarray:
 
 
 def _krishnamoorthy_yu_df(parts: list[tuple[np.ndarray, int]]) -> float:
-    """Degrees of freedom of Hotelling's T^2 with unequal arm covariances.
-
-    ``parts`` holds each arm's covariance of the mean, whitened by their sum, and its size
-    (Krishnamoorthy & Yu, 2004). Equals ``n1 + n2 - 2`` for equal sizes and covariances, and
-    falls towards the smaller arm's ``n - 1`` as that arm dominates the variance.
+    """Degrees of freedom of Hotelling's T^2 with unequal arm covariances (Krishnamoorthy & Yu
+    2004). ``parts`` holds each arm's covariance of the mean, whitened by their sum, and its size.
     """
     q = parts[0][0].shape[0]
     spread = sum((float(np.trace(a @ a)) + float(np.trace(a)) ** 2) / (n - 1) for a, n in parts)
@@ -2161,7 +1941,7 @@ def _multivariate_balance_diagnostics(
     pooled_s_xx: np.ndarray,
     pooled_dof: int,
 ) -> tuple[float, list[float]]:
-    """Bonferroni-adjusted joint Hotelling T^2 / F balance p-value and per-covariate z-test p-values."""
+    """Bonferroni-adjusted joint Hotelling T^2 p-value and per-covariate z-test p-values."""
     p = pooled_s_xx.shape[0]
     min_joint_p = 1.0
     per_cov_p = [1.0] * p
@@ -2189,7 +1969,6 @@ def _multivariate_balance_diagnostics(
             is_const[j] = const_j
             mean_tol[j] = _constant_covariate_threshold(control, treatment, j)
 
-        # Per-covariate univariate normal z-test (matches single-covariate CUPED identically).
         for j in range(p):
             diff_j = float(d[j])
             if bool(is_const[j]):
@@ -2199,8 +1978,6 @@ def _multivariate_balance_diagnostics(
                 raw_pj = normal_two_sided_p(z)
             per_cov_p[j] = min(per_cov_p[j], min(1.0, raw_pj * n_treat))
 
-        # Joint balance test on non-constant covariates; constant covariates with
-        # |diff| <= mean_tol are excluded, while a real deterministic shift yields p = 0.
         if bool(np.any(is_const & (np.abs(d) > mean_tol))):
             raw_joint = 0.0
         else:
@@ -2208,8 +1985,8 @@ def _multivariate_balance_diagnostics(
             if pos.size == 0:
                 raw_joint = 1.0
             else:
-                # An arm with no more rows than covariates has a singular covariance, which
-                # would leave its own variance out of some directions. Pool all arms instead.
+                # An arm with no more rows than covariates has a singular covariance, so pool all
+                # arms.
                 pooled = pos.size > 1 and min(cn, tn) <= pos.size
                 if pooled:
                     v_mat = pooled_s_xx / pooled_dof * (1.0 / cn + 1.0 / tn)
@@ -2299,14 +2076,10 @@ def compute_multivariate_cuped_adjustment(
     *,
     covariate_names: Sequence[str] | None = None,
 ) -> tuple[dict[str, CupedArm], dict[str, Any]]:
-    """Compute multivariate CUPED-adjusted arm moments and diagnostics, with a slope per arm.
+    """CUPED for a covariate vector: ``S_XX,k theta_k = S_XY,k`` per arm, by pseudoinverse.
 
-    Solves each arm's within-arm OLS problem ``S_XX,k theta_k = S_XY,k`` in standardized
-    coordinates via eigendecomposition/SVD pseudoinverse so collinear or differently scaled
-    covariates are handled cleanly (see :func:`compute_cuped_adjustment` for why per arm). For
-    ``p == 1`` this reproduces :func:`compute_cuped_adjustment` to machine precision. Each
-    arm's residual sum of squares is scaled by ``(n_k - 1) / (n_k - 1 - r_k)`` for the
-    ``r_k`` slopes fitted on it, so adjusted variances remain unbiased.
+    Each arm's residual sum of squares is scaled by ``(n_k - 1) / (n_k - 1 - r_k)`` for the ``r_k``
+    slopes fitted on it.
     """
     if not variants:
         raise ValueError("Multivariate CUPED requires at least 2 variants.")
@@ -2472,18 +2245,10 @@ def _adjust_multivariate(
 
 
 def _cross_fit_residual_ss(oof_ss: float, influence: np.ndarray, loading_ss: float) -> float:
-    """An arm's out-of-fold residual sum of squares, rescaled so that ``ss / (n - 1) / n`` is
-    the variance of its cross-fitted adjusted mean (issue #536).
+    """Out-of-fold residual sum of squares, rescaled so ``ss / (n - 1) / n`` is Var(adjusted mean).
 
-    For fixed covariates the adjusted outcomes are ``B y`` and their mean is ``v' y``, with
-    ``v = influence / n``: each outcome enters its own adjusted value and every slope fitted
-    on it for the other folds. With noise of variance ``sigma^2`` the mean has variance
-    ``sigma^2 |v|^2``, and ``oof_ss``, the centred ``|C B y|^2``, has expectation
-    ``sigma^2 trace(B' C B) = sigma^2 (n + loading_ss - n |v|^2)``, where ``loading_ss`` sums
-    ``z_i' P z_i`` over the out-of-fold rows. Treating the adjusted outcomes as independent
-    takes ``v = 1 / n`` and a trace of ``n - 1``; with few rows per fold and many covariates
-    that misstates the variance in either direction. Without a fitted slope ``B = I`` and
-    ``oof_ss`` is returned as it is.
+    The mean is ``v' y`` with ``v = influence / n``, and ``oof_ss`` has expectation
+    ``sigma^2 (n + loading_ss - n |v|^2)``.
     """
     n = influence.size
     if loading_ss == 0.0:
@@ -2493,7 +2258,6 @@ def _cross_fit_residual_ss(oof_ss: float, influence: np.ndarray, loading_ss: flo
     return oof_ss * n_v_sq * (n - 1) / trace
 
 
-# Overflow shows up as inf or NaN moments, which the engine rejects by name.
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
 def compute_cross_fitted_cuped(
     arms_data: Sequence[tuple[str, bool, np.ndarray, np.ndarray]],
@@ -2502,13 +2266,8 @@ def compute_cross_fitted_cuped(
     seed: int = 7,
     covariate_names: Sequence[str] | None = None,
 ) -> tuple[dict[str, CupedArm], dict[str, Any]]:
-    """Compute K-fold cross-fitted CUPED-adjusted arm moments and diagnostics on row-level data.
-
-    Stratifies fold assignment by arm using ``np.random.default_rng(seed)``, fits each arm's
-    own OLS slope ``theta_k^{(-f)}`` (see :func:`compute_cuped_adjustment`) and the pooled
-    mean ``x_pool^{(-f)}`` strictly on the ``K - 1`` training folds, and evaluates adjusted
-    outcomes out-of-fold. Prevents in-sample variance-reduction optimism; the variance counts
-    each outcome's part in the slopes fitted on it (see :func:`_cross_fit_residual_ss`).
+    """K-fold cross-fitted CUPED: slopes and pooled means from the ``K - 1`` training folds,
+    adjusted outcomes out-of-fold.
     """
     if isinstance(n_folds, bool) or not isinstance(n_folds, int) or n_folds < 2:
         raise ValueError(f"cuped_folds must be an integer >= 2, got {n_folds!r}.")
@@ -2549,7 +2308,6 @@ def compute_cross_fitted_cuped(
     assert p is not None
     names = validate_covariate_names(covariate_names, p)
     n_arms = len(parsed_arms)
-    # Divide a tiny covariate unit out before any squares are formed (issue #537).
     x_stack = np.vstack([x_arr for _, _, _, x_arr in parsed_arms])
     units = _covariate_units(x_stack, np.mean(x_stack, axis=0))
     parsed_arms = [(name, is_ctrl, y, x / units) for name, is_ctrl, y, x in parsed_arms]
@@ -2572,13 +2330,10 @@ def compute_cross_fitted_cuped(
 
     fold_thetas: list[list[np.ndarray]] = []
     fold_ranks: list[int] = []
-    # How much each outcome moves its arm's adjusted mean, times n, and the summed squared
-    # out-of-fold slope loadings (see :func:`_cross_fit_residual_ss`).
     influence_by_arm = {name: np.ones(y_arr.size) for name, _, y_arr, _ in parsed_arms}
     loading_ss_by_arm = dict.fromkeys(fold_ids, 0.0)
 
     for f in range(n_folds):
-        # Centre about the training-fold origin, so large covariate offsets lose no precision.
         x_origin_f = np.mean(
             np.vstack([x_arr[fold_ids[name] != f] for name, _, _, x_arr in parsed_arms]),
             axis=0,
@@ -2613,15 +2368,14 @@ def compute_cross_fitted_cuped(
             g_hat_by_arm[name][val_mask] = g_val
             y_adj_by_arm[name][val_mask] = y_arr[val_mask] - g_val
             if rank_k:
-                # theta_f = P X_c' y over the training rows, so the validation rows' adjustment
-                # sum z' theta_f moves with training outcome j by x_c,j' P z.
+                # theta_f = P X_c' y over the training rows, so the validation rows' adjustment sum
+                # z' theta_f moves with training outcome j by x_c,j' P z.
                 pinv = _scaled_pinv(arm.s_xx, arm.x_tol)
                 train_mask = ~val_mask
                 moved = (x_arr[train_mask] - x_origin_f) @ (pinv @ z_val.sum(axis=0))
                 influence_by_arm[name][train_mask] -= moved - np.mean(moved)
                 loading_ss_by_arm[name] += float(np.sum((z_val @ pinv) * z_val))
 
-    # Full-sample moments for diagnostics and balance test, plus out-of-fold CupedArm summaries.
     x_origin_all = np.mean(np.vstack([x_arr for _, _, _, x_arr in parsed_arms]), axis=0)
     arms = [
         _centre_rows(name, is_ctrl, y_arr, x_arr, x_origin_all)
@@ -2635,9 +2389,8 @@ def compute_cross_fitted_cuped(
     control_terms = _control_terms(arms, thetas, total_n)
     arm_stats: dict[str, CupedArm] = {}
     total_adj_ss = 0.0
-    # Each fold adjusts about its own training means, which shifts every residual in that fold
-    # by the same constant. That shift is cross-fitting noise, not outcome the covariates
-    # missed, so the leakage check sums residuals centred within each validation fold.
+    # Each fold's own training means shift all its residuals by one constant, which is cross-fitting
+    # noise, so the leakage check centres within each validation fold.
     total_within_fold_ss = 0.0
     control: _CentredArm | None = None
     treatments: list[_CentredArm] = []
@@ -2648,7 +2401,6 @@ def compute_cross_fitted_cuped(
         n_k = arm.n
         y_adj = y_adj_by_arm[arm.name]
         g_hat = g_hat_by_arm[arm.name]
-        # Centred like the outcomes, so an unadjusted arm's two sums of squares agree.
         adj_mean, adj_c = _centre_values(y_adj)
         oof_ss = float(adj_c @ adj_c)
         resid_ss = _cross_fit_residual_ss(
@@ -2676,8 +2428,7 @@ def compute_cross_fitted_cuped(
             for f in range(n_folds):
                 _, fold_c = _centre_values(y_adj[fold_ids[arm.name] == f])
                 within_ss += float(fold_c @ fold_c)
-            # Centring each fold spends one degree of freedom per fold; rescale to n - 1
-            # like the pooled outcome sum of squares it is compared with.
+            # Centring each fold spends one degree of freedom per fold; rescale to n - 1.
             total_within_fold_ss += within_ss * (n_k - 1) / (n_k - n_folds)
         else:
             total_within_fold_ss += oof_ss
@@ -2690,7 +2441,6 @@ def compute_cross_fitted_cuped(
     x_pool = x_origin_all + pool_offset
     theta_avg = _control_theta(arms, thetas)
     effective_rank = int(round(float(np.mean(fold_ranks))))
-    # With no usable covariate in any fold the outcomes are unadjusted: exactly no reduction.
     if pooled_s_yy > y_tol and any(fold_ranks):
         oof_r2 = 1.0 - total_adj_ss / pooled_s_yy
         r_squared = min(max(oof_r2, 0.0), 1.0)
@@ -2741,7 +2491,6 @@ def compute_cross_fitted_cuped(
 
 
 CORRECTIONS = ("none", "bonferroni", "holm", "bh", "ebh")
-# Error rate each correction controls at ``alpha``.
 CORRECTION_ERROR_RATES = {
     "none": "none",
     "bonferroni": "fwer",
@@ -2752,14 +2501,9 @@ CORRECTION_ERROR_RATES = {
 
 
 def adjust_p_values(p_values: list[float], correction: str) -> list[float]:
-    """Multiplicity-adjusted p-values, in input order.
+    """Holm (1979), Benjamini-Hochberg (1995) or Bonferroni adjusted p-values, in input order.
 
-    ``holm`` is the Holm (1979) step-down and ``bh`` the Benjamini-Hochberg (1995) step-up,
-    each made monotone in the raw p-value, so a hypothesis is rejected at level ``alpha``
-    exactly when its adjusted p-value is ``<= alpha``. Matches statsmodels ``multipletests``
-    (``holm``, ``fdr_bh``, ``bonferroni``). A NaN p-value stays NaN and still counts towards
-    ``m``, ranked after every real one, so it leaves the others as if it were 1 (where
-    statsmodels' ``fdr_bh`` would turn every result into NaN).
+    A NaN p-value stays NaN and still counts towards ``m``.
     """
     m = len(p_values)
     if correction == "none":
@@ -2770,13 +2514,13 @@ def adjust_p_values(p_values: list[float], correction: str) -> list[float]:
     adjusted = list(p_values)
     if correction == "holm":
         running = 0.0
-        for rank, i in enumerate(order):  # smallest first; multiplier m, m-1, ..., 1
+        for rank, i in enumerate(order):
             running = max(running, min(1.0, (m - rank) * p_values[i]))
             adjusted[i] = running
         return adjusted
     if correction == "bh":
         running = 1.0
-        for rank in range(len(order) - 1, -1, -1):  # largest first; multiplier m/k
+        for rank in range(len(order) - 1, -1, -1):
             i = order[rank]
             # p / (k/m) rather than p * m / k: never rounds below the raw p-value.
             running = min(running, p_values[i] / ((rank + 1) / m))
@@ -2788,13 +2532,10 @@ def adjust_p_values(p_values: list[float], correction: str) -> list[float]:
 
 
 def e_bh_adjusted_p_values(e_values: list[float]) -> list[float]:
-    """e-BH (Wang & Ramdas 2022) adjusted p-values from e-values, in input order.
+    """e-BH (Wang & Ramdas 2022) adjusted p-values: Benjamini-Hochberg on ``min(1, 1/e)``.
 
-    e-BH rejects the k* largest e-values, k* = max{k : e_(k) >= m / (alpha k)}. That is
-    Benjamini-Hochberg applied to ``min(1, 1/e)``, and it controls the FDR at ``alpha`` under
-    any dependence between the e-values. Decide with :func:`e_value_threshold`, which applies
-    the rule to the e-values themselves; these p-values can round to one ulp above ``alpha``
-    at an exact tie.
+    Controls the FDR under any dependence. Decide with :func:`e_value_threshold`, as these can
+    round to one ulp above ``alpha`` at a tie.
     """
     return adjust_p_values([min(1.0, 1.0 / e) if e > 0 else 1.0 for e in e_values], "bh")
 
@@ -2802,18 +2543,8 @@ def e_bh_adjusted_p_values(e_values: list[float]) -> list[float]:
 def e_value_threshold(e_values: list[float], alpha: float, correction: str) -> float:
     """The e-value cut-off ``correction`` applies to these e-values at level ``alpha``.
 
-    Hypothesis ``i`` is rejected exactly when ``e_values[i] >= threshold``. The rule runs on
-    the e-values, never on rounded ``1/e`` p-values, so an exact tie such as ``e = m/alpha``
-    is decided the way the procedure states it. With ``m`` e-values, ranked largest first:
-
-    - ``none``: ``1/alpha``; ``bonferroni``: ``1/(alpha/m)``.
-    - ``holm``: step down while ``e_(k) >= 1/(alpha/(m-k+1))``; with ``r`` rejections the
-      cut-off is ``1/(alpha/max(m-r, 1))``. The first step is Bonferroni's.
-    - ``bh`` and ``ebh``: e-BH (Wang & Ramdas 2022), ``k* = max{k : e_(k) >= 1/(alpha k/m)}``
-      and the cut-off ``1/(alpha max(k*, 1)/m)``.
-
-    Every cut-off is ``1/(alpha * a / b)`` for integers ``a, b``, so ``bonferroni``'s
-    matches the Bonferroni-only releases bit for bit. NaN e-values are never rejected.
+    holm steps down while ``e_(k) >= 1/(alpha/(m-k+1))``; bh and ebh use ``1/(alpha k*/m)`` with
+    ``k* = max{k : e_(k) >= 1/(alpha k/m)}`` (Wang & Ramdas 2022).
     """
     m = max(len(e_values), 1)
     if correction == "none":
@@ -2840,21 +2571,10 @@ def e_value_threshold(e_values: list[float], alpha: float, correction: str) -> f
 def default_sequential_tau(
     metric: str, control_mean: float, treatment_mean: float, se: float = 0.0
 ) -> float:
-    """Default mSPRT mixing scale ``tau``, shared by ``analyze`` and the planners.
+    """Default mSPRT mixing scale: 10% of the average absolute mean of the two arms.
 
-    10% of the average absolute mean of the two arms, for every metric. Averaging rather than
-    taking the larger mean keeps tau from growing with the difference under test: for same-sign
-    means ``max(|c|, |t|) = |average| + |t - c| / 2``, which inflated the type-I error. A control
-    of 0 and one of 1e-6 give nearly the same test (issues #95, #101), so a zero-control
-    error-rate guardrail can still detect a regression.
-
-    ARPU and ratios have a unit (a currency, say), so tau carries it, with no absolute floor:
-    rescaling the data by ``k`` rescales tau by ``k`` and leaves the verdict unchanged (issues
-    #81, #93). Only when both means are 0 does it fall back to 10% of the standard error ``se``.
-    Means so small that 5% of them underflows give a tau of 0, not that fallback (issue #287).
-
-    A conversion rate has no unit, so an absolute floor of 1e-6 is harmless. It only matters
-    when both rates are (nearly) 0, and taking the maximum keeps tau continuous there.
+    The larger mean would grow with the difference under test and inflate the type I error.
+    Conversion rates have a 1e-6 floor; other metrics fall back to ``0.1 * se`` at two 0 means.
     """
     average_scale = 0.05 * (abs(control_mean) + abs(treatment_mean))
     if metric == "conversion_rate":
@@ -2867,41 +2587,23 @@ def default_sequential_tau(
 def default_sequential_tau_is_degenerate(
     metric: str, control_mean: float, treatment_mean: float
 ) -> bool:
-    """Whether ``default_sequential_tau`` fell back to a floor instead of the data's scale.
-
-    True when both means are 0 (an ARPU or ratio tau then comes from the standard error, or is
-    0) or a conversion tau is at its 1e-6 floor. Such a tau says nothing about the effect sizes
-    to expect, so ``--state`` does not fix it for later looks (nor one from sparse conversions;
-    see ``engine._default_tau_is_pinnable``).
-    """
+    """Whether ``default_sequential_tau`` fell back to a floor instead of the data's scale."""
     average_scale = 0.05 * (abs(control_mean) + abs(treatment_mean))
     if metric == "conversion_rate":
         return average_scale <= 1e-6
     return average_scale == 0.0
 
 
-# Share of the per-user standard deviation sqrt(p (1 - p)) below which a conversion
-# guardrail's default tau does not fall. It overtakes 10% of the rate below a ~1% average rate.
 GUARDRAIL_TAU_SD_SHARE = 0.01
 
 
 def default_guardrail_sequential_tau(
     metric: str, control_mean: float, treatment_mean: float, se: float = 0.0
 ) -> float:
-    """Default mSPRT mixing scale ``tau`` for a statistical guardrail (issue #106).
+    """Default mSPRT mixing scale for a statistical guardrail.
 
-    Guardrails at rare rates (errors, crashes) guard against large relative jumps, often from a
-    control of about 0. There 10% of the rate shrinks as ``p`` while the noise shrinks only as
-    ``sqrt(p)``, so detecting a rise from a zero control took about 55 events. For conversion
-    rates tau is therefore at least 1% of the per-user standard deviation at the average rate,
-    ``0.01 * sqrt(p (1 - p))``. That floor only binds below a ~1% average rate, so guardrails
-    at common rates keep ``default_sequential_tau`` exactly.
-
-    Like the 10% default it depends on the data only through the average of the two rates.
-    With equal arm sizes that average carries no information on their difference under the
-    null; with uneven arms it does, a little. It is checked against a tau fixed in advance at
-    the true rate across balanced and uneven splits in ``tests/test_sequential_tau.py``.
-    ARPU and ratio guardrails use ``default_sequential_tau`` unchanged.
+    For conversion rates at least ``0.01 * sqrt(p (1 - p))``, since at rare rates 10% of ``p``
+    shrinks faster than the noise.
     """
     tau = default_sequential_tau(metric, control_mean, treatment_mean, se)
     if metric != "conversion_rate":

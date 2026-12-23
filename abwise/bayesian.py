@@ -40,14 +40,7 @@ _NIG_SINGLE_VISITOR_ALPHA0 = 0.5
 
 
 def _nig_mean_undefined(n: int, alpha0: float, draw: np.ndarray) -> bool:
-    """Whether a Normal-Inverse-Gamma arm-mean posterior has no expected value.
-
-    The marginal posterior of the mean is Student t with ``2 * alpha_n = 2 * alpha0 + n``
-    degrees of freedom, whose mean exists only above 1 degree of freedom. At or below it (the
-    reference prior at ``n = 2``: a Cauchy), every expected loss involving the arm diverges,
-    though averaging finitely many draws still gives a finite number (#549). A point-mass
-    posterior (zero spread, constant draws) has its mean.
-    """
+    """Whether the Student-t posterior of the arm mean has at most 1 degree of freedom, so no mean."""
     return 2.0 * alpha0 + n <= 1.0 and _constant_value(draw) is None
 
 
@@ -56,12 +49,7 @@ def expected_loss_undefined(
     secondary: list[SecondaryMetricResult],
     stratified: StratifiedResult | None,
 ) -> bool:
-    """Whether any Bayesian arm summary in the result reports its expected loss as unavailable.
-
-    An arm without a posterior mean nulls every multi-arm loss beside it, so the arm summaries
-    of the primary metric, each secondary metric, each stratum and the stratified overall
-    cover every null loss.
-    """
+    """Whether any Bayesian arm summary in the result reports its expected loss as unavailable."""
     arm_lists = [bayesian_arms, *(s.bayesian_arms for s in secondary)]
     if stratified is not None:
         arm_lists += [stratified.bayesian_arms, *(s.bayesian_arms for s in stratified.strata)]
@@ -73,7 +61,6 @@ def _finite_or_none(values: np.ndarray) -> list[float | None]:
 
 
 def _constant_value(draws: np.ndarray) -> float | None:
-    """The single value of a point-mass (constant) draw array, else ``None``."""
     if (
         draws.size > 0
         and (draws.size == 1 or draws[0] == draws[1])
@@ -93,8 +80,7 @@ def _rope_probabilities(
 ) -> tuple[float, float, float]:
     """``P(values < low)``, ``P(low <= values <= high)`` and ``P(values > high)``.
 
-    Under ``split_ties``, a value of exactly 0 is a rounding tie between the arms, so its sign
-    is unknown: at a ROPE that starts or ends at 0, half of those draws count outside it (#543).
+    ``split_ties`` counts half the draws at exactly 0 outside a ROPE that starts or ends at 0.
     """
     n = values.size
     n_below = int(np.count_nonzero(np.less(values, low, out=mask)))
@@ -113,19 +99,7 @@ def _snap_zero_variance_ties(
     rates: list[float],
     draws: list[np.ndarray],
 ) -> tuple[list[float], list[np.ndarray]]:
-    """Align zero-variance arms whose means agree within float summation rounding.
-
-    Under the exact reference prior (or zero-variance ratio draws), an arm where every user
-    has the same value produces a constant posterior draw array. Two arms with the same
-    constant value and different sizes (e.g. 1000 x 0.70 vs 999 x 0.70, or equal means
-    rescaled by a non-power-of-two currency factor) can differ by a few ulps, turning a tie
-    into ``probability_beats_control = 1.0``. The tie rule is fixed-horizon's
-    ``_mean_rounding_error``.
-
-    A tied arm's rate is aligned too when it is also within rounding, so the reported lift is
-    exactly 0 inside its ``[0, 0]`` interval rather than a residue A/A checks read as a
-    difference (#399).
-    """
+    """Align zero-variance arms whose means agree within float summation rounding."""
     const_vals = [_constant_value(d) for d in draws]
     const_indices = [i for i, v in enumerate(const_vals) if v is not None]
     if len(const_indices) < 2:
@@ -156,13 +130,7 @@ def _subset_multi_arm_expected_loss(
     *,
     lower_is_better: bool = False,
 ) -> dict[str, float]:
-    """Expected loss E[max_{k in S} theta_k - theta_i] over ``S = {control} | competitors``.
-
-    With ``lower_is_better`` the best arm is the lowest: E[theta_i - min_{k in S} theta_k].
-
-    Uses two reused sample-length buffers (no arms x samples stack), matching
-    ``_summarize_bayesian_draws``.
-    """
+    """Expected loss E[max_{k in S} theta_k - theta_i] over ``S = {control} | competitors``."""
     pick_better = np.minimum if lower_is_better else np.maximum
     names = [control_name, *competitor_names]
     best = arm_draws[names[0]].copy()
@@ -193,20 +161,10 @@ def _summarize_bayesian_draws(
     undefined_mean: list[bool] | None = None,
     lower_is_better: bool = False,
 ) -> tuple[list[ComparisonResult], list[BayesianArmSummary]]:
-    """Pairwise and joint multi-arm Bayesian summaries from posterior draws.
+    """Pairwise and joint multi-arm summaries from posterior draws, control first.
 
-    ``rates`` and ``draws`` hold the control first, then ``treatments``. The arms are never
-    stacked into a (arms x samples) matrix: everything runs arm by arm in three reused
-    sample-length buffers, which the quantiles may then partition in place. Credible
-    intervals are equal-tailed at level ``1 - alpha``.
-
-    ``undefined_mean`` marks, in the same order, arms whose posterior mean has no expected
-    value. An expected loss over such an arm diverges, so it is reported as ``None``: the
-    pairwise loss of each comparison involving it and, since the best of all arms then has no
-    mean either, every multi-arm loss.
-
-    ``lower_is_better`` turns round which arm beats which: the win and best-arm probabilities and
-    the expected losses. Lifts, intervals and ROPE probabilities keep their sign.
+    Intervals are equal-tailed at level ``1 - alpha``. An expected loss over an arm in
+    ``undefined_mean`` diverges, so it is ``None``.
     """
     pick_better, beats = (np.minimum, np.less) if lower_is_better else (np.maximum, np.greater)
     ordered_variants = [control, *treatments]
@@ -215,13 +173,8 @@ def _summarize_bayesian_draws(
         for v, d in zip(ordered_variants, draws, strict=True):
             snapped_draws_out[v.name] = d
     n = draws[0].size
-    # An exact tie between two continuous posteriors is a digit lost to rounding, not an
-    # equality: a tiny Beta prior on an all-converted arm rounds most draws (at prior 1e-7,
-    # every draw) to exactly 1.0. Such ties are split evenly, as exchangeability requires
-    # (#543). Beta posteriors are always continuous, so conversion ties always split, even
-    # when the draws look constant. Otherwise a point-mass arm (zero-variance ARPU or ratio)
-    # makes ties real, so no arm beats an identical point mass and probability_best keeps
-    # the first maximum, as argmax does (for NaN-free draws).
+    # Beta posteriors are continuous, so equal draws are digits lost to rounding: split them evenly.
+    # Ties with a point-mass arm (zero-variance ARPU or ratio) are real, so no arm beats the other.
     split_ties = metric == "conversion_rate" or not any(
         _constant_value(d) is not None for d in draws
     )
@@ -245,7 +198,7 @@ def _summarize_bayesian_draws(
         claimed = np.zeros(n, dtype=bool)
         for i, arm in enumerate(draws):
             np.equal(arm, best, out=mask)
-            np.greater(mask, claimed, out=mask)  # mask and not claimed
+            np.greater(mask, claimed, out=mask)
             prob_best[i] = np.count_nonzero(mask) / float(n)
             np.logical_or(claimed, mask, out=claimed)
         del claimed
@@ -269,11 +222,8 @@ def _summarize_bayesian_draws(
     ]
 
     control_rate, c = rates[0], draws[0]
-    diff, rel_buf = best, buf  # free to reuse as scratch now
-    # Relative lift uses the unadjusted control mean (Deng et al. 2013). Under CUPED,
-    # ``control_denom_draws`` holds draws of the unadjusted control mean ``adj_c + shift +
-    # theta * eps_x``, restoring both the baseline level and Var(Y_bar_c) for the Fieller check
-    # and relative interval. Without CUPED, ``control_denom_draws`` is None so ``c`` is used.
+    diff, rel_buf = best, buf
+    # Relative lift uses the unadjusted control mean (Deng et al. 2013).
     if use_rates_for_relative:
         raw_control = control_rate
         ctrl_zero = control_is_zero if control_is_zero is not None else (raw_control == 0.0)
@@ -285,11 +235,8 @@ def _summarize_bayesian_draws(
     if ctrl_zero:
         relative_defined = False
     else:
-        # Fieller-style: diff / |control| has a meaningful 1 - alpha interval only when the
-        # control's own 1 - alpha interval excludes 0, i.e. under alpha/2 of its draws are on
-        # the wrong side of 0.
-        # Requiring every draw to clear 0 nulled the interval whenever a single draw out of
-        # thousands crossed it, which made the result depend on the seed.
+        # Fieller-style: diff / |control| has a 1 - alpha interval only when the control's own
+        # interval excludes 0, i.e. under alpha/2 of its draws are on the wrong side of 0.
         relative_defined = (
             np.count_nonzero(
                 np.less_equal(denom_draws, 0.0, out=mask)
@@ -363,18 +310,13 @@ def _summarize_bayesian_draws(
 
 
 def _arpu_mean_and_ss(variant: VariantInput) -> tuple[float, float]:
-    """Mean and centered sum of squares for an ARPU arm, using the zero-variance rule."""
     n = variant.visitors
     mean, var = arpu_mean_and_var(variant)
     return mean, var * (n - 1) if n > 1 else 0.0
 
 
 def prior_outweighs_data(priors: BayesianPriors | None, arms: list[VariantInput]) -> bool:
-    """Whether a custom prior counts as more visitors than some arm has.
-
-    An arm's posterior mean gives the prior a weight of ``m / (m + n)`` for pseudo-count ``m``
-    and ``n`` visitors, so past ``n`` the prior sets more of it than the data does.
-    """
+    """Whether a custom prior's pseudo-count exceeds some arm's visitors."""
     if priors is None:
         return False
     if priors.beta is not None:
@@ -428,16 +370,8 @@ def _draw_bayesian_samples(
 ) -> tuple[list[float], list[np.ndarray], np.ndarray | None]:
     """Point estimate and ``inp.samples`` posterior draws of the metric for each arm, in order.
 
-    Under CUPED, also returns posterior draws for the unadjusted control mean denominator
-    (drawn after all arm draws so the seed contract for arm draws is preserved), and the
-    chance shift of the pooled covariate mean is drawn once, after that, and shared by every
-    arm and the denominator, so lifts covary as they do in the data.
-
-    The draws for a given ``random_seed`` are part of the output contract: keep the order and
-    kind of every RNG call.
-
-    ``undefined_mean_out``, when given, receives one flag per arm: whether its posterior mean
-    has no expected value (see ``_nig_mean_undefined``).
+    Under CUPED, one draw of the pooled covariate mean's shift is shared by every arm and the
+    unadjusted control mean, so lifts covary as they do in the data.
     """
     if rng is None:
         rng = np.random.default_rng(inp.random_seed)
@@ -473,13 +407,11 @@ def _draw_bayesian_samples(
 
     ref_alpha0 = custom_nig.alpha0 if custom_nig is not None else _NIG_REF_ALPHA0
     for idx, v in enumerate(arms):
-        # (n, alpha0) of a Normal-Inverse-Gamma arm posterior; None for Beta and Normal draws.
         nig_shape: tuple[int, float] | None = None
         if cuped_arms is not None:
             arm = cuped_arms[v.name]
             nig_shape = (arm.n, ref_alpha0)
             rate = arm.mean
-            # A treatment's share of the pooled covariate mean's shift is drawn jointly below.
             gap = _loading_gap(arm, cuped_arms[arms[0].name])
             ss = max(arm.ss - float(gap @ gap) * arm.n * (arm.n - 1), 0.0)
             if custom_nig is not None:
@@ -562,10 +494,9 @@ def _draw_bayesian_samples(
         theta_x_se = control_arm.theta_x_se
         with_theta = theta_x_se > 0.0 and not _control_mean_is_zero(control, inp.primary_metric)
         if with_theta:
-            # Y_bar_c = adj_c + theta_c * (X_bar_c - X_pool): the residual in adj_c is orthogonal
-            # to X_bar_c under the control's own slope. theta_c * (X_bar_pool - mu_X) is the
-            # shared shift a_c . z drawn below; the rest of theta_c * (X_bar_c - mu_X) is an
-            # independent Normal, so Var(Y_bar_c) and Cov(D_j, Y_bar_c) both hold.
+            # Y_bar_c = adj_c + theta_c * (X_bar_c - X_pool): the residual in adj_c is orthogonal to
+            # X_bar_c under the control's own slope, and theta_c * (X_pool - mu_X) is the shared
+            # shift a_c . z below.
             rest = math.sqrt(max(theta_x_se * theta_x_se - float(loading @ loading), 0.0))
             control_denom_draws = draws[0] + control_shift + rng.normal(0.0, rest, size=size)
         elif control_shift != 0.0:
@@ -598,13 +529,8 @@ def sample_mean_posterior_from_moments(
 ) -> np.ndarray:
     """Normal-Inverse-Gamma posterior mean draws from sample size, mean, and centered SS.
 
-    Defaults to the location- and scale-invariant Jeffreys / reference prior
-    ``p(mu, sigma^2) proportional to 1 / sigma^2`` (``kappa0 = 0``, ``alpha0 = -0.5``,
-    ``beta0 = 0``), which yields the exact Student-t_{n - 1}(mean, s / sqrt(n)) marginal
-    posterior for ``n >= 2`` without shrinking toward any prior origin.
-
-    ``mean``, ``ss``, and ``beta0`` may be arrays that broadcast against ``num_samples`` (e.g.
-    shape ``(sims, 1)`` with ``num_samples=(sims, draws)``) to draw many posteriors at once.
+    The default is the Jeffreys reference prior ``p(mu, sigma^2) proportional to 1 / sigma^2``,
+    which gives ``Student-t_{n - 1}(mean, s / sqrt(n))`` for ``n >= 2``.
     """
     resolved_kappa0 = _NIG_REF_KAPPA0 if kappa0 is None else kappa0
     if resolved_kappa0 < 0.0:
@@ -641,7 +567,7 @@ def sample_mean_posterior_from_moments(
     scale_base = np.sqrt(np.maximum(beta_n / kappa_n, 0.0))
     sd = rng.gamma(shape=alpha_n, scale=1.0, size=num_samples)
     shape = np.broadcast_shapes(np.shape(sd), np.shape(scale_base), np.shape(mu_n))
-    if np.shape(sd) != shape:  # moments wider than num_samples: own a full-size buffer
+    if np.shape(sd) != shape:
         sd = np.broadcast_to(sd, shape).astype(float)
     np.clip(sd, 1e-18, None, out=sd)
     np.sqrt(sd, out=sd)

@@ -1,7 +1,4 @@
-"""Click CLI entry point: the ``abwise`` group, ``analyze``, ``srm``, ``did``, and utility commands.
-
-All file output goes through ``_write_outputs`` here, which replaces files atomically.
-"""
+"""Click CLI entry point: the ``abwise`` group, ``analyze``, ``srm``, ``did``, and utility commands."""
 
 from __future__ import annotations
 
@@ -81,11 +78,7 @@ Examples:
 
 
 def _default_to_one_blas_thread() -> None:
-    """Cap NumPy's BLAS at one thread, unless the user set a count. Call before NumPy loads.
-
-    ``did`` fits many small matrices, where a threaded BLAS spins every core for no speedup
-    (issue #260). BLAS reads these variables when it loads.
-    """
+    """Cap NumPy's BLAS at one thread, unless the user set a count. BLAS reads these when it loads."""
     names = (
         "OMP_NUM_THREADS",
         "OPENBLAS_NUM_THREADS",
@@ -97,12 +90,10 @@ def _default_to_one_blas_thread() -> None:
 
 
 def _utc_now_iso() -> str:
-    """Return the current UTC timestamp formatted as YYYY-MM-DDTHH:MM:SSZ."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _write_text(path: str, content: str) -> None:
-    """Write ``content`` to ``path``, or to stdout when ``path`` is ``'-'``."""
     _write_outputs([(path, content)])
 
 
@@ -112,28 +103,16 @@ def _write_outputs(
     *,
     atomic: Container[str] = (),
 ) -> None:
-    """Write each ``(path, content)`` pair, where ``'-'`` means stdout.
+    """Write each ``(path, content)`` pair, all or none, where ``'-'`` means stdout.
 
-    Regular files are replaced atomically: each is written in full to a temporary file beside
-    its target, and only when all of them are ready are they moved into place. A failed write
-    (a full disk, a bad path) therefore leaves every existing file unchanged. Targets that are
-    not regular files, such as ``/dev/null``, are written in place: renaming over them would
-    replace the device instead of writing to it. Stdout is written once everything is staged
-    and before any file is committed, so a failed or closed stdout leaves every target,
-    including a ``--state`` ledger, unchanged. A path in ``atomic`` is never written in place:
-    if it cannot be replaced atomically, nothing is written.
-
-    ``guard`` is entered once everything is staged and held while stdout and the files are
-    written; if entering it raises, nothing is written. If moving one file into place fails,
-    the files already moved are restored, so the targets change together or not at all.
+    Non-regular targets such as ``/dev/null`` are written in place, unless listed in ``atomic``.
     """
-    staged: list[tuple[str, Path, Path]] = []  # (path as given, temp file, target)
+    staged: list[tuple[str, Path, Path]] = []
     in_place: list[tuple[str, Path, str]] = []
     to_stdout: list[str] = []
     try:
         for path, content in writes:
-            # A lone surrogate (from a JSON "\ud800" escape) is not valid UTF-8: write it as the
-            # same escape the JSON output shows, rather than failing on it.
+            # A lone surrogate (from a JSON "\ud800" escape) is not valid UTF-8.
             content = content.encode("utf-8", "backslashreplace").decode("utf-8")
             if path == "-":
                 to_stdout.append(content)
@@ -165,14 +144,8 @@ def _write_outputs(
 
 
 def _commit(staged: list[tuple[str, Path, Path]]) -> None:
-    """Move each staged temp file onto its target, all or none.
-
-    Each existing target is first hard-linked (or copied) to a backup beside it. If a later
-    replace fails, the targets already replaced are restored from their backups, and those
-    that did not exist before are removed, so no target is left changed.
-    """
     backups: list[Path] = []
-    done: list[tuple[Path, Path | None]] = []  # (replaced target, backup of its old content)
+    done: list[tuple[Path, Path | None]] = []
     try:
         for path, tmp, target in staged:
             with _write_errors(path):
@@ -195,7 +168,6 @@ def _commit(staged: list[tuple[str, Path, Path]]) -> None:
 
 
 def _backup(target: Path) -> Path | None:
-    """Keep ``target``'s current content under a new name beside it, or None if it is absent."""
     if not target.exists():
         return None
     backup = target.with_name(f".{target.name[:_STAGED_NAME_KEPT_CHARS]}.{os.urandom(4).hex()}.bak")
@@ -220,7 +192,6 @@ _REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.4)
 
 
 def _replace(tmp: Path, target: Path) -> None:
-    """``os.replace``, retried on Windows while a brief open handle denies it."""
     for delay in _REPLACE_RETRY_DELAYS if sys.platform == "win32" else ():
         try:
             os.replace(tmp, target)
@@ -231,12 +202,6 @@ def _replace(tmp: Path, target: Path) -> None:
 
 
 def _reject_path_clashes(paths: list[tuple[str, str | None]], *, reads_config: bool) -> None:
-    """Exit 2 when two of the named input/output paths are the same file.
-
-    ``paths`` pairs a flag name with its value; ``None`` and ``'-'`` (stdin/stdout) never clash.
-    With ``reads_config``, ``./pyproject.toml`` joins the list so an output cannot replace it.
-    Existing non-regular files such as ``/dev/null`` may be shared.
-    """
     named = [(flag, path) for flag, path in paths if path and path != "-"]
     if reads_config and Path("pyproject.toml").is_file():
         named.append(("./pyproject.toml", "pyproject.toml"))
@@ -254,14 +219,6 @@ def _reject_path_clashes(paths: list[tuple[str, str | None]], *, reads_config: b
 
 
 def _stage(path: str, target: Path, content: str, *, in_place_ok: bool) -> Path | None:
-    """Write ``content`` to a new temp file beside ``target`` and return it.
-
-    An existing ``target`` the user may not write is refused. Returns None when the directory
-    refuses a temp file but ``target`` exists and ``in_place_ok``, which is then written in
-    place as before. The temp
-    file takes ``target``'s permissions, or the umask default of a plain ``open()`` for a new
-    file.
-    """
     with _write_errors(path):
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -315,7 +272,6 @@ def _discard_failed_stdout() -> None:
 
 
 def _write_stdout(message: str, *, nl: bool = True) -> None:
-    """Write to stdout, turning a closed or unwritable stdout into the CLI's clean error."""
     if sys.stdout is None:
         raise click.ClickException("Could not write stdout: stdout is closed")
     try:
@@ -328,7 +284,6 @@ def _write_stdout(message: str, *, nl: bool = True) -> None:
 
 @contextmanager
 def _write_errors(path: str) -> Iterator[None]:
-    """Turn an OSError while writing ``path`` into the CLI's clean ``Could not write`` error."""
     try:
         yield
     except FileExistsError as exc:
@@ -348,11 +303,6 @@ def _emit_analysis(
     text: bool = False,
     looks_before_cap: list[int] | None = None,
 ) -> None:
-    """Write the JSON (or with ``text`` the report), the report and the new state, all or none.
-
-    The state is written only if its file still holds what ``history`` read, so two runs on
-    one ``--state`` file cannot both succeed while one look is lost.
-    """
     from .reporting import build_markdown_report
 
     if text:
@@ -381,7 +331,6 @@ def _reject_report_on_json_stdout(output_path: str | None, report_path: str | No
 def _reject_text_conflicts(
     text: bool, output_path: str | None, report_path: str | None, validate_only: bool
 ) -> None:
-    """``--text`` puts the report on stdout in place of the JSON, so it takes no other output."""
     if not text:
         return
     if output_path is not None:
@@ -1192,13 +1141,10 @@ def analyze(
 
     stratum_flag = _cli_stratum_flag(stratum_column, columns)
     if method is not None:
-        # --method wins over the input and [tool.abwise], so a flag conflict with it exits 2
-        # before reading the input could fail first.
         check_method_flags(method, f"--method {method}", stratum_flag)
         if non_inferiority_margin is not None:
             from .parsing import non_inferiority_conflict
 
-            # Only flag-given settings, so any conflict found here also holds after the merge.
             conflict = non_inferiority_conflict(
                 method=method,
                 correction=correction or "bonferroni",
@@ -1224,8 +1170,6 @@ def analyze(
         assert state_path is not None
         if state_errors:
             raise state_errors[0]
-        # A new file starts a new ledger, so a mistyped or unmounted directory must not.
-        # A symlink is followed, as the write follows it.
         target = os.path.realpath(state_path) if os.path.islink(state_path) else state_path
         folder = os.path.dirname(target) or "."
         if not os.path.isdir(folder):
@@ -1249,7 +1193,7 @@ def analyze(
             return None, None
         try:
             return load_history(effective_method).winsorize_cap(quantile)
-        except ValueError as exc:  # raised again below, once the options and input are checked
+        except ValueError as exc:
             state_errors.append(exc)
             return None, None
 
@@ -1280,7 +1224,6 @@ def analyze(
     if state_path is not None and input_payload.get("strata"):
         raise click.UsageError("Stratified analysis cannot be combined with --state.")
 
-    # _load_analysis_payload exits 2 unless --method, the JSON or [tool.abwise] gave a method.
     effective_method = str(input_payload["method"])
     if method is not None:
         method_source = f"--method {method}"
@@ -1589,7 +1532,7 @@ def srm(
         arms = [VariantInput(name=str(name), visitors=n) for name, n in named]
         result = evaluate_srm(arms, expected_split=split)
         if isinstance(counts, list):
-            result.variants = None  # the counts carry no names
+            result.variants = None
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     except MemoryError as exc:
