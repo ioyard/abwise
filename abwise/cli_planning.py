@@ -491,6 +491,7 @@ def duration(
     no_config: bool,
 ) -> None:
     """Estimate how long an experiment needs to run."""
+    from . import __version__
     from .connectors import UsageOptionError
     from .group_sequential import group_sequential_duration
     from .planning import (
@@ -826,6 +827,7 @@ def duration(
     plan_json = json.dumps(
         {
             "schema_version": SCHEMA_VERSION,
+            "abwise_version": __version__,
             "method": plan.method,
             "estimated_days": plan.estimated_days,
             "recommended_weeks": plan.recommended_weeks,
@@ -984,6 +986,7 @@ def power(
     no_config: bool,
 ) -> None:
     """Power for a sample size, or the smallest lift it detects."""
+    from . import __version__
     from .planning import _resolve_split
     from .power import power_analysis
 
@@ -1091,6 +1094,7 @@ def power(
     rendered = json.dumps(
         {
             "schema_version": SCHEMA_VERSION,
+            "abwise_version": __version__,
             **asdict(result),
             "config_source": config_source,
             "config_unused": _config_unused(

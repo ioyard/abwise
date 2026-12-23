@@ -14,9 +14,12 @@ def __getattr__(name: str) -> Any:
         from importlib.metadata import PackageNotFoundError, version
 
         try:
-            return version("abwise")
+            found = version("abwise")
         except PackageNotFoundError:  # pragma: no cover - running from an uninstalled checkout
-            return "0.0.0"
+            found = "0.0.0"
+        # Kept, because --aa-resamples asks once per resample and each lookup reads the metadata.
+        globals()[name] = found
+        return found
     if name in ("analyze", "parse_payload"):
         from . import engine
 

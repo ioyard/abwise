@@ -447,11 +447,11 @@ class TestForce:
         out = json.loads(self._forced(tmp_path, _payload(20000), state).stdout)
         assert out["risk_flags"] == [FLAG]
         assert out["recommendation"]["action"] == "ship_treatment"
-        assert _ledger(state)["looks"][1] | {"timestamp": None, "input_hash": None} == {
+        varying = dict.fromkeys(("timestamp", "input_hash", "abwise_version"))
+        assert _ledger(state)["looks"][1] | varying == {
             "look_number": 2,
-            "timestamp": None,
             "look_id": None,
-            "input_hash": None,
+            **varying,
             "visitors": {"control": 20000, "treatment": 20000},
             "recommendation_action": "ship_treatment",
             "forced": False,
