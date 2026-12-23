@@ -45,6 +45,25 @@ abwise analyze examples/conversion_multivariant.csv --method fixed --correction 
 abwise analyze examples/conversion_multivariant.csv --method sequential --correction ebh
 ```
 
+## One-sided level of each verdict
+
+Each interval's level is its `ci_level`. A verdict in one direction reads one end of an interval, or one side of a two-sided test, so its own level is one-sided and differs by feature:
+
+| Verdict | One-sided level | At `alpha` 0.05, one treatment |
+| --- | --- | --- |
+| `significant`, read as a gain or as a loss, under `bonferroni` or `none` | `alpha_per_comparison / 2` | 2.5% |
+| `rope_status`: `above_rope`, `below_rope` or `futile` | `alpha_per_comparison / 2` | 2.5% |
+| `rope_status`: `equivalent` | `alpha_per_comparison / 2` at each end | 2.5% at each end |
+| `non_inferiority.non_inferior` (`--non-inferiority-margin`, primary metric) | `alpha_per_comparison / 2` | 2.5% |
+| Statistical guardrail `outcome`: `regressed` or `non_inferior` | `alpha`, never corrected | 5% |
+| `stratified.regressions`, with `S` strata, under `bonferroni` or `none` | `alpha_per_comparison / (2 * S)` | 1.25% with 2 strata |
+
+- **Other corrections:** `holm`, `bh` and `ebh` can call an arm significant, or a stratum regressed, at a looser level than its interval's, and `secondary_correction: "bh"` can do so for a secondary metric (see [Multiple comparisons](#multiple-comparisons)).
+- **The same data can get two answers:** a primary metric under `--non-inferiority-margin` and a `non_inferiority` guardrail on the same metric and margin can disagree, because the primary is tested at half the guardrail's level.
+- **Equivalence at the conventional 5%:** two one-sided tests at 5% read the 90% interval (Schuirmann 1987; Lakens 2017), so pass `--alpha 0.10` with `--rope`. That also moves the run's other tests to 10%.
+- **Bayesian:** the levels are posterior probabilities, not error rates, with `alpha` in place of `alpha_per_comparison`, except that `stratified.regressions` still divides `alpha` by the number of treatments.
+- **Sparse `fixed` tables:** `significant` follows Fisher's exact test, which does not split `alpha` evenly between the two directions.
+
 ## Statistical guardrails
 
 A statistical guardrail compares each treatment arm with control on its own metric and asks whether the metric moved beyond the margin, `max_relative_change * |control|`, in the bad direction (up for `direction: "decrease"`, down for `"increase"`). Every method tests at the same level: one-sided `alpha` for each arm, with no correction across the guardrail's arms or across guardrails. `alpha` above 0.5 is capped at 0.5, where a fixed-horizon one-sided bound reaches the point estimate.
