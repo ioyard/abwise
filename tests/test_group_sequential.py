@@ -452,6 +452,31 @@ def test_a_test_that_spent_its_alpha_early_gives_the_rope_reading(tmp_path: Path
     assert "report that as inconclusive, not as no effect." in reports[2]
 
 
+def test_a_first_look_near_the_maximum_is_flagged_at_every_look(tmp_path: Path) -> None:
+    def look(name: str, n: int) -> Path:
+        return write_arms(tmp_path / name, {"control": (n, n // 25), "B": (n, n // 25)})
+
+    out = run_look_ok(tmp_path, look("a.json", 4000), "--max-n-total", "10000")
+    assert out["risk_flags"] == ["first_look_near_maximum"]
+    assert validate_json_schema(out, get_schema("analyze-output")) == []
+    out = run_look_ok(tmp_path, look("b.json", 5000))
+    assert out["risk_flags"] == ["first_look_near_maximum"]
+
+    (tmp_path / "below").mkdir()
+    out = run_look_ok(tmp_path / "below", look("c.json", 3999), "--max-n-total", "10000")
+    assert out["risk_flags"] == []
+
+
+def test_new_outcomes_from_the_same_visitors_do_not_ask_for_more_visitors(tmp_path: Path) -> None:
+    week1 = write_arms(tmp_path / "a.json", {"control": (5000, 200), "B": (5000, 210)})
+    week2 = write_arms(tmp_path / "b.json", {"control": (5000, 400), "B": (5000, 430)})
+    run_look_ok(tmp_path, week1, "--max-n-total", "20000")
+    result = run_look(tmp_path, week2)
+    invoke_fails(result, 1, "only their outcomes changed")
+    assert "--method sequential" in result.stderr
+    assert "wait for more visitors" not in result.stderr
+
+
 def test_treatments_share_a_bonferroni_boundary(tmp_path: Path) -> None:
     arms = {"control": (30000, 1200), "B": (30000, 1380), "C": (30000, 1190)}
     out = run_look_ok(tmp_path, write_arms(tmp_path / "a.json", arms), "--max-n-total", "180000")

@@ -53,6 +53,7 @@ ANALYZE_RISK_FLAGS: tuple[str, ...] = (
     "prior_outweighs_data",
     "bayesian_repeated_looks",
     "alpha_spent_before_final_look",
+    "first_look_near_maximum",
     "fixed_horizon_peeking",
     "before_planned_sample",
     "past_planned_sample",
