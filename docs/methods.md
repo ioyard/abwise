@@ -309,6 +309,8 @@ abwise analyze examples/sequential_looks/day2_guardrails.json --method sequentia
 | 1 | `false` | 1.00%, 1.75% | `regressed` | `regressed` | Do not ship |
 | 2 | `true` | 1.21%, 1.46% | `inconclusive` | `regressed` | Do not ship |
 
+Read `look_outcome`, the verdict from that look's data alone, under `analysis_settings.sequential_state.guardrails` in the second run. `outcome` is in `guardrails`.
+
 The primary metric wins at look 2, but the guardrail still blocks it. The data at look 2 alone no longer shows the regression, and without `--state` the second run reports `passed: true`. With `--state`, the regression from look 1 stands: `passed` is `false`, and `reason` says `at look 1, which stands at later looks`.
 
 **Combine the two results** for each treatment, in this order:
@@ -325,11 +327,11 @@ Take the primary verdict from the first run only. `sequential` needs a primary m
 | Test | Error rate over all looks, at `--alpha 0.05` |
 |---|---|
 | Primary metric, `group-sequential` | 0.05 two-sided, divided by the number of treatments under `bonferroni` |
-| Each guardrail, `sequential` | At most 0.05 one-sided per treatment, not corrected across treatments or guardrails |
+| Each guardrail, `sequential` | About 0.05 one-sided per treatment, not corrected across treatments or guardrails |
 | Each secondary metric, `sequential` | At most 0.05 two-sided, divided by the number of treatments under `bonferroni` |
 
 - **The primary metric keeps its `alpha`.** A guardrail can only block a ship decision, so it cannot add false wins.
-- **More guardrails block more good changes.** With `g` guardrails, the chance that at least one falsely blocks a treatment is at most `g * alpha`. See [Statistical guardrails](#statistical-guardrails).
+- **More guardrails block more good changes.** With `g` guardrails, the chance that at least one falsely blocks a treatment can reach about `g * alpha`. See [Statistical guardrails](#statistical-guardrails).
 - **Secondary metrics do not decide.** Their verdicts are not carried between looks. Set `sequential_tau` on each one, as the example does, so its test stays the same at every look.
 - **`sequential` is slower to detect harm** than a group-sequential test of the same guardrail would be. That is the price of a test that is valid at any look.
 
