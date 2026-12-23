@@ -1195,8 +1195,8 @@ def analyze(
             return None, None
         try:
             return load_history(effective_method).winsorize_cap(quantile)
-        except ValueError as exc:
-            raise click.ClickException(str(exc)) from exc
+        except ValueError:  # raised again below, once the options and input are checked
+            return None, None
 
     try:
         input_payload, table_source = _load_analysis_payload(

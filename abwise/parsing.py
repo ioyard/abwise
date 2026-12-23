@@ -1095,6 +1095,8 @@ _INTERPRETATION_SHAPES: dict[str, _Shape] = {
     ),
     "winsorization": _object(
         {
+            "quantile": _number(),
+            "cap_look": _number(),
             "cap_value": _number(),
             "capped_rate": _number(nullable=False),
             "variance_reduction_ratio": _number(nullable=False),

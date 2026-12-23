@@ -836,12 +836,14 @@ class GroupSequentialHistory(LookHistory):
 
     def _earlier(self, treatment: str, field: str) -> list[Any]:
         return [
-            look["comparisons"][treatment][field] for look in self.looks if not _srm_failed(look)
+            look["comparisons"][treatment][field]
+            for look in self.looks
+            if not _srm_failed(look) and not self._had_another_cap(look)
         ]
 
     def _first_crossing(self, treatment: str) -> int | None:
         for look in self.looks:
-            if _srm_failed(look):
+            if _srm_failed(look) or self._had_another_cap(look):
                 continue
             if look["comparisons"][treatment]["repeated_p_value"] <= self.alpha_level:
                 return look["look_number"]
@@ -927,6 +929,7 @@ class GroupSequentialHistory(LookHistory):
         else:
             data = {**self._data, "looks": list(self.looks)}
             self._record_missing_indicators(data, inp)
+        self._record_cap(data, inp, result)
         fields = COUNT_FIELDS.get(inp.primary_metric, ("visitors",))
         intervals = gs["running_intervals"]
         data["looks"].append(

@@ -143,6 +143,7 @@ def test_a_forced_sequential_look_keeps_the_recorded_winsorization(
         "quantile": 0.99,
         "covariates": False,
         "cap": _quantile(w1, 0.99),
+        "cap_look": 1,
     }
     assert state["looks"][-1]["mismatches"] == [
         "winsorization: --winsorize 0.99 in the state file, no --winsorize now"
@@ -224,7 +225,7 @@ def test_a_state_file_without_a_cap_keeps_each_looks_own_cap(
 ) -> None:
     assert _look(tmp_path, looks[0], method, *CAPPED).exit_code == 0
     data = _state(tmp_path)
-    del data["winsorization"]["cap"]
+    del data["winsorization"]["cap"], data["winsorization"]["cap_look"]
     (tmp_path / "w.state.json").write_text(json.dumps(data), encoding="utf-8")
 
     block = _block(_look(tmp_path, looks[1], method, *CAPPED))
@@ -250,3 +251,63 @@ def test_bayesian_looks_keep_their_own_cap(tmp_path: Path, looks: tuple[Path, Pa
     blocks = [_block(_look(tmp_path, data, "bayesian", *CAPPED)) for data in looks]
     assert [b["cap_value"] for b in blocks] == [_quantile(data, 0.99) for data in looks]
     assert [b["cap_look"] for b in blocks] == [None, None]
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("payments", [[], [30.0, 45.5, 60.0, 80.0]], ids=["none", "too-few"])
+def test_a_first_look_with_too_few_payments_leaves_the_cap_to_a_later_look(
+    tmp_path: Path, looks: tuple[Path, Path], method: str, payments: list[float]
+) -> None:
+    # With 4 payers in 400 rows, the 0.99 quantile lies between 0 and the smallest payment.
+    first = [f"{'control' if i % 2 else 'treatment'},{v}" for i, v in enumerate(payments)]
+    first += [f"{'control' if i % 2 else 'treatment'},0" for i in range(400 - len(payments))]
+    files = [tmp_path / f"day{n}.csv" for n in (1, 2, 3)]
+    body = [line.rsplit(",", 1)[0] for line in looks[1].read_text("utf-8").splitlines()[1:]]
+    for path, rows in zip(files, ([], body[:4000], body), strict=True):
+        path.write_text("\n".join(["variant,revenue", *first, *rows]), encoding="utf-8")
+    caps = [_quantile(path, 0.99) for path in files]
+    if payments:
+        assert 0 < caps[0] < min(payments)
+
+    blocks = [_block(_look(tmp_path, files[0], method, *CAPPED))]
+    assert _state(tmp_path)["winsorization"]["cap"] is None
+    assert validate_json_schema(_state(tmp_path), get_schema(f"{method}-state")) == []
+    second = _look(tmp_path, files[1], method, *CAPPED)
+    blocks.append(_block(second))
+    comparison = json.loads(second.stdout)["comparisons"][0]
+    recorded = _state(tmp_path)["looks"][1]["comparisons"]["treatment"]
+    # Look 1 tested another metric, so look 2's running interval is its own.
+    for bound in ("ci_low", "ci_high"):
+        assert recorded[f"running_{bound}"] == comparison[bound] is not None
+    blocks.append(_block(_look(tmp_path, files[2], method, *CAPPED)))
+    replay = _block(_look(tmp_path, files[2], method, *CAPPED))
+
+    assert [(b["cap_value"], b["cap_look"]) for b in blocks] == [
+        (caps[0], None),
+        (caps[1], 2),
+        (caps[1], 2),
+    ]
+    assert replay == blocks[-1]
+
+
+def test_a_flat_price_sets_the_cap_at_look_1(tmp_path: Path) -> None:
+    data = tmp_path / "flat.csv"
+    rows = [f"{arm},{9.99 if i < 20 else 0}" for i in range(200) for arm in ("control", "B")]
+    data.write_text("\n".join(["variant,revenue", *rows]), encoding="utf-8")
+    block = _block(_look(tmp_path, data, "sequential", *CAPPED))
+    assert (block["cap_value"], block["cap_look"]) == (9.99, 1)
+
+
+def test_the_report_says_when_a_reused_cap_covers_far_more_rows_than_asked(
+    tmp_path: Path, looks: tuple[Path, Path]
+) -> None:
+    grown = tmp_path / "grown.csv"
+    header, *rows = [line.split(",") for line in looks[1].read_text("utf-8").splitlines()]
+    rows = [[arm, str(float(rev) * 5), pre] for arm, rev, pre in rows]
+    grown.write_text("\n".join(map(",".join, [header, *rows])), encoding="utf-8")
+    needle = "The cap was set at look 1 and now caps"
+    for data, shown in ((looks[0], False), (looks[1], False), (grown, True)):
+        report = tmp_path / "report.md"
+        result = _look(tmp_path, data, "sequential", *CAPPED, "--report", str(report))
+        assert result.exit_code == 0, result.output
+        assert (needle in report.read_text(encoding="utf-8")) == shown

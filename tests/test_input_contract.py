@@ -499,6 +499,7 @@ _MALFORMED_INTERPRETATION: list[tuple[dict[str, Any], str]] = [
     ({"blank_outcomes": 1}, "input_interpretation.blank_outcomes"),
     ({"blank_outcome_check": {"blank_rates": 1}}, "input_interpretation.blank_outcome_check"),
     ({"winsorization": {"cap_value": [1]}}, "input_interpretation.winsorization.cap_value"),
+    ({"winsorization": {"quantile": "x"}}, "input_interpretation.winsorization.quantile"),
     ({"arpu_tail_diagnostics": {"heavy_tailed": True, "max_cv": "x"}}, "max_cv"),
     ({"cuped": {"enabled": True, "theta": {"a": 1}}}, "input_interpretation.cuped.theta"),
     ({"column_roles": 1}, "input_interpretation.column_roles"),

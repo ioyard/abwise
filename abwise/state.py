@@ -82,8 +82,8 @@ _REQUIRED = (
 _OPTIONAL = ("cuped_settings", "winsorization", "non_inferiority_margin")
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
 _WINSORIZATION_FIELDS = ("quantile", "covariates")
-# Absent in files written before the cap was recorded (issue #501).
-_WINSORIZATION_CAP = "cap"
+# Absent in files written before the cap was recorded (issue #501); null until a look sets it.
+_WINSORIZATION_CAP_FIELDS = ("cap", "cap_look")
 _LOOK_FIELDS = (
     "look_number",
     "timestamp",
@@ -369,19 +369,46 @@ class LookHistory:
         return self.forced or any(look["forced"] for look in self.looks)
 
     def winsorize_cap(self, quantile: float) -> tuple[float | None, int | None]:
-        """The cap ``--winsorize quantile`` uses at this look, and the look whose data set it.
+        """The recorded cap that ``--winsorize quantile`` reuses, and the look that set it.
 
-        The first look sets the cap, ``(None, 1)``, and later looks reuse it, ``(cap, 1)``, so
-        every look tests one metric. ``(None, None)``, a cap from this look's own data, when the
-        file records no cap for this quantile: it was written before caps were recorded, or the
-        look changes ``--winsorize`` (a mismatch, see ``_config_mismatches``).
+        ``(None, None)``, a cap from this look's own data, when the file holds none for this
+        quantile: no look has set one yet (see ``_record_cap``), the file was written before
+        caps were recorded, or the look changes ``--winsorize`` (see ``_config_mismatches``).
         """
-        if self._data is None:
-            return None, 1
-        settings = self._data.get("winsorization") or {}
-        if settings.get("quantile") != quantile or _WINSORIZATION_CAP not in settings:
+        settings = (self._data or {}).get("winsorization") or {}
+        if settings.get("quantile") != quantile:
             return None, None
-        return settings[_WINSORIZATION_CAP], 1
+        return settings.get("cap"), settings.get("cap_look")
+
+    def _had_another_cap(self, look: dict[str, Any]) -> bool:
+        """Whether earlier ``look`` was before the kept cap, and so tested another metric.
+
+        While no cap is kept, every look has its own. False in files that never keep one.
+        """
+        settings = (self._data or {}).get("winsorization") or {}
+        if "cap" not in settings:
+            return False
+        return look["look_number"] < (settings["cap_look"] or self.look_number)
+
+    def _record_cap(self, data: dict[str, Any], inp: AnalysisInput, result: AnalysisResult) -> None:
+        """Keep this look's cap for later looks, in ``data``, if none is kept yet.
+
+        A look whose cap is not fit to keep (``RowWinsorization.cap`` is None) or that was forced
+        leaves it to the next. A file from before caps were recorded has no ``cap`` and gets none.
+        """
+        settings = data.get("winsorization")
+        if self.forced or not settings or settings.get("cap", 0) is not None:
+            return
+        assert inp.winsorization is not None  # else this look is a mismatch, and forced
+        if inp.winsorization.cap is None:
+            return
+        data["winsorization"] = {
+            **settings,
+            "cap": inp.winsorization.cap,
+            "cap_look": self.look_number,
+        }
+        block = result.analysis_settings.input_interpretation["winsorization"]
+        block["cap_look"] = self.look_number
 
     def _recorded_look(self, inp: AnalysisInput) -> dict[str, Any] | None:
         """The latest recorded look with ``inp``'s ``input_hash``, or None."""
@@ -770,8 +797,8 @@ class LookHistory:
         assumptions, so their evidence must not keep a later verdict significant), not failed
         on SRM (broken assignment at an earlier look must not decide a later verdict), and
         with the tau this look uses. Once tau is pinned that is every unforced, SRM-passing
-        look; looks from before a default tau could be pinned (see ``TauPins``) ran another
-        test and are left out.
+        look; looks from before a default tau could be pinned (see ``TauPins``), or before the
+        ``--winsorize`` cap was kept, ran another test and are left out.
         """
         tau = self._taus.used.get(treatment)
         return [
@@ -779,6 +806,7 @@ class LookHistory:
             for look in self.looks
             if not look["forced"]
             and not _srm_failed(look)
+            and not self._had_another_cap(look)
             and treatment in look["comparisons"]
             and look["comparisons"][treatment]["sequential_tau"] == tau
         ]
@@ -948,6 +976,7 @@ class LookHistory:
         )
         data["guardrails"] = self._recorded_guardrails(data.get("guardrails"), inp)
         data.setdefault("non_inferiority_margin", inp.non_inferiority_margin)
+        self._record_cap(data, inp, result)
         fields = COUNT_FIELDS.get(inp.primary_metric, ("visitors",))
         running = seq["running_max_e_values"]
         intervals = seq["running_intervals"]
@@ -1178,7 +1207,8 @@ def _winsorization(inp: AnalysisInput) -> dict[str, Any] | None:
     return {
         "quantile": applied.quantile,
         "covariates": applied.covariates,
-        _WINSORIZATION_CAP: applied.cap,
+        "cap": None,
+        "cap_look": None,
     }
 
 
@@ -1193,21 +1223,32 @@ def _describe_margin(margin: float | None) -> str:
     return "no margin" if margin is None else repr(margin)
 
 
+def _cap_is_valid(cap: Any, look: Any) -> bool:
+    if cap is None or look is None:
+        return cap is look
+    return _is_number(cap) and _is_int(look) and look >= 1
+
+
 def _winsorization_problem(data: dict[str, Any]) -> str | None:
     settings = data.get("winsorization")
     if settings is None:
         return None
     if (
         not isinstance(settings, dict)
-        or set(settings) - {_WINSORIZATION_CAP} != set(_WINSORIZATION_FIELDS)
+        or set(settings)
+        not in (
+            set(_WINSORIZATION_FIELDS),
+            {*_WINSORIZATION_FIELDS, *_WINSORIZATION_CAP_FIELDS},
+        )
         or not _is_number(settings["quantile"])
         or not 0.5 < settings["quantile"] < 1
         or not isinstance(settings["covariates"], bool)
-        or not _is_number(settings.get(_WINSORIZATION_CAP, 0))
+        or not _cap_is_valid(settings.get("cap"), settings.get("cap_look"))
     ):
         return (
             "winsorization must be null or an object with a quantile between 0.5 and 1, "
-            "covariates true or false and, if present, a finite cap."
+            "covariates true or false, optionally with a cap and the cap_look that set it (or "
+            "both null)."
         )
     return None
 

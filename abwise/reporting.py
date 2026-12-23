@@ -1833,13 +1833,23 @@ def build_markdown_report(result: AnalysisResult) -> str:
             lines.append(f"- Blank outcome balance: passed (p={p_text}; rates: {rate_summary})")
     winsor = interp.get("winsorization")
     if isinstance(winsor, dict):
-        source = " (set at look 1)" if winsor.get("cap_look") == 1 else ""
+        cap_look = winsor.get("cap_look")
+        source = "" if cap_look is None else f" (set at look {cap_look})"
         lines.append(
             f"- Winsorization: pooled q=`{winsor.get('quantile')}`, "
             f"cap={_fmt_float(winsor.get('cap_value'), 4)}{source}, "
             f"capped={winsor.get('capped_count')} ({_fmt_pct(float(winsor.get('capped_rate', 0.0)))}), "
             f"variance reduction={_fmt_pct(float(winsor.get('variance_reduction_ratio', 0.0)))}"
         )
+        # Twice the target: rare when look 1 had enough payers, near certain when revenue grows.
+        target = 1.0 - float(winsor.get("quantile") or 0.0)
+        rate = float(winsor.get("capped_rate", 0.0))
+        if cap_look is not None and rate > 2 * target:
+            lines.append(
+                f"- The cap was set at look {cap_look} and now caps {_fmt_pct(rate)} of rows, "
+                f"against the {_fmt_pct(target)} that `--winsorize` asks for, so the lift leaves "
+                "out more of the large orders than planned."
+            )
     tail_diag = interp.get("arpu_tail_diagnostics")
     if isinstance(tail_diag, dict) and tail_diag.get("heavy_tailed"):
         if tail_diag.get("source") == "row_level":

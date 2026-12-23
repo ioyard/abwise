@@ -3920,10 +3920,11 @@ def build_sequential_state_schema() -> dict[str, Any]:
                 "description": (
                     "The first look's --winsorize quantile and whether --winsorize-covariates "
                     "also capped the CUPED covariates; null without --winsorize. A later look "
-                    "that changes it is a mismatch. cap is the outcome cap from the first "
-                    "look's data, which later looks reuse. Absent in files written before "
-                    "abwise recorded it, which are not checked; files without cap get a cap "
-                    "from each look's own data."
+                    "that changes it is a mismatch. cap is the outcome cap that looks after "
+                    "cap_look reuse; both are null until a look has a cap at or above its "
+                    "smallest payment. Absent in files written before abwise recorded it, "
+                    "which are not checked; in a file without cap, each look's cap comes from "
+                    "its own data."
                 ),
                 **_nullable(
                     {
@@ -3935,7 +3936,8 @@ def build_sequential_state_schema() -> dict[str, Any]:
                                 "exclusiveMaximum": 1,
                             },
                             "covariates": {"type": "boolean"},
-                            "cap": {"type": "number"},
+                            "cap": {"type": ["number", "null"]},
+                            "cap_look": {"type": ["integer", "null"], "minimum": 1},
                         },
                         "required": ["quantile", "covariates"],
                         "additionalProperties": False,
