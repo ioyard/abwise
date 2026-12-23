@@ -60,7 +60,10 @@ def test_flags_a_running_interval_that_a_growing_metric_breaks(
             running["ci_low"] <= comp["absolute_lift"] <= running["ci_high"]
         )
         assert (FLAG in out["risk_flags"]) == (empty or excluded)
-        assert (FLAG in report.read_text(encoding="utf-8")) == (empty or excluded)
+        text = report.read_text(encoding="utf-8")
+        assert (FLAG in text) == (empty or excluded)
+        if FLAG in text:
+            assert "interval across looks:" not in text.split("- **Evidence**")[0]
         assert (running["null_reason"] is not None) == empty
         assert validate_json_schema(out, get_schema("analyze-output")) == []
         fired.append(FLAG in out["risk_flags"])

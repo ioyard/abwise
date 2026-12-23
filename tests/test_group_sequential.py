@@ -448,8 +448,9 @@ def test_a_test_that_spent_its_alpha_early_gives_the_rope_reading(tmp_path: Path
     assert f"without crossing a boundary. Report that {reading}." in reports[1]
     assert f"no later look can reject for `t`, but {reading}." in reports[1]
     assert "inconclusive" not in reports[1].lower()
-    # Look 3 has no boundary, so no interval to read.
-    assert "report that as inconclusive, not as no effect." in reports[2]
+    # Look 3 has no boundary, so no interval of its own: it repeats look 2's reading.
+    assert f"without crossing a boundary. Report that {reading} at look 2." in reports[2]
+    assert "inconclusive" not in reports[2].lower()
 
 
 def test_a_first_look_near_the_maximum_is_flagged_at_every_look(tmp_path: Path) -> None:

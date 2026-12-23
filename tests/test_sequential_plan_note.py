@@ -43,8 +43,8 @@ def test_note_says_what_the_sample_size_is():
     assert "by n_per_variant (day 13)" in note
     assert "at least half by n_per_variant_at_50_power (day 8)" in note
     assert "with no effect the test usually never crosses" in note
-    assert "--recommend --relative-rope 0.05" in note
-    assert "estimate of at least 0.05" in note
+    assert "--recommend --relative-rope BOUND" in note
+    assert "Set BOUND below the MDE" in note
 
 
 @pytest.mark.parametrize(
@@ -95,5 +95,5 @@ def test_no_half_power_point_at_or_below_half_power(power):
 def test_absolute_mde_points_to_the_absolute_rope():
     note = _plan(*ZERO_BASELINE)["diagnostics"]["note"]
 
-    assert "--recommend --rope 0.25" in note
+    assert "--recommend --rope BOUND" in note
     assert "--relative-rope" not in note
