@@ -414,7 +414,7 @@ abwise analyze examples/checkout_test.csv --method fixed --planned-n-total 30000
 
 | Visitors across all arms | `risk_flags` | `recommendation` when opted in |
 |---|---|---|
-| Below `N` | `before_planned_sample`, and `fixed_horizon_peeking` under `fixed` | `continue_collecting_data`, never a ship or a `do_not_ship`. Data-quality gates and guardrail failures still come first. |
+| Below `N` | `before_planned_sample`, and `fixed_horizon_peeking` under `fixed` | `continue_collecting_data`, never a ship. Data-quality gates, guardrail failures and a regression in a `must_not_break_strata` stratum still come first, and the last two can return `do_not_ship`. |
 | From `N` to `1.1 * N` | None from the plan (a Bayesian `--state` file still counts held early looks towards `bayesian_repeated_looks`) | Decided as without the option |
 | Above `1.1 * N` | `past_planned_sample` | Decided as without the option |
 
