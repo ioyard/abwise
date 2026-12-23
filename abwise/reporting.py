@@ -1342,6 +1342,8 @@ def _guardrail_lines(guardrails: list[GuardrailResult], method: str) -> list[str
                 entry.append(f"  - p-value: {_fmt_float(comp.p_value, 6)}")
             if comp.sequential_tau is not None:
                 entry.append(f"  - mSPRT tau: {_fmt_tau(comp.sequential_tau)}")
+        if g.diagnostics:
+            entry.append(f"  - diagnostics: {', '.join(f'`{d}`' for d in g.diagnostics)}")
         entry.append(f"  - reason: {g.reason}")
         lines.extend(entry)
     return lines
@@ -1931,6 +1933,8 @@ def build_markdown_report(result: AnalysisResult) -> str:
             )
         for sec in result.secondary_metrics:
             lines.extend(["", f"### {sec.name} (`{sec.metric}`)"])
+            if sec.diagnostics:
+                lines.append(f"- Diagnostics: {', '.join(f'`{d}`' for d in sec.diagnostics)}")
             for comp in sec.comparisons:
                 lines.extend(_comparison_lines(comp, result.method))
 

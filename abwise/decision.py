@@ -59,9 +59,11 @@ from .parsing import (
 )
 from .stats import (
     CupedArm,
+    aggregated_arpu_tail_diagnostics,
     arpu_mean_and_var,
     default_guardrail_sequential_tau,
     default_sequential_tau,
+    has_few_clusters,
     interval_level,
     quantile_and_variance,
 )
@@ -437,6 +439,59 @@ def _agresti_caffo(v: VariantInput) -> tuple[float, float]:
     positive variance."""
     rate = (v.conversions + 1) / (v.visitors + 2)
     return rate, rate * (1.0 - rate) / (v.visitors + 2)
+
+
+def arpu_tail_diagnostics(variants: list[VariantInput]) -> dict[str, Any]:
+    """The aggregated heavy-tail check of these ARPU arms."""
+    return aggregated_arpu_tail_diagnostics(
+        [
+            (
+                v.name,
+                v.visitors,
+                float(v.revenue_sum or 0.0),
+                float(v.revenue_sum_squares or 0.0),
+            )
+            for v in variants
+        ]
+    )
+
+
+def metric_diagnostics(
+    method: str,
+    metric: str,
+    control: VariantInput,
+    treatments: list[VariantInput],
+    *,
+    heavy_tailed: bool,
+    cuped: bool = False,
+) -> list[str]:
+    """What weakens a result on this metric's data: the primary's ``risk_flags``, and the
+    ``diagnostics`` of a secondary metric or a statistical guardrail."""
+    arms = [control, *treatments]
+    flags: list[str] = []
+    if heavy_tailed:
+        flags.append("heavy_tailed_revenue")
+    if (
+        method != "bayesian"
+        and metric == "conversion_rate"
+        and not cuped
+        and any(_is_sparse_table(control, t) for t in treatments)
+    ):
+        flags.append("sparse_conversions")
+    if metric == "arpu" and not cuped and any(v.visitors < 2 for v in arms):
+        flags.append("insufficient_arpu_variance")
+    if metric == "ratio" and has_few_clusters(arms):
+        flags.append("few_clusters")
+    return flags
+
+
+def _submetric_diagnostics(
+    method: str, metric: str, control: VariantInput, treatments: list[VariantInput]
+) -> list[str]:
+    heavy_tailed = (
+        metric == "arpu" and arpu_tail_diagnostics([control, *treatments])["heavy_tailed"]
+    )
+    return metric_diagnostics(method, metric, control, treatments, heavy_tailed=heavy_tailed)
 
 
 Moments = tuple[float, float]
@@ -870,6 +925,8 @@ def _evaluate_statistical_guardrail(
                 regressed, safe = regressed_look is not None, safe_look is not None
             verdicts.append((comp, regressed, safe, reason))
 
+    # Read over all arms: one that shows the metric can be negative rules a heavy tail out.
+    metric_flags = _submetric_diagnostics(inp.method, item.metric, control, treatments)
     return [
         GuardrailResult(
             name=item.name,
@@ -885,8 +942,13 @@ def _evaluate_statistical_guardrail(
             comparison=comp,
             test=test,
             outcome="regressed" if regressed else "non_inferior" if safe else "inconclusive",
+            diagnostics=[
+                flag
+                for flag in _submetric_diagnostics(inp.method, item.metric, control, [treatment])
+                if flag in metric_flags
+            ],
         )
-        for comp, regressed, safe, reason in verdicts
+        for (comp, regressed, safe, reason), treatment in zip(verdicts, treatments, strict=True)
     ]
 
 
@@ -971,7 +1033,10 @@ def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult
             quantile=sec.quantile,
         )
         comparisons, bayesian_arms = _run_metric_comparisons(sub_inp, control, treatments)
-        results.append(SecondaryMetricResult(sec.name, sec.metric, comparisons, bayesian_arms))
+        diagnostics = _submetric_diagnostics(inp.method, sec.metric, control, treatments)
+        results.append(
+            SecondaryMetricResult(sec.name, sec.metric, comparisons, bayesian_arms, diagnostics)
+        )
     if inp.secondary_correction == "bh":
         # One family across every (secondary metric, treatment) pair: Benjamini-Hochberg on
         # the raw p-values, or e-BH on the mSPRT e-values for sequential (the same procedure

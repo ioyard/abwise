@@ -69,6 +69,22 @@ ANALYZE_RISK_FLAGS: tuple[str, ...] = (
 )
 _RISK_FLAGS = {"type": "array", "items": {"type": "string", "enum": list(ANALYZE_RISK_FLAGS)}}
 
+# Every value of a comparison row's ``test``; tests/test_comparison_test.py keeps docs/methods.md in step.
+COMPARISON_TESTS: tuple[str, ...] = (
+    "pooled_z",
+    "fisher_exact",
+    "welch_t",
+    "delta_z",
+    "quantile_z",
+    "msprt",
+    "group_sequential_z",
+    "stratified_pooled_z",
+    "stratified_fisher_exact",
+    "stratified_welch_t",
+    "stratified_delta_z",
+    "stratified_msprt",
+)
+
 
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
     """Return a JSON Schema accepting either ``schema`` or ``null``."""
@@ -1003,6 +1019,25 @@ def _ci_level_schema(description: str) -> dict[str, Any]:
     }
 
 
+def _diagnostics_schema(description: str) -> dict[str, Any]:
+    return {
+        "type": "array",
+        "items": {
+            "type": "string",
+            "enum": [
+                "heavy_tailed_revenue",
+                "sparse_conversions",
+                "insufficient_arpu_variance",
+                "few_clusters",
+            ],
+        },
+        "description": (
+            f"{description}, by the rules that raise the same names in risk_flags for the primary "
+            "metric. They are not copied to risk_flags and change no verdict."
+        ),
+    }
+
+
 def _comparison_result_schema() -> dict[str, Any]:
     return {
         "type": "object",
@@ -1018,6 +1053,17 @@ def _comparison_result_schema() -> dict[str, Any]:
                 "description": (
                     "absolute_lift / |control_rate| (using the unadjusted control mean under "
                     "CUPED); null when the control mean is 0 or within summation rounding of 0."
+                ),
+            },
+            "test": {
+                "type": ["string", "null"],
+                "enum": [*COMPARISON_TESTS, None],
+                "description": (
+                    "The two-sided test of no difference behind p_value, raw_p_value and "
+                    "significant; stratified.overall rows use the stratified_ names. CUPED runs "
+                    "the same test on the adjusted means. A guardrail's margin is tested "
+                    "separately: see its own test and reason. Null exactly when p_value is null, "
+                    "so always for Bayesian."
                 ),
             },
             "p_value": {"type": ["number", "null"]},
@@ -1214,6 +1260,7 @@ def _comparison_result_schema() -> dict[str, Any]:
             "treatment_rate",
             "absolute_lift",
             "relative_lift",
+            "test",
             "p_value",
             "raw_p_value",
             "test_statistic",
@@ -2339,6 +2386,12 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "null for threshold guardrails."
                         ),
                     },
+                    "diagnostics": _nullable(
+                        _diagnostics_schema(
+                            "What weakens this variant's comparison with the control; null for "
+                            "threshold guardrails"
+                        )
+                    ),
                 },
                 "required": [
                     "name",
@@ -2354,6 +2407,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "comparison",
                     "test",
                     "outcome",
+                    "diagnostics",
                 ],
                 "additionalProperties": False,
             },
@@ -2375,8 +2429,11 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "items": {"$ref": "#/$defs/BayesianArmSummary"},
                         }
                     ),
+                    "diagnostics": _diagnostics_schema(
+                        "What weakens this metric's comparisons, read over every arm"
+                    ),
                 },
-                "required": ["name", "metric", "comparisons", "bayesian_arms"],
+                "required": ["name", "metric", "comparisons", "bayesian_arms", "diagnostics"],
                 "additionalProperties": False,
             },
             "SrmResult": _srm_result_schema(),

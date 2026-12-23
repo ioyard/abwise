@@ -47,6 +47,31 @@ abwise analyze examples/conversion_multivariant.csv --method fixed --correction 
 abwise analyze examples/conversion_multivariant.csv --method sequential --correction ebh
 ```
 
+## Which test produced each p-value
+
+Every comparison row names the test behind its `p_value`, `raw_p_value` and `significant` in `test`. Each is a two-sided test of no difference.
+
+| `test` | Rows | Procedure | Same p-value elsewhere |
+|---|---|---|---|
+| `pooled_z` | `fixed` `conversion_rate` | Two-proportion z-test with the pooled variance | `statsmodels` `proportions_ztest` |
+| `fisher_exact` | `fixed` `conversion_rate` with an expected cell below 5 | Fisher's exact test | `scipy.stats.fisher_exact` |
+| `welch_t` | `fixed` `arpu`, and `fixed` with CUPED | Welch's t-test, on the adjusted means and variances under CUPED | `scipy.stats.ttest_ind_from_stats(equal_var=False)` |
+| `delta_z` | `fixed` `ratio`, including cluster-randomized tests | z-test with the delta-method variance | `scipy.stats.norm.sf` on the lift over its standard error |
+| `quantile_z` | `fixed` `quantile` | z-test with the order-statistic variance | `scipy.stats.norm.sf` on the lift over its standard error |
+| `msprt` | `sequential`, every metric, with or without CUPED | Mixture sequential probability ratio test; the p-value is `min(1, 1/e_value)` | Closed form (Johari et al. 2017) |
+| `group_sequential_z` | `group-sequential`, every metric, with or without CUPED | z-test against the alpha-spending boundary; the p-value is the smallest repeated p-value so far | Multivariate normal integral |
+| `stratified_pooled_z` | `stratified.overall`, `fixed` `conversion_rate` | z-test of the stratum-weighted lift, with each stratum's variance pooled as in the Cochran–Mantel–Haenszel test | `scipy.stats.norm.sf` on the weighted lift over its standard error |
+| `stratified_fisher_exact` | `stratified.overall`, `fixed` `conversion_rate` on sparse strata | Exact Cochran–Mantel–Haenszel test, which is Fisher's exact test with one stratum | Convolved `scipy.stats.hypergeom` |
+| `stratified_welch_t` | `stratified.overall`, `fixed` `arpu` | t-test of the stratum-weighted lift, with Welch–Satterthwaite degrees of freedom over every stratum's arms | `scipy.stats.t.sf` |
+| `stratified_delta_z` | `stratified.overall`, `fixed` `ratio` | z-test of the combined ratio estimator, with its delta-method variance | `scipy.stats.norm.sf` |
+| `stratified_msprt` | `stratified.overall`, `sequential` | The mSPRT on the stratum-weighted lift and its standard error | Closed form |
+
+- **`null`:** `test` is `null` exactly when `p_value` is. Every Bayesian row is `null`, because a posterior has no test, and so is a row that was not tested (`null_reason` says why).
+- **Zero variance in both arms:** the difference is known exactly, so the p-value is 0 or 1 by rule, and `test` names the test that would otherwise have run.
+- **Per-stratum rows** use the unstratified names, since each is an ordinary comparison within its stratum.
+- **Margins:** no name describes a test against a margin. `comparisons[].non_inferiority` reads the relative interval. A guardrail's own `test` (`harm` or `non_inferiority`) is the question that set `passed`, its `reason` shows the number that decided it, and `comparison.test` names only the test behind `comparison.p_value`. A sparse `fixed` guardrail is decided on the one-sided Fisher p-value, not on the two-sided one in `comparison`.
+- **Stratified contrasts** have no `test`, because the method and the metric settle it: under `fixed` a z-test with unpooled variances for `conversion_rate` and `ratio`, or a t-test with Welch–Satterthwaite degrees of freedom for `arpu`, and the mSPRT under `sequential`.
+
 ## One-sided level of each verdict
 
 Each interval's level is its `ci_level`. A verdict in one direction reads one end of an interval, or one side of a two-sided test, so its own level is one-sided and differs by feature:

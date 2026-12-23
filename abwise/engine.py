@@ -24,17 +24,19 @@ from .bayesian_looks import BayesianLookHistory
 from .comparison import attach_non_inferiority, attach_rope_status
 from .decision import (
     _run_metric_comparisons,
+    arpu_tail_diagnostics,
     effective_expected_loss_threshold,
     evaluate_aa_check,
     evaluate_guardrails,
     evaluate_secondary_metrics,
     expected_loss_cutoff,
     guardrail_is_inconclusive,
+    metric_diagnostics,
     planned_sample_flag,
     recommend,
 )
 from .frequentist import _apply_correction as _apply_correction
-from .frequentist import _decide_on_e_values, _is_sparse_table, evaluate_srm, interval_alpha
+from .frequentist import _decide_on_e_values, evaluate_srm, interval_alpha
 from .frequentist import adjusted_difference_se as adjusted_difference_se
 from .frequentist import always_valid_ci_margin as always_valid_ci_margin
 from .frequentist import fisher_exact_p_value as fisher_exact_p_value
@@ -84,11 +86,9 @@ from .stats import (
     CupedArm,
     CupedSums,
     MultiCupedSums,
-    aggregated_arpu_tail_diagnostics,
     compute_cuped_adjustment,
     compute_multivariate_cuped_adjustment,
     compute_row_level_cuped,
-    has_few_clusters,
     interval_level,
     validate_covariate_names,
 )
@@ -297,17 +297,7 @@ def _resolve_arpu_tail_diagnostics(
     tail_diag = input_interpretation.get("arpu_tail_diagnostics")
     if isinstance(tail_diag, dict):
         return tail_diag
-    return aggregated_arpu_tail_diagnostics(
-        [
-            (
-                v.name,
-                v.visitors,
-                float(v.revenue_sum or 0.0),
-                float(v.revenue_sum_squares or 0.0),
-            )
-            for v in inp.variants
-        ]
-    )
+    return arpu_tail_diagnostics(inp.variants)
 
 
 def validate_analysis_input(
@@ -348,23 +338,14 @@ def _collect_data_risk_flags(
         flags.append("covariate_imbalance")
     if cuped_diag is not None and cuped_diag.get("covariate_leakage_suspected"):
         flags.append("covariate_leakage_suspected")
-    if tail_diag is not None and tail_diag.get("heavy_tailed"):
-        flags.append("heavy_tailed_revenue")
-    if (
-        inp.method in {"fixed", "sequential", "group-sequential"}
-        and inp.primary_metric == "conversion_rate"
-        and cuped_diag is None
-        and any(_is_sparse_table(control, t) for t in treatments)
-    ):
-        flags.append("sparse_conversions")
-    if (
-        inp.primary_metric == "arpu"
-        and cuped_diag is None
-        and any(v.visitors < 2 for v in (control, *treatments))
-    ):
-        flags.append("insufficient_arpu_variance")
-    if inp.primary_metric == "ratio" and has_few_clusters(inp.variants):
-        flags.append("few_clusters")
+    flags += metric_diagnostics(
+        inp.method,
+        inp.primary_metric,
+        control,
+        treatments,
+        heavy_tailed=tail_diag is not None and bool(tail_diag.get("heavy_tailed")),
+        cuped=cuped_diag is not None,
+    )
     if prior_outweighs_data(inp.priors, inp.variants):
         flags.append("prior_outweighs_data")
     planned_flag = planned_sample_flag(inp)

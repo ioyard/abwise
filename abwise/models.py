@@ -326,6 +326,9 @@ class ComparisonResult:
     absolute_lift: float
     # None when the control is 0: a change relative to 0 is undefined.
     relative_lift: float | None
+    # The test behind p_value, such as "pooled_z" (named in schemas.COMPARISON_TESTS); None
+    # exactly when p_value is, so always for Bayesian.
+    test: str | None = None
     p_value: float | None = None
     raw_p_value: float | None = None
     test_statistic: float | None = None
@@ -388,6 +391,8 @@ class GuardrailResult:
     # "regressed", "non_inferior" or "inconclusive" (issue #172).
     test: str | None = None
     outcome: str | None = None
+    # Statistical guardrails only: decision.metric_diagnostics of this variant and the control.
+    diagnostics: list[str] | None = None
 
 
 @dataclass
@@ -396,6 +401,8 @@ class SecondaryMetricResult:
     metric: str
     comparisons: list[ComparisonResult]
     bayesian_arms: list[BayesianArmSummary] | None = None
+    # decision.metric_diagnostics over every arm.
+    diagnostics: list[str] = field(default_factory=list)
 
 
 @dataclass
