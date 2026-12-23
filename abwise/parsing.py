@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import numbers
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import MISSING, asdict, fields, is_dataclass, replace
 from typing import Any, TypeGuard, cast
 
@@ -20,6 +20,7 @@ from .models import (
     BAYESIAN_POLICY_KEYS,
     DEFAULT_MAX_EXPECTED_LOSS,
     DEFAULT_MAX_RELATIVE_EXPECTED_LOSS,
+    DIRECTIONS,
     GUARDRAIL_TESTS,
     AnalysisInput,
     BayesianPriors,
@@ -415,6 +416,7 @@ _ALLOWED_PAYLOAD_KEYS = frozenset(
         "experiment_name",
         "method",
         "primary_metric",
+        "primary_direction",
         "alpha",
         "correction",
         "sequential_tau",
@@ -1364,6 +1366,9 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         method=method,
         variants=variants,
         primary_metric=primary_metric,
+        primary_direction=(
+            "increase" if payload.get("primary_direction") is None else payload["primary_direction"]
+        ),
         alpha=0.05 if payload.get("alpha") is None else payload["alpha"],
         sequential_tau=payload.get("sequential_tau"),
         quantile=payload.get("quantile"),
@@ -1742,6 +1747,51 @@ def _validate_non_inferiority(inp: AnalysisInput) -> None:
         raise ValueError(conflict)
 
 
+def primary_direction_conflict(settings: Mapping[str, Any], *, cli: bool) -> str | None:
+    """Why ``primary_direction`` 'decrease' cannot run with these settings, or None when it can.
+
+    ``settings`` maps input fields to their values. The ROPE and the margin still put the
+    meaningful change above 0 and the tolerated one below it, and a quantile has no
+    recommendation to turn round.
+    """
+
+    def named(field: str) -> str:
+        return "--" + field.replace("_", "-") if cli else field
+
+    if settings.get("primary_direction") != "decrease":
+        return None
+    decrease = f"{named('primary_direction')} decrease"
+    if settings.get("primary_metric") == "quantile":
+        return (
+            f"{decrease} does not apply to primary_metric 'quantile', which has no recommendation "
+            "to turn round. Read the sign of its lift, or use a statistical quantile guardrail "
+            "with direction 'decrease'."
+        )
+    given = [
+        named(field)
+        for field in ("rope", "relative_rope", "non_inferiority_margin")
+        if settings.get(field) is not None
+    ]
+    if not given:
+        return None
+    return (
+        f"{decrease} cannot be combined with {', '.join(given)} yet: "
+        f"{'it reads' if len(given) == 1 else 'they read'} a higher metric as better. Leave "
+        f"{'it' if len(given) == 1 else 'them'} out and compare the interval with your limit "
+        "yourself."
+    )
+
+
+def _validate_primary_direction(inp: AnalysisInput) -> None:
+    if inp.primary_direction not in DIRECTIONS:
+        raise ValueError(
+            f"primary_direction must be 'increase' or 'decrease', got {inp.primary_direction!r}."
+        )
+    conflict = primary_direction_conflict(vars(inp), cli=False)
+    if conflict is not None:
+        raise ValueError(conflict)
+
+
 def _validate_planned_n_total(inp: AnalysisInput) -> None:
     planned = inp.planned_n_total
     if planned is None:
@@ -1967,6 +2017,7 @@ def validate_input(inp: AnalysisInput) -> None:
         _validate_group_sequential_scope(inp)
     if inp.primary_metric not in SUPPORTED_METRICS:
         raise ValueError(f"primary_metric must be {_METRICS_TEXT}.")
+    _validate_primary_direction(inp)
     _validate_priors(inp)
     _validate_rope(inp)
     _validate_non_inferiority(inp)
@@ -2149,6 +2200,9 @@ def compute_input_hash(inp: AnalysisInput) -> str:
     if inp.secondary_correction not in (None, "per_metric"):
         # Only the opt-in enters the hash, so per-metric runs keep the hashes they had.
         canonical_payload["secondary_correction"] = inp.secondary_correction
+    if inp.lower_is_better:
+        # Only "decrease" enters the hash, so existing inputs keep the hashes they had.
+        canonical_payload["primary_direction"] = inp.primary_direction
     if inp.relative_rope is not None:
         canonical_payload["relative_rope"] = [float(v) for v in inp.relative_rope]
     if inp.quantile is not None:

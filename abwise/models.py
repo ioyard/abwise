@@ -54,6 +54,7 @@ class GuardrailInput:
     quantile: float | None = None
 
 
+DIRECTIONS = ("increase", "decrease")  # of the primary metric
 GUARDRAIL_TESTS = ("harm", "non_inferiority")
 # Starts the part of a recommendation's rationale that says an inconclusive non-inferiority
 # guardrail held the ship decision (issue #172); the report looks for it.
@@ -210,6 +211,8 @@ class AnalysisInput:
     method: str
     variants: list[VariantInput]
     primary_metric: str = "conversion_rate"
+    # "decrease" when a lower primary metric is better (issue #618); never inferred.
+    primary_direction: str = "increase"
     alpha: float = 0.05
     sequential_tau: float | None = None
     # Quantile level in (0, 1) when primary_metric is 'quantile'.
@@ -238,6 +241,10 @@ class AnalysisInput:
     cross_fit_cuped: CrossFitCupedPayload | None = None
     winsorization: RowWinsorization | None = None
     cuped_row_moments: RowCupedMomentsPayload | None = None
+
+    @property
+    def lower_is_better(self) -> bool:
+        return self.primary_direction == "decrease"
 
 
 @dataclass
@@ -275,6 +282,8 @@ class AnalysisSettings:
     non_inferiority: dict[str, Any] | None = None
     # The planned total visitors behind before_/past_planned_sample; None unset.
     planned_n_total: int | None = None
+    # Which way the primary metric improves: "increase" or "decrease".
+    primary_direction: str = "increase"
 
 
 @dataclass

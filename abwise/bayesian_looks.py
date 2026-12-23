@@ -13,7 +13,7 @@ A look with fewer visitors than an earlier one is rejected unless forced: restat
 (deduplication, bot filtering) are legitimate, so ``--force`` records the look with its
 ``mismatches`` and flags it ``state_mismatch``. Unlike a sequential history, the ledger carries no
 statistical state forward, so only the forced look is flagged, and later looks are compared with
-its counts. A changed metric, control or set of arms is a different decision and cannot be forced.
+its counts. A changed metric, direction, control or set of arms is a different decision and cannot be forced.
 
 The module is light (standard library only) so ``abwise schema`` can import it.
 """
@@ -25,12 +25,15 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from .state import (
+    PRIMARY_DIRECTION,
     STATE_SCHEMA_VERSION,
     LookHistory,
     StateError,
     _identity_problem,
     _is_int,
     _is_str_list,
+    direction_mismatch,
+    direction_problem,
     name_hint,
     require_ledger,
     treatments_mismatch,
@@ -43,7 +46,7 @@ BAYESIAN = "bayesian"
 
 _REQUIRED = ("state_schema_version", "method", "experiment_name", "created_at", "looks")
 # Recorded since #307; a ledger written before records neither, and is not checked on them.
-_OPTIONAL = ("primary_metric", "control_variant")
+_OPTIONAL = ("primary_metric", "control_variant", PRIMARY_DIRECTION)
 _LOOK_FIELDS = (
     "look_number",
     "timestamp",
@@ -113,6 +116,13 @@ class BayesianLookHistory(LookHistory):
             )
         header = self._header_changes(inp)
         decreases = self._visitor_decreases(inp)
+        turned = direction_mismatch(self._data, inp)
+        self._reject_turned_direction(
+            inp,
+            [*header.values(), *([turned] if turned else []), *decreases],
+            test="Bayesian experiment",
+            route=f"If {inp.primary_direction} is right, start a new state file.",
+        )
         if header or (decreases and not force):
             listed = "\n".join(f"  - {c}" for c in [*header.values(), *decreases])
             advice = [
@@ -149,7 +159,7 @@ class BayesianLookHistory(LookHistory):
         }
         return {
             field: f"{field}: {self._data[field]!r} in the state file, {now[field]!r} now"
-            for field in _OPTIONAL
+            for field in now
             if field in self._data and self._data[field] != now[field]
         }
 
@@ -199,6 +209,7 @@ class BayesianLookHistory(LookHistory):
                 "method": BAYESIAN,
                 "experiment_name": inp.experiment_name,
                 "primary_metric": inp.primary_metric,
+                PRIMARY_DIRECTION: inp.primary_direction,
                 "control_variant": next(v.name for v in inp.variants if v.is_control),
                 "created_at": stamp,
                 "looks": [],
@@ -262,6 +273,9 @@ def _validate(data: Any, path: str) -> None:
     for key in ("experiment_name", "created_at", *(k for k in _OPTIONAL if k in data)):
         if not isinstance(data[key], str):
             raise fail(f"{key} must be a string.")
+    direction = direction_problem(data)
+    if direction:
+        raise fail(direction)
     looks: Any = data["looks"]
     if not isinstance(looks, list) or not looks:
         raise fail("looks must be a non-empty list.")

@@ -151,19 +151,24 @@ def _subset_multi_arm_expected_loss(
     arm_draws: dict[str, np.ndarray],
     control_name: str,
     competitor_names: list[str],
+    *,
+    lower_is_better: bool = False,
 ) -> dict[str, float]:
     """Expected loss E[max_{k in S} theta_k - theta_i] over ``S = {control} | competitors``.
+
+    With ``lower_is_better`` the best arm is the lowest: E[theta_i - min_{k in S} theta_k].
 
     Uses two reused sample-length buffers (no arms x samples stack), matching
     ``_summarize_bayesian_draws``.
     """
+    pick_better = np.minimum if lower_is_better else np.maximum
     names = [control_name, *competitor_names]
     best = arm_draws[names[0]].copy()
     for name in names[1:]:
-        np.maximum(best, arm_draws[name], out=best)
+        pick_better(best, arm_draws[name], out=best)
     buf = np.empty_like(best)
     return {
-        name: float(np.mean(np.subtract(best, arm_draws[name], out=buf)))
+        name: abs(float(np.mean(np.subtract(best, arm_draws[name], out=buf))))
         for name in competitor_names
     }
 
@@ -184,6 +189,7 @@ def _summarize_bayesian_draws(
     control_is_zero: bool | None = None,
     snapped_draws_out: dict[str, np.ndarray] | None = None,
     undefined_mean: list[bool] | None = None,
+    lower_is_better: bool = False,
 ) -> tuple[list[ComparisonResult], list[BayesianArmSummary]]:
     """Pairwise and joint multi-arm Bayesian summaries from posterior draws.
 
@@ -196,7 +202,11 @@ def _summarize_bayesian_draws(
     value. An expected loss over such an arm diverges, so it is reported as ``None``: the
     pairwise loss of each comparison involving it and, since the best of all arms then has no
     mean either, every multi-arm loss.
+
+    ``lower_is_better`` turns round which arm beats which: the win and best-arm probabilities and
+    the expected losses. Lifts, intervals and ROPE probabilities keep their sign.
     """
+    pick_better, beats = (np.minimum, np.less) if lower_is_better else (np.maximum, np.greater)
     ordered_variants = [control, *treatments]
     rates, draws = _snap_zero_variance_ties(ordered_variants, rates, draws)
     if snapped_draws_out is not None:
@@ -215,7 +225,7 @@ def _summarize_bayesian_draws(
     )
     best = draws[0].copy()
     for arm in draws[1:]:
-        np.maximum(best, arm, out=best)
+        pick_better(best, arm, out=best)
     mask = np.empty(n, dtype=bool)
     prob_best = np.empty(len(draws))
     if split_ties:
@@ -242,7 +252,7 @@ def _summarize_bayesian_draws(
     losses: list[float | None] = (
         [None] * len(draws)
         if any(no_mean)
-        else [float(np.mean(np.subtract(best, arm, out=buf))) for arm in draws]
+        else [abs(float(np.mean(np.subtract(best, arm, out=buf)))) for arm in draws]
     )
 
     arm_index = {id(v): i for i, v in enumerate([control, *treatments])}
@@ -290,13 +300,14 @@ def _summarize_bayesian_draws(
     for i, (treatment, t_rate, t) in enumerate(
         zip(treatments, rates[1:], draws[1:], strict=True), start=1
     ):
-        n_win = int(np.count_nonzero(np.greater(t, c, out=mask)))
+        n_win = int(np.count_nonzero(beats(t, c, out=mask)))
         n_tied = int(np.count_nonzero(np.equal(t, c, out=mask))) if split_ties else 0
         p_win = float((n_win + 0.5 * n_tied) / n)
+        shortfall = (t, c) if lower_is_better else (c, t)
         expected_loss = (
             None
             if no_mean[0] or no_mean[i]
-            else float(np.mean(np.maximum(np.subtract(c, t, out=diff), 0.0, out=diff)))
+            else float(np.mean(np.maximum(np.subtract(*shortfall, out=diff), 0.0, out=diff)))
         )
         np.subtract(t, c, out=diff)
         p_in_rope: float | None = None

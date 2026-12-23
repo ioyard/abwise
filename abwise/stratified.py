@@ -208,15 +208,22 @@ def _cochran_q_test(
     return float(q_stat), df, float(p_val), bool(p_val <= alpha)
 
 
-def _regressed(comp: ComparisonResult, method: str, level: float, n_treatments: int) -> bool:
-    """A significantly negative per-stratum lift at ``level`` (two-sided).
+def _regressed(
+    comp: ComparisonResult,
+    method: str,
+    level: float,
+    n_treatments: int,
+    *,
+    lower_is_better: bool,
+) -> bool:
+    """A per-stratum lift significantly worse than control at ``level`` (two-sided).
 
-    Negative means harm: the primary metric has no direction, so higher is taken as better.
+    Worse is a negative lift, or a positive one with ``lower_is_better``.
     Frequentist p-values are already adjusted across treatments. Bayesian probabilities are
     not, so the rule is Bonferroni over treatments on the two-sided analogue of a p-value
     used by the A/A check.
     """
-    if comp.absolute_lift >= 0.0:
+    if comp.absolute_lift == 0.0 or (comp.absolute_lift > 0.0) != lower_is_better:
         return False
     if method == "bayesian":
         prob = comp.probability_beats_control
@@ -346,6 +353,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                 rope=inp.rope,
                 relative_rope=inp.relative_rope,
                 undefined_mean=s_undefined,
+                lower_is_better=inp.lower_is_better,
             )
             # A weighted sum of arm means has no expected value when any stratum's has none.
             overall_undefined_mean = [
@@ -390,7 +398,13 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         StratumRegression(stratum=s.name, treatment=c.treatment)
         for s in stratum_results
         for c in s.comparisons
-        if _regressed(c, inp.method, regression_test_level, n_treatments)
+        if _regressed(
+            c,
+            inp.method,
+            regression_test_level,
+            n_treatments,
+            lower_is_better=inp.lower_is_better,
+        )
     ]
     if regressions:
         risk_flags.append("stratum_regression_detected")
@@ -444,6 +458,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             use_rates_for_relative=True,
             control_is_zero=strat_ctrl_zero,
             undefined_mean=overall_undefined_mean,
+            lower_is_better=inp.lower_is_better,
         )
     elif inp.method == "fixed":
         z_crit = NormalDist().inv_cdf(1.0 - alpha_comp / 2.0)

@@ -1365,7 +1365,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                 "type": ["number", "null"],
                 "description": (
                     "Bayesian only: posterior probability that the treatment's value is higher "
-                    "than the control's."
+                    "than the control's, or lower for the primary metric when primary_direction "
+                    "is 'decrease'."
                 ),
             },
             "expected_loss": {
@@ -1373,22 +1374,26 @@ def _comparison_result_schema() -> dict[str, Any]:
                 "description": (
                     "Bayesian only: E[max(control - treatment, 0)], the expected loss in metric "
                     "units from choosing this treatment over the control when higher is better. "
-                    "Null when it does not exist (risk flag expected_loss_undefined)."
+                    "E[max(treatment - control, 0)] for the primary metric when "
+                    "primary_direction is 'decrease'. Null when it does not exist (risk flag "
+                    "expected_loss_undefined)."
                 ),
             },
             "probability_best": {
                 "type": ["number", "null"],
                 "description": (
                     "Bayesian only: posterior probability that this treatment has the highest "
-                    "value of all arms, control included."
+                    "value of all arms, control included, or the lowest for the primary metric "
+                    "when primary_direction is 'decrease'."
                 ),
             },
             "multi_arm_expected_loss": {
                 "type": ["number", "null"],
                 "description": (
                     "Bayesian only: E[max_j(theta_j) - theta_i], the expected loss against the "
-                    "best of all arms, in metric units. Null when it does not exist (risk flag "
-                    "expected_loss_undefined)."
+                    "best of all arms, in metric units. E[theta_i - min_j(theta_j)] for the "
+                    "primary metric when primary_direction is 'decrease'. Null when it does not "
+                    "exist (risk flag expected_loss_undefined)."
                 ),
             },
             "probability_in_rope": {
@@ -1648,16 +1653,18 @@ def _bayesian_arm_summary_schema() -> dict[str, Any]:
                 "minimum": 0,
                 "maximum": 1,
                 "description": (
-                    "Posterior probability that the arm has the highest value of all arms. Sums to "
-                    "1 over the arms."
+                    "Posterior probability that the arm has the highest value of all arms, or the "
+                    "lowest for the primary metric when primary_direction is 'decrease'. Sums to 1 "
+                    "over the arms."
                 ),
             },
             "multi_arm_expected_loss": {
                 "type": ["number", "null"],
                 "minimum": 0,
                 "description": (
-                    "E[max_j(theta_j) - theta_i]; null when an arm's posterior mean has no "
-                    "expected value (risk flag expected_loss_undefined)."
+                    "E[max_j(theta_j) - theta_i], or E[theta_i - min_j(theta_j)] for the primary "
+                    "metric when primary_direction is 'decrease'; null when an arm's posterior "
+                    "mean has no expected value (risk flag expected_loss_undefined)."
                 ),
             },
         },
@@ -1818,9 +1825,10 @@ def build_analyze_input_schema() -> dict[str, Any]:
                         "items": {"type": "string", "minLength": 1},
                         "uniqueItems": True,
                         "description": (
-                            "Strata of the input that must not regress: a treatment whose lift "
-                            "is significantly negative in one of them (stratified.regressions) "
-                            "is excluded from shipping. Needs stratified input; any method."
+                            "Strata of the input that must not regress: a treatment that "
+                            "is significantly worse than control in one of them "
+                            "(stratified.regressions) is excluded from shipping. Needs "
+                            "stratified input; any method."
                         ),
                     },
                     "bayes_prob_beats_control": {
@@ -1953,6 +1961,20 @@ def build_analyze_input_schema() -> dict[str, Any]:
                 "description": (
                     "Primary metric model. 'quantile' needs top-level quantile, per-variant "
                     "values, and method 'fixed'."
+                ),
+            },
+            "primary_direction": {
+                "type": ["string", "null"],
+                "enum": ["increase", "decrease", None],
+                "default": "increase",
+                "description": (
+                    "Which way the primary metric improves; never guessed from its name. "
+                    "'decrease' (churn, refund rate, delivery time) makes lower better in the "
+                    "recommendation, probability_beats_control, expected_loss, probability_best, "
+                    "multi_arm_expected_loss and stratified.regressions. Lifts, intervals, "
+                    "p-values and e-values keep their sign, and guardrails and secondary metrics "
+                    "are not affected. 'decrease' is not allowed with rope, relative_rope, "
+                    "non_inferiority_margin or primary_metric 'quantile'."
                 ),
             },
             "quantile": _QUANTILE_LEVEL_INPUT,
@@ -2499,6 +2521,16 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "type": "string",
                         "enum": ["conversion_rate", "arpu", "ratio", "quantile"],
                         "description": "The metric that the top-level comparisons compare.",
+                    },
+                    "primary_direction": {
+                        "type": "string",
+                        "enum": ["increase", "decrease"],
+                        "description": (
+                            "Which way the primary metric improves. Under 'decrease' lower is "
+                            "better in the recommendation, the Bayesian probabilities and "
+                            "expected losses of the primary comparisons, and "
+                            "stratified.regressions; lifts and intervals keep their sign."
+                        ),
                     },
                     "alpha": {
                         "type": "number",
@@ -3181,6 +3213,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "relative_rope",
                     "non_inferiority",
                     "planned_n_total",
+                    "primary_direction",
                 ],
                 "additionalProperties": False,
             },
@@ -4107,7 +4140,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "regressions": {
                         "type": "array",
                         "description": (
-                            "Per-stratum comparisons with a negative lift significant at "
+                            "Per-stratum comparisons with a negative lift (a positive one when "
+                            "primary_direction is 'decrease') significant at "
                             "regression_test_level: adjusted p_value <= the level, or, in "
                             "Bayesian mode, probability_beats_control <= regression_test_level / "
                             "(2 * number of treatments). "
@@ -4314,6 +4348,11 @@ def build_validate_output_schema() -> dict[str, Any]:
                 "type": "string",
                 "enum": ["conversion_rate", "arpu", "ratio", "quantile"],
             },
+            "primary_direction": {
+                "type": "string",
+                "enum": ["increase", "decrease"],
+                "description": "Which way the primary metric improves.",
+            },
             "control_variant": {"type": "string"},
             "variants": {
                 "type": "array",
@@ -4365,6 +4404,7 @@ def build_validate_output_schema() -> dict[str, Any]:
             "experiment_name",
             "method",
             "primary_metric",
+            "primary_direction",
             "control_variant",
             "variants",
             "input_hash",
@@ -5061,6 +5101,15 @@ def build_sequential_state_schema() -> dict[str, Any]:
             "state_schema_version": {"type": "string", "const": STATE_SCHEMA_VERSION},
             "experiment_name": {"type": "string"},
             "primary_metric": {"type": "string", "enum": ["conversion_rate", "arpu", "ratio"]},
+            "primary_direction": {
+                "type": "string",
+                "enum": ["increase", "decrease"],
+                "description": (
+                    "Which way the primary metric improves, from the first look; a look with "
+                    "the other direction is refused, even with --force. Absent in files written "
+                    "before abwise recorded it, which means 'increase'."
+                ),
+            },
             "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
             "correction": {
                 "type": "string",
@@ -5237,6 +5286,7 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
             "method": {"type": "string", "const": "group-sequential"},
             "experiment_name": sequential["experiment_name"],
             "primary_metric": sequential["primary_metric"],
+            "primary_direction": sequential["primary_direction"],
             "alpha": sequential["alpha"],
             "correction": {"type": "string", "enum": ["none", "bonferroni"]},
             "control_variant": sequential["control_variant"],
@@ -5356,6 +5406,7 @@ def build_bayesian_state_schema() -> dict[str, Any]:
                     "Absent in files written before abwise recorded it, which are not checked."
                 ),
             },
+            "primary_direction": sequential["primary_direction"],
             "control_variant": {
                 "type": "string",
                 "description": (

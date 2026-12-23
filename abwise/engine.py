@@ -406,6 +406,7 @@ def _validate_analysis_input(
         "experiment_name": inp.experiment_name,
         "method": inp.method,
         "primary_metric": inp.primary_metric,
+        "primary_direction": inp.primary_direction,
         "control_variant": control.name,
         "variants": [
             {"name": v.name, "visitors": v.visitors, "is_control": v.is_control}
@@ -794,4 +795,5 @@ def build_analysis_settings(
             "one_sided_alpha": multiple_comparisons["alpha_per_comparison"] / 2.0,
         },
         planned_n_total=inp.planned_n_total,
+        primary_direction=inp.primary_direction,
     )

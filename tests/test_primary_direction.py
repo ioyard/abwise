@@ -1,0 +1,221 @@
+"""``--primary-direction decrease`` (#618): a lower primary metric is better.
+
+The decision logic is checked by symmetry: ``decrease`` on a metric must decide as the default does
+on the negated metric. The Beta posterior probability comes from a normal approximation written
+out here.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import pytest
+from conftest import invoke_fails, invoke_ok, run_cli
+from test_schema import validate_json_schema
+
+from abwise.schemas import get_schema
+
+METHODS = ("fixed", "sequential", "bayesian")
+SD = 8.0
+
+
+def _arpu(name: str, n: int, mean: float, sign: int) -> dict:
+    return {
+        "name": name,
+        "is_control": name == "control",
+        "visitors": n,
+        "revenue_sum": sign * n * mean,
+        "revenue_sum_squares": SD**2 * (n - 1) + n * mean**2,
+    }
+
+
+def _payload(method: str, strata: dict[str, dict[str, float]], sign: int, **extra) -> str:
+    """Two strata of 20,000 visitors per arm; ``sign=-1`` negates the metric."""
+    rows: list[dict] = [
+        {"name": s, "variants": [_arpu(arm, 20000, mean, sign) for arm, mean in means.items()]}
+        for s, means in strata.items()
+    ]
+    pooled = [
+        {
+            **arm,
+            **{
+                field: sum(row["variants"][i][field] for row in rows)
+                for field in ("visitors", "revenue_sum", "revenue_sum_squares")
+            },
+        }
+        for i, arm in enumerate(rows[0]["variants"])
+    ]
+    policy = {"enabled": True, "must_not_break_strata": ["ios"]}
+    data = {"method": method, "primary_metric": "arpu", "variants": pooled, "strata": rows}
+    return json.dumps({**data, "decision_policy": policy, **extra})
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize(
+    ("ios", "expected"),
+    [
+        # Minutes to deliver, control 10. On android A is 0.5 faster, B 2.5 faster and C slower.
+        ({"control": 10.0, "A": 9.5, "B": 10.6, "C": 10.7}, "ship_A"),  # B wins pooled, slows ios
+        ({"control": 10.0, "A": 9.5, "B": 9.2, "C": 10.7}, "ship_B"),
+    ],
+)
+def test_decrease_decides_as_the_default_does_on_the_negated_metric(
+    method: str, ios: dict[str, float], expected: str
+) -> None:
+    strata = {"android": {"control": 10.0, "A": 9.5, "B": 7.5, "C": 10.7}, "ios": ios}
+    lower = invoke_ok(
+        "analyze", "-", stdin=_payload(method, strata, 1, primary_direction="decrease")
+    )
+    mirror = invoke_ok("analyze", "-", stdin=_payload(method, strata, -1))
+
+    assert validate_json_schema(lower, get_schema("analyze-output")) == []
+    assert lower["recommendation"]["action"] == expected
+    assert mirror["recommendation"]["action"] == expected
+    assert lower["risk_flags"] == mirror["risk_flags"]
+    assert lower["stratified"]["regressions"] == mirror["stratified"]["regressions"]
+    for ours, theirs in zip(lower["comparisons"], mirror["comparisons"], strict=True):
+        assert ours["absolute_lift"] == pytest.approx(-theirs["absolute_lift"])
+        assert ours["ci_low"] == pytest.approx(-theirs["ci_high"], abs=0.01)
+        assert ours["p_value"] == pytest.approx(theirs["p_value"])
+        for field in (
+            "probability_beats_control",
+            "expected_loss",
+            "probability_best",
+            "multi_arm_expected_loss",
+        ):
+            assert ours[field] == pytest.approx(theirs[field], abs=0.01), field
+
+
+def _csv(path: Path, **conversions: int) -> Path:
+    rows = [f"{name},50000,{count}" for name, count in conversions.items()]
+    path.write_text("\n".join(["variant,visitors,conversions", *rows]) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_a_rise_in_churn_is_rolled_back_and_reported_as_harm(tmp_path: Path, method: str) -> None:
+    args = ["analyze", _csv(tmp_path / "churn.csv", control=3000, treatment=3450)]
+    args += ["--method", method, "--recommend"]
+    default = invoke_ok(*args)
+    explicit = invoke_ok(*args, "--primary-direction", "increase")
+    lower = invoke_ok(*args, "--primary-direction", "decrease")
+
+    assert default["recommendation"]["action"] == "ship_treatment"
+    stop = "stop_and_rollback" if method == "sequential" else "do_not_ship"
+    assert lower["recommendation"]["action"] == stop
+    assert lower["analysis_settings"]["primary_direction"] == "decrease"
+    hashes = [out["analysis_settings"]["input_hash"] for out in (default, explicit, lower)]
+    assert hashes[0] == hashes[1] != hashes[2]
+
+    report = run_cli(*args, "--primary-direction", "decrease", "--text").stdout
+    assert "lower is better" in report
+    assert "positive" not in report
+
+
+def test_near_tie_probability_is_the_chance_of_a_lower_rate(tmp_path: Path) -> None:
+    path = _csv(tmp_path / "churn.csv", control=3000, treatment=2950)
+    args = ("--method", "bayesian", "--primary-direction", "decrease", "--recommend")
+    out = invoke_ok("analyze", path, *args)
+    advice = out["recommendation"]["next_best_action"]
+    assert "--rope" not in advice  # rejected with decrease
+    assert "duration --method fixed" in advice  # a Bayesian plan refuses a negative effect
+
+    def mean_var(x: int) -> tuple[float, float]:
+        mean = (1 + x) / 50002
+        return mean, mean * (1 - mean) / 50003
+
+    (mc, vc), (mt, vt) = mean_var(3000), mean_var(2950)
+    lower = 0.5 * math.erfc(-(mc - mt) / math.sqrt(2 * (vc + vt)))
+    assert out["comparisons"][0]["probability_beats_control"] == pytest.approx(lower, abs=0.01)
+
+
+def test_guardrails_and_secondary_metrics_keep_their_own_direction() -> None:
+    arms = [
+        {"name": "control", "visitors": 50000, "conversions": 3000, "is_control": True},
+        {"name": "treatment", "visitors": 50000, "conversions": 2600, "is_control": False},
+    ]
+    metric = {"metric": "conversion_rate", "variants": arms}
+    payload = {
+        "method": "bayesian",
+        "primary_direction": "decrease",
+        "variants": arms,
+        "secondary_metrics": [{"name": "signup", **metric}],
+        "guardrails": [{"name": "retention", "direction": "increase", **metric}],
+    }
+    out = invoke_ok("analyze", "-", stdin=json.dumps(payload))
+    assert out["comparisons"][0]["probability_beats_control"] > 0.99
+    secondary = out["secondary_metrics"][0]["comparisons"][0]
+    assert secondary["probability_beats_control"] < 0.01
+    assert out["guardrails"][0]["passed"] is False
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [("--rope=-0.004,0",), ("--relative-rope", "0.02"), ("--non-inferiority-margin", ".02")],
+)
+def test_settings_that_read_higher_as_better_are_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: tuple[str, ...]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    args = ("analyze", _csv(tmp_path / "churn.csv", control=3000, treatment=2600))
+    args += ("--method", "fixed", "--primary-direction", "decrease")
+    invoke_fails(run_cli(*args, *flags), 2, "--primary-direction decrease cannot be combined with")
+
+    (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nrelative_rope = [-0.02, 0.02]\n")
+    invoke_fails(run_cli(*args), 2, "This relative_rope is set in [tool.abwise]")
+
+    (tmp_path / "pyproject.toml").write_text('[tool.abwise]\nprimary_direction = "decrease"\n')
+    invoke_fails(run_cli(*args[:4], *flags), 2, "cannot be combined with")
+
+
+def test_a_quantile_metric_from_the_config_is_blamed_not_its_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.abwise]\nprimary_metric = "quantile"\nquantile = 0.9\n'
+    )
+    rows = [f"{arm},{value}" for arm in ("control", "treatment") for value in range(50)]
+    path = tmp_path / "latency.csv"
+    path.write_text("\n".join(["variant,outcome", *rows]) + "\n", encoding="utf-8")
+    args = ("analyze", path, "--method", "fixed", "--primary-direction", "decrease")
+    invoke_fails(run_cli(*args), 2, "This primary_metric is set in [tool.abwise]")
+
+
+def test_validate_only_prints_the_direction(tmp_path: Path) -> None:
+    path = _csv(tmp_path / "churn.csv", control=3000, treatment=2600)
+    args = ("--method", "fixed", "--primary-direction", "decrease", "--validate-only")
+    out = invoke_ok("analyze", path, *args)
+    assert out["primary_direction"] == "decrease"
+    assert validate_json_schema(out, get_schema("validate-output")) == []
+
+
+@pytest.mark.parametrize("method", ["sequential", "group-sequential", "bayesian"])
+def test_a_state_file_keeps_its_direction_and_an_old_one_means_increase(
+    tmp_path: Path, method: str
+) -> None:
+    state = tmp_path / "state.json"
+    first = _csv(tmp_path / "churn.csv", control=300, treatment=290)
+    args = ["--method", method, "--experiment-name", "churn", "--state", state]
+    if method == "group-sequential":
+        args += ["--max-n-total", "400000"]
+    invoke_ok("analyze", first, *args)
+    recorded = json.loads(state.read_text(encoding="utf-8"))
+    assert recorded.pop("primary_direction") == "increase"
+    state.write_text(json.dumps(recorded), encoding="utf-8")  # as written before #618
+
+    assert invoke_ok("analyze", first, *args)["analysis_settings"]["replayed_look"] is True
+    before = state.read_text(encoding="utf-8")
+    turned = ("analyze", first, *args, "--primary-direction", "decrease")
+    route = {
+        "sequential": "this file's sequential_tau as --sequential-tau",
+        "group-sequential": "Only the wording of the report depends on it",
+        "bayesian": "start a new state file",
+    }[method]
+    listed = "primary_direction: 'increase' in the state file, 'decrease' now"
+    invoke_fails(run_cli(*turned), 1, listed, route)
+    forced = 2 if method == "group-sequential" else 1
+    invoke_fails(run_cli(*turned, "--force"), forced, "--force")
+    assert state.read_text(encoding="utf-8") == before
