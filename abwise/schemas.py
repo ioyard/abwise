@@ -1365,7 +1365,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                 "type": ["number", "null"],
                 "description": (
                     "Bayesian only: posterior probability that the treatment's value is higher "
-                    "than the control's."
+                    "than the control's, or lower for the primary metric when primary_direction "
+                    "is 'decrease'."
                 ),
             },
             "expected_loss": {
@@ -1373,22 +1374,26 @@ def _comparison_result_schema() -> dict[str, Any]:
                 "description": (
                     "Bayesian only: E[max(control - treatment, 0)], the expected loss in metric "
                     "units from choosing this treatment over the control when higher is better. "
-                    "Null when it does not exist (risk flag expected_loss_undefined)."
+                    "E[max(treatment - control, 0)] for the primary metric when "
+                    "primary_direction is 'decrease'. Null when it does not exist (risk flag "
+                    "expected_loss_undefined)."
                 ),
             },
             "probability_best": {
                 "type": ["number", "null"],
                 "description": (
                     "Bayesian only: posterior probability that this treatment has the highest "
-                    "value of all arms, control included."
+                    "value of all arms, control included, or the lowest for the primary metric "
+                    "when primary_direction is 'decrease'."
                 ),
             },
             "multi_arm_expected_loss": {
                 "type": ["number", "null"],
                 "description": (
                     "Bayesian only: E[max_j(theta_j) - theta_i], the expected loss against the "
-                    "best of all arms, in metric units. Null when it does not exist (risk flag "
-                    "expected_loss_undefined)."
+                    "best of all arms, in metric units. E[theta_i - min_j(theta_j)] for the "
+                    "primary metric when primary_direction is 'decrease'. Null when it does not "
+                    "exist (risk flag expected_loss_undefined)."
                 ),
             },
             "probability_in_rope": {
@@ -1648,17 +1653,18 @@ def _bayesian_arm_summary_schema() -> dict[str, Any]:
                 "minimum": 0,
                 "maximum": 1,
                 "description": (
-                    "Posterior probability that the arm has the highest value of all arms. Sums to "
-                    "1 over the arms."
+                    "Posterior probability that the arm has the highest value of all arms, or the "
+                    "lowest for the primary metric when primary_direction is 'decrease'. Sums to 1 "
+                    "over the arms."
                 ),
             },
             "multi_arm_expected_loss": {
                 "type": ["number", "null"],
                 "minimum": 0,
                 "description": (
-                    "E[max_j(theta_j) - theta_i], or E[theta_i - min_j(theta_j)] when "
-                    "primary_direction is 'decrease'; null when an arm's posterior mean has no "
-                    "expected value (risk flag expected_loss_undefined)."
+                    "E[max_j(theta_j) - theta_i], or E[theta_i - min_j(theta_j)] for the primary "
+                    "metric when primary_direction is 'decrease'; null when an arm's posterior "
+                    "mean has no expected value (risk flag expected_loss_undefined)."
                 ),
             },
         },
