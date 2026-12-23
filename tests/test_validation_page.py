@@ -1,7 +1,7 @@
 """docs/validation.md (issue #373): its counts, its claims, and that they still reproduce.
 
 The fast tests read the counts embedded in the page. The slow one spot-checks a
-representative set of ``(row, part)`` pairs across tables 1-3 with
+representative set of ``(row, part)`` pairs with
 ``scripts/make_validation_page.py`` and compares the counts exactly.
 """
 
@@ -95,6 +95,19 @@ def test_checking_a_fixed_or_bayesian_analysis_at_every_look_inflates_false_posi
         rate = counts["false_positives"] / counts["runs"]
         if rate < 0.10:
             failures.append(f"{row.id}: {rate:.4f} < 0.10")
+    assert not failures, "\n".join(failures)
+
+
+def test_sizes_planned_for_80_percent_power_detect_the_lift_80_percent_of_the_time() -> None:
+    """`abwise duration`'s sizes, simulated. The sequential plan ignores crossings before the
+    planned size, so it is held to the last look alone."""
+    failures: list[str] = []
+    for method in ("fixed", "group-sequential", "sequential"):
+        counts = COUNTS[f"detection/{method}-plan/{method}"]["1"]
+        detected = counts["last_look"] if method == "sequential" else sum(counts["first_look"])
+        rate = detected / counts["runs"]
+        if abs(rate - 0.80) > 3 * _se(0.80, counts["runs"]):
+            failures.append(f"{method}: {rate:.4f} is not 0.80")
     assert not failures, "\n".join(failures)
 
 
@@ -194,6 +207,7 @@ SPOT_CHECK_ROWS = [
     ("20-looks/conv-5/sequential", 0),
     ("20-looks/conv-5/group-sequential", 0),
     ("non-inferiority/conv-5/fixed", 2),
+    ("detection/group-sequential-plan/group-sequential", 1),
 ]
 
 
@@ -203,7 +217,7 @@ SPOT_CHECK_ROWS = [
     [pytest.param(row_id, part, id=f"{row_id}-{part}") for row_id, part in SPOT_CHECK_ROWS],
 )
 def test_counts_on_the_page_reproduce(row_id: str, part: int) -> None:
-    """Spot-check representative (row, part) counts across tables 1-3 exactly."""
+    """Spot-check representative (row, part) counts exactly."""
     counts = page.simulate(row_id, part)
     message = (
         "the counts moved: regenerate with uv run python scripts/make_validation_page.py --jobs 2"
