@@ -1763,7 +1763,7 @@ def primary_direction_conflict(settings: Mapping[str, Any], *, cli: bool) -> str
     decrease = f"{named('primary_direction')} decrease"
     if settings.get("primary_metric") == "quantile":
         return (
-            f"{decrease} does not apply to primary metric 'quantile', which has no recommendation "
+            f"{decrease} does not apply to primary_metric 'quantile', which has no recommendation "
             "to turn round. Read the sign of its lift, or use a statistical quantile guardrail "
             "with direction 'decrease'."
         )

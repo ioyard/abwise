@@ -711,6 +711,12 @@ class GroupSequentialHistory(LookHistory):
         self._rewind_if_replay(inp, find_mismatches)
         if self._data is not None:
             mismatches = find_mismatches()
+            self._reject_turned_direction(
+                inp,
+                mismatches,
+                test="group-sequential test",
+                route="Only the wording of the report depends on it here.",
+            )
             if mismatches:
                 fell = self._count_mismatches(inp, self.looks[-1:])
                 self._reject_stale(inp, fell)

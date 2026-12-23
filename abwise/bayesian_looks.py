@@ -116,17 +116,22 @@ class BayesianLookHistory(LookHistory):
             )
         header = self._header_changes(inp)
         decreases = self._visitor_decreases(inp)
+        turned = direction_mismatch(self._data, inp)
+        self._reject_turned_direction(
+            inp,
+            [*header.values(), *([turned] if turned else []), *decreases],
+            test="Bayesian experiment",
+            route=f"If {inp.primary_direction} is right, start a new state file.",
+        )
         if header or (decreases and not force):
             listed = "\n".join(f"  - {c}" for c in [*header.values(), *decreases])
             advice = [
-                "Every look must analyze the cumulative data of the same experiment, metric, "
-                "direction and control."
+                "Every look must analyze the cumulative data of the same experiment, metric and "
+                "control."
             ]
             if header:
                 if force:
-                    advice.append(
-                        "--force cannot record a look with another metric, direction or control."
-                    )
+                    advice.append("--force cannot record a look with another metric or control.")
                 advice.append(
                     "Use one state file per experiment and primary metric."
                     if "primary_metric" in header
@@ -146,21 +151,17 @@ class BayesianLookHistory(LookHistory):
         self.forced = bool(decreases)
 
     def _header_changes(self, inp: AnalysisInput) -> dict[str, str]:
-        """How this look's metric, control and direction differ from the ledger's."""
+        """How this look's metric and control differ from the ledger's, where it records them."""
         assert self._data is not None
         now = {
             "primary_metric": inp.primary_metric,
             "control_variant": next(v.name for v in inp.variants if v.is_control),
         }
-        changes = {
+        return {
             field: f"{field}: {self._data[field]!r} in the state file, {now[field]!r} now"
             for field in now
             if field in self._data and self._data[field] != now[field]
         }
-        turned = direction_mismatch(self._data, inp)
-        if turned:
-            changes[PRIMARY_DIRECTION] = turned
-        return changes
 
     def _visitor_decreases(self, inp: AnalysisInput) -> list[str]:
         """Arms with fewer visitors than at a look since the last forced one (that look

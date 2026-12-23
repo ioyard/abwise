@@ -118,7 +118,9 @@ def test_near_tie_probability_is_the_chance_of_a_lower_rate(tmp_path: Path) -> N
     path = _csv(tmp_path / "churn.csv", control=3000, treatment=2950)
     args = ("--method", "bayesian", "--primary-direction", "decrease", "--recommend")
     out = invoke_ok("analyze", path, *args)
-    assert "--rope" not in out["recommendation"]["next_best_action"]  # rejected with decrease
+    advice = out["recommendation"]["next_best_action"]
+    assert "--rope" not in advice  # rejected with decrease
+    assert "duration --method fixed" in advice  # a Bayesian plan refuses a negative effect
 
     def mean_var(x: int) -> tuple[float, float]:
         mean = (1 + x) / 50002
@@ -164,6 +166,31 @@ def test_settings_that_read_higher_as_better_are_rejected(
     (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nrelative_rope = [-0.02, 0.02]\n")
     invoke_fails(run_cli(*args), 2, "This relative_rope is set in [tool.abwise]")
 
+    (tmp_path / "pyproject.toml").write_text('[tool.abwise]\nprimary_direction = "decrease"\n')
+    invoke_fails(run_cli(*args[:4], *flags), 2, "cannot be combined with")
+
+
+def test_a_quantile_metric_from_the_config_is_blamed_not_its_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.abwise]\nprimary_metric = "quantile"\nquantile = 0.9\n'
+    )
+    rows = [f"{arm},{value}" for arm in ("control", "treatment") for value in range(50)]
+    path = tmp_path / "latency.csv"
+    path.write_text("\n".join(["variant,outcome", *rows]) + "\n", encoding="utf-8")
+    args = ("analyze", path, "--method", "fixed", "--primary-direction", "decrease")
+    invoke_fails(run_cli(*args), 2, "This primary_metric is set in [tool.abwise]")
+
+
+def test_validate_only_prints_the_direction(tmp_path: Path) -> None:
+    path = _csv(tmp_path / "churn.csv", control=3000, treatment=2600)
+    args = ("--method", "fixed", "--primary-direction", "decrease", "--validate-only")
+    out = invoke_ok("analyze", path, *args)
+    assert out["primary_direction"] == "decrease"
+    assert validate_json_schema(out, get_schema("validate-output")) == []
+
 
 @pytest.mark.parametrize("method", ["sequential", "group-sequential", "bayesian"])
 def test_a_state_file_keeps_its_direction_and_an_old_one_means_increase(
@@ -180,8 +207,15 @@ def test_a_state_file_keeps_its_direction_and_an_old_one_means_increase(
     state.write_text(json.dumps(recorded), encoding="utf-8")  # as written before #618
 
     assert invoke_ok("analyze", first, *args)["analysis_settings"]["replayed_look"] is True
-    invoke_fails(
-        run_cli("analyze", first, *args, "--primary-direction", "decrease"),
-        1,
-        "primary_direction: 'increase' in the state file, 'decrease' now",
-    )
+    before = state.read_text(encoding="utf-8")
+    turned = ("analyze", first, *args, "--primary-direction", "decrease")
+    route = {
+        "sequential": "this file's sequential_tau as --sequential-tau",
+        "group-sequential": "Only the wording of the report depends on it",
+        "bayesian": "start a new state file",
+    }[method]
+    listed = "primary_direction: 'increase' in the state file, 'decrease' now"
+    invoke_fails(run_cli(*turned), 1, listed, route)
+    forced = 2 if method == "group-sequential" else 1
+    invoke_fails(run_cli(*turned, "--force"), forced, "--force")
+    assert state.read_text(encoding="utf-8") == before

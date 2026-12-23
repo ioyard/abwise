@@ -406,6 +406,7 @@ def _validate_analysis_input(
         "experiment_name": inp.experiment_name,
         "method": inp.method,
         "primary_metric": inp.primary_metric,
+        "primary_direction": inp.primary_direction,
         "control_variant": control.name,
         "variants": [
             {"name": v.name, "visitors": v.visitors, "is_control": v.is_control}

@@ -488,6 +488,25 @@ class LookHistory:
             "new experiment with its own state file."
         )
 
+    def _reject_turned_direction(
+        self, inp: AnalysisInput, mismatches: list[str], *, test: str, route: str
+    ) -> None:
+        """Raise when this look turns the direction round, which ``--force`` cannot record.
+
+        The test itself is two-sided and does not depend on it, but a file holds one direction, so
+        every later look would be refused too.
+        """
+        assert self._data is not None
+        if direction_mismatch(self._data, inp) is None:
+            return
+        listed = "\n".join(f"  - {m}" for m in mismatches)
+        before = self._data.get(PRIMARY_DIRECTION, UNRECORDED_DIRECTION)
+        raise StateError(
+            f"This look does not continue the {test} in {self.path}:\n{listed}\n"
+            "A state file keeps the primary direction of its first look, and --force cannot "
+            f"change it. To continue this file, use --primary-direction {before}. {route}"
+        )
+
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
         """Compare this look with the recorded ones; raise ``StateError`` on a mismatch.
 
@@ -510,6 +529,13 @@ class LookHistory:
             self.mismatches, self.forced = list(replay["mismatches"]), replay["forced"]
             return
         mismatches = find_mismatches()
+        self._reject_turned_direction(
+            inp,
+            mismatches,
+            test="sequential experiment",
+            route=f"If {inp.primary_direction} is right, start a new state file, with this file's "
+            "sequential_tau as --sequential-tau.",
+        )
         if mismatches and not force:
             listed = "\n".join(f"  - {m}" for m in mismatches)
             only_renamed = all(m.startswith("experiment_name:") for m in mismatches)

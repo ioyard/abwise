@@ -1656,7 +1656,8 @@ def _bayesian_arm_summary_schema() -> dict[str, Any]:
                 "type": ["number", "null"],
                 "minimum": 0,
                 "description": (
-                    "E[max_j(theta_j) - theta_i]; null when an arm's posterior mean has no "
+                    "E[max_j(theta_j) - theta_i], or E[theta_i - min_j(theta_j)] when "
+                    "primary_direction is 'decrease'; null when an arm's posterior mean has no "
                     "expected value (risk flag expected_loss_undefined)."
                 ),
             },
@@ -1818,9 +1819,10 @@ def build_analyze_input_schema() -> dict[str, Any]:
                         "items": {"type": "string", "minLength": 1},
                         "uniqueItems": True,
                         "description": (
-                            "Strata of the input that must not regress: a treatment whose lift "
-                            "is significantly negative in one of them (stratified.regressions) "
-                            "is excluded from shipping. Needs stratified input; any method."
+                            "Strata of the input that must not regress: a treatment that "
+                            "is significantly worse than control in one of them "
+                            "(stratified.regressions) is excluded from shipping. Needs "
+                            "stratified input; any method."
                         ),
                     },
                     "bayes_prob_beats_control": {
@@ -4340,6 +4342,11 @@ def build_validate_output_schema() -> dict[str, Any]:
                 "type": "string",
                 "enum": ["conversion_rate", "arpu", "ratio", "quantile"],
             },
+            "primary_direction": {
+                "type": "string",
+                "enum": ["increase", "decrease"],
+                "description": "Which way the primary metric improves.",
+            },
             "control_variant": {"type": "string"},
             "variants": {
                 "type": "array",
@@ -4391,6 +4398,7 @@ def build_validate_output_schema() -> dict[str, Any]:
             "experiment_name",
             "method",
             "primary_metric",
+            "primary_direction",
             "control_variant",
             "variants",
             "input_hash",
@@ -5092,8 +5100,8 @@ def build_sequential_state_schema() -> dict[str, Any]:
                 "enum": ["increase", "decrease"],
                 "description": (
                     "Which way the primary metric improves, from the first look; a look with "
-                    "the other direction is a mismatch. Absent in files written before abwise "
-                    "recorded it, which means 'increase'."
+                    "the other direction is refused, even with --force. Absent in files written "
+                    "before abwise recorded it, which means 'increase'."
                 ),
             },
             "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},

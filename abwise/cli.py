@@ -575,7 +575,8 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     default=None,
     help=(
         "Which way the primary metric improves: 'decrease' for churn, refunds or delivery time. "
-        "Never guessed from the metric. Not with a ROPE or --non-inferiority-margin. "
+        "Never guessed from the metric. Not with a ROPE, --non-inferiority-margin or a quantile "
+        "primary metric. "
         "[default: increase]"
     ),
 )
@@ -1063,18 +1064,20 @@ def analyze(
         )
         if conflict is not None:
             raise click.UsageError(conflict)
-    parsed_rope = None
+    # A bad ROPE is raised once the merged settings show whether the direction allows one at all.
+    rope_error: ValueError | None = None
+    parsed_rope: list[float] | None = None
     if rope is not None:
         try:
             parsed_rope = _parse_rope_option(rope)
         except ValueError as exc:
-            raise click.ClickException(str(exc)) from exc
-    parsed_relative_rope = None
+            parsed_rope, rope_error = [], exc
+    parsed_relative_rope: list[float] | None = None
     if relative_rope is not None:
         try:
             parsed_relative_rope = _parse_rope_option(relative_rope, flag="--relative-rope")
         except ValueError as exc:
-            raise click.ClickException(str(exc)) from exc
+            parsed_relative_rope, rope_error = [], exc
 
     decision_policy = None
     if (
@@ -1341,7 +1344,13 @@ def analyze(
 
         conflict = primary_direction_conflict(input_payload, cli=primary_direction is not None)
         if conflict is not None:
-            raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
+            # The message says "quantile", but the metric is at fault, not the level.
+            keys = [key for key in config_payload if key != "quantile"]
+            raise click.UsageError(
+                blame(conflict, merged_input=input_payload, keys=keys) or conflict
+            )
+    if rope_error is not None:
+        raise click.ClickException(str(rope_error)) from rope_error
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 

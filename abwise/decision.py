@@ -1994,9 +1994,11 @@ def _recommend(
             )
         # Stopping at the first look that meets the thresholds ships null changes far more
         # often than deciding once (#176), so the advice names a single planned look.
+        # A Bayesian plan refuses a negative effect (planning._reject_harmful_bayesian_mde).
+        plan = "fixed with a negative MDE" if inp.lower_is_better else "bayesian"
         next_best_action = (
-            "Decide once at a sample size planned in advance (abwise duration --method "
-            "bayesian); for repeated looks use --method sequential --state."
+            f"Decide once at a sample size planned in advance (abwise duration --method {plan}"
+            "); for repeated looks use --method sequential --state."
         )
         if pairwise_winners and not stat_winners:
             hold_rationale = (
