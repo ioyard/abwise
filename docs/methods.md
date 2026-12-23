@@ -267,7 +267,7 @@ Evidence carried between looks assumes that outcomes already counted do not chan
 - **Multiple variants.** Every treatment is its own group-sequential test at `alpha_per_comparison`: `alpha / m` under `bonferroni` (the default), `alpha` under `none`. Each has its own information fractions and boundaries, the same for every treatment while the traffic split holds. `holm`, `bh` and `ebh` have no per-comparison level to compute boundaries at and are rejected. A treatment that crosses may stop while the others continue.
 - **`--state` is required.** Each boundary depends on the looks before it, so `analyze --method group-sequential` exits `2` without `--state` (except with `--validate-only`). The first look records the experiment's configuration (as for `sequential`, see [Sequential looks](#sequential-looks---state)) plus `spending` and `max_n_total`; every look records its `look_id`, `input_hash`, `srm_passed` and `srm_p_value`, counts, `n_total`, `final_look`, and per treatment its `information_fraction`, `alpha_spent`, `critical_value`, `z`, its own `repeated_p_value`, `p_value`, `significant`, `absolute_lift` and the intervals. An earlier look whose SRM check failed (`srm_passed: false`) is excluded from later looks' repeated p-value minimum, `first_crossing_look`, and `running_intervals` (its alpha spending stays in the schedule), and `group_sequential.srm_failed_looks` lists the 1-indexed look numbers that failed SRM; older state files without `srm_passed` load cleanly. A later look exits `1` when its counts (`visitors`, and `conversions` for `conversion_rate`) went down, a setting changed, it adds less than 0.1% of a comparison's information, the test already reached `max_n_total`, or it already has 50 looks, the most a group-sequential test supports (to look continuously, use `--method sequential`); `--max-n-total` or `--spending` at a later look must match the recorded plan. Continuous sums (`revenue_sum`, `numerator_sum`, `denominator_sum`) are recorded per look but may decrease when refunds or negative observations arrive. A retry of the last look, the final one included, is [replayed](#sequential-looks---state) instead. There is no `--force`: a boundary computed from a broken history controls nothing. `abwise schema group-sequential-state` prints the file's JSON Schema, and `analysis_settings.group_sequential` reports per treatment the look's `critical_values` (`null` when the look has no alpha to spend), `alpha_spent`, `information_fractions`, `first_crossing_look` and its own `repeated_p_values`, plus `final_look`, `srm_failed_looks`, and the earlier looks.
 - **CUPED** works as in the other frequentist modes, with the adjustment re-estimated at each look from the cumulative data; the state file rejects a look that changes the covariates.
-- **Not yet supported:** recommendations (`--recommend`), statistical guardrails and secondary metrics, stratified analysis, `abwise power`, and futility boundaries. These exit with an error rather than being analyzed some other way; threshold guardrails work. A futility boundary, which would let a test stop early for lack of effect, is planned.
+- **Not yet supported:** recommendations (`--recommend`), statistical guardrails and secondary metrics, stratified analysis, `abwise power`, and futility boundaries. These exit with an error rather than being analyzed some other way; threshold guardrails work. For statistical guardrails and secondary metrics, [make a second run](#guardrails-and-secondary-metrics-beside-a-group-sequential-test). A futility boundary, which would let a test stop early for lack of effect, is planned.
 
 Three cumulative exports, planned for 72,000 visitors in total (three looks at one third each):
 
@@ -286,6 +286,58 @@ done
 | 3 | 1.000 | 1.993 | 2.78 | 0.0055 | `true` |
 
 The test crosses at look 2 and could stop there. A fourth look exits `1`: the test reached `max_n_total` at look 3.
+
+### Guardrails and secondary metrics beside a group-sequential test
+
+`group-sequential` tests the primary metric only. To check statistical guardrails and secondary metrics at the same looks, make two runs at every look, each with its own `--state` file:
+
+1. Run the primary metric under `group-sequential`.
+2. Run the guardrails and secondary metrics under `sequential`, whose tests are valid at any look.
+
+Give both runs the same cumulative totals. In this example, `day1.csv` holds the primary metric, and `day1_guardrails.json` holds the same arms plus a payment error rate guardrail and an add-to-cart secondary metric. The files are in [`examples/sequential_looks/`](../examples/sequential_looks/).
+
+```bash
+# Look 1
+abwise analyze examples/sequential_looks/day1.csv --method group-sequential --experiment-name checkout --state checkout.primary.json --max-n-total 72000
+abwise analyze examples/sequential_looks/day1_guardrails.json --method sequential --state checkout.guardrails.json
+
+# Look 2
+abwise analyze examples/sequential_looks/day2.csv --method group-sequential --experiment-name checkout --state checkout.primary.json
+abwise analyze examples/sequential_looks/day2_guardrails.json --method sequential --state checkout.guardrails.json
+```
+
+| Look | Primary `significant` (first run) | Payment errors, control and treatment | Guardrail `look_outcome` | Guardrail `outcome` (second run) | Decision |
+|---|---|---|---|---|---|
+| 1 | `false` | 1.00%, 1.75% | `regressed` | `regressed` | Do not ship |
+| 2 | `true` | 1.21%, 1.46% | `inconclusive` | `regressed` | Do not ship |
+
+Read `look_outcome`, the verdict from that look's data alone, under `analysis_settings.sequential_state.guardrails` in the second run. `outcome` is in `guardrails`.
+
+The primary metric wins at look 2, but the guardrail still blocks it. The data at look 2 alone no longer shows the regression, and without `--state` the second run reports `passed: true`. With `--state`, the regression from look 1 stands: `passed` is `false`, and `reason` says `at look 1, which stands at later looks`.
+
+**Combine the two results** for each treatment, in this order:
+
+1. If `srm.passed` is `false` or a data-quality flag is in `risk_flags` in either run, fix the data first.
+2. If a guardrail for that treatment has `passed: false` and `outcome: "regressed"` in the second run, do not ship it, whatever the primary metric shows. You can stop for harm before the primary metric crosses.
+3. If the treatment is `significant` in the first run, in the direction you want, and all its guardrails have `passed: true`, it can ship.
+4. Otherwise, continue to the next planned look. A `non_inferiority` guardrail that is `inconclusive` is not passed, so it holds the ship decision.
+
+Take the primary verdict from the first run only. `sequential` needs a primary metric, so the second run also reports `comparisons` for it. Ignore those, and do not pass `--recommend`, which would decide on them. Shipping when either run is significant gives the primary metric a second chance at a false positive.
+
+**What each run spends.** The runs do not share `alpha`, and you do not split it between them.
+
+| Test | Error rate over all looks, at `--alpha 0.05` |
+|---|---|
+| Primary metric, `group-sequential` | 0.05 two-sided, divided by the number of treatments under `bonferroni` |
+| Each guardrail, `sequential` | About 0.05 one-sided per treatment, not corrected across treatments or guardrails |
+| Each secondary metric, `sequential` | At most 0.05 two-sided, divided by the number of treatments under `bonferroni` |
+
+- **The primary metric keeps its `alpha`.** A guardrail can only block a ship decision, so it cannot add false wins.
+- **More guardrails block more good changes.** With `g` guardrails, the chance that at least one falsely blocks a treatment can reach about `g * alpha`. See [Statistical guardrails](#statistical-guardrails).
+- **Secondary metrics do not decide.** Their verdicts are not carried between looks. Set `sequential_tau` on each one, as the example does, so its test stays the same at every look.
+- **`sequential` is slower to detect harm** than a group-sequential test of the same guardrail would be. That is the price of a test that is valid at any look.
+
+Quantile guardrails and quantile secondary metrics need `fixed`, so the second run rejects them.
 
 ## Expected-loss thresholds
 

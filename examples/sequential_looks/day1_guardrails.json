@@ -1,0 +1,31 @@
+{
+  "experiment_name": "checkout",
+  "primary_metric": "conversion_rate",
+  "variants": [
+    {"name": "control", "visitors": 12000, "conversions": 480, "is_control": true},
+    {"name": "new_checkout", "visitors": 12000, "conversions": 552, "is_control": false}
+  ],
+  "guardrails": [
+    {
+      "name": "payment_error_rate",
+      "metric": "conversion_rate",
+      "direction": "decrease",
+      "max_relative_change": 0.05,
+      "variants": [
+        {"name": "control", "visitors": 12000, "conversions": 120},
+        {"name": "new_checkout", "visitors": 12000, "conversions": 210}
+      ]
+    }
+  ],
+  "secondary_metrics": [
+    {
+      "name": "add_to_cart_rate",
+      "metric": "conversion_rate",
+      "sequential_tau": 0.01,
+      "variants": [
+        {"name": "control", "visitors": 12000, "conversions": 3600},
+        {"name": "new_checkout", "visitors": 12000, "conversions": 3720}
+      ]
+    }
+  ]
+}
