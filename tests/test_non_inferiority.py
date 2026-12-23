@@ -304,6 +304,7 @@ def test_ships_the_non_inferior_arm_and_cites_its_deciding_bound() -> None:
         "value": same["non_inferiority"]["deciding_bound"],
     }
     assert "non-inferior" in rec["rationale"]
+    assert "worse than the control" not in rec["rationale"]
     # Not significant against 0: the plain fixed test would not ship it.
     assert same["significant"] is False
     plain = _analyze_csv(three_arms(), "--method", "fixed", "--recommend")
@@ -317,6 +318,22 @@ def test_ships_the_non_inferior_arm_with_the_largest_relative_lift() -> None:
     rec = data["recommendation"]
     assert rec["action"] == "ship_b"
     assert rec["evidence"]["value"] == data["comparisons"][1]["non_inferiority"]["deciding_bound"]
+
+
+@pytest.mark.parametrize("method", ["fixed", "sequential"])
+@pytest.mark.parametrize("others", ["", "worse,1000000,95000\n"], ids=["one", "several"])
+def test_shipping_a_significant_loss_within_the_margin_says_so(
+    tmp_path: Path, method: str, others: str
+) -> None:
+    csv = two_arms((1_000_000, 100_000), (1_000_000, 97_000)) + others
+    report = tmp_path / "report.md"
+    data = recommend(csv, "0.10", "--method", method, "--report", str(report))
+    rec = data["recommendation"]
+    assert rec["action"] == "ship_treatment"
+    assert data["comparisons"][0]["significant"] is True
+    sentence = "treatment is also significantly worse than the control (-3.00%), within the margin."
+    assert sentence in rec["rationale"]
+    assert sentence in report.read_text(encoding="utf-8")
 
 
 def test_superiority_is_claimed_only_when_the_test_against_0_is_significant() -> None:
