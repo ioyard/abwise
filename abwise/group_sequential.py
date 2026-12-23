@@ -591,6 +591,16 @@ def information_fractions(
     return [_information(arms, control, treatment) / planned for arms in looks]
 
 
+def alpha_spent_early_look(fractions: Sequence[float], *, final: bool) -> int | None:
+    """The 1-indexed look before the planned final one that spent the last of alpha, if any.
+
+    A comparison reaches fraction 1 before ``max_n_total`` when its split moves towards even (a
+    ramp). No later look can reject, the planned final one included.
+    """
+    interim = fractions[:-1] if final else fractions
+    return next((k for k, t in enumerate(interim, start=1) if t >= 1.0), None)
+
+
 class GroupSequentialHistory(LookHistory):
     """The looks of one group-sequential test, read from (and written to) ``path``.
 
@@ -747,6 +757,14 @@ class GroupSequentialHistory(LookHistory):
     def critical_values(self) -> dict[str, float]:
         """Each comparison's two-sided boundary on ``|z|`` at this look (``inf``: none)."""
         return {name: critical[-1] for name, critical in self.critical.items()}
+
+    @property
+    def alpha_spent_early(self) -> bool:
+        """Whether any comparison spent all its alpha before the planned final look."""
+        return any(
+            alpha_spent_early_look(fractions, final=self.final) is not None
+            for fractions in self.fractions.values()
+        )
 
     def decide(self, comparisons: list[ComparisonResult], correction: str) -> None:
         """Set each comparison's repeated p-value and verdict, kept from its first crossing.
