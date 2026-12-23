@@ -112,7 +112,11 @@ class BayesianLookHistory(LookHistory):
         header = self._header_changes(inp)
         decreases = self._visitor_decreases(inp)
         if not force:
-            self._reject_stale(inp, decreases)
+            advice = (
+                " If the data was restated (deduplication, bot filtering), pass --force to analyze "
+                "it anyway (flagged state_mismatch)."
+            )
+            self._reject_stale(inp, decreases, advice=advice)
         if header or (decreases and not force):
             listed = "\n".join(f"  - {c}" for c in [*header.values(), *decreases])
             advice = [

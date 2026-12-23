@@ -390,23 +390,18 @@ class LookHistory:
         self._data = data
         return None
 
-    def _reject_stale(self, inp: AnalysisInput, fell: list[str], *, can_force: bool = True) -> None:
+    def _reject_stale(self, inp: AnalysisInput, fell: list[str], *, advice: str = "") -> None:
         """Raise ``StateError`` when ``inp`` is an older look and counts ``fell`` since the last."""
         look = self._recorded_look(inp) if fell else None
         if look is None:
             return
         label = f" (look_id {look['look_id']!r})" if look.get("look_id") else ""
         listed = "\n".join(f"  - {item}" for item in fell)
-        advice = (
-            " If these are the current totals (a restatement, say), pass --force to analyze them "
-            "anyway (flagged state_mismatch)."
-        )
         raise StateError(
             f"This input is identical to look {look['look_number']}{label} in {self.path}, but "
             f"counts were higher at the last look (look {self.looks[-1]['look_number']}):\n"
             f"{listed}\n"
-            "An older file was probably passed: pass the latest cumulative data."
-            f"{advice if can_force else ''}"
+            f"An older file was probably passed: pass the latest cumulative data.{advice}"
         )
 
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
@@ -431,9 +426,7 @@ class LookHistory:
             self.mismatches, self.forced = list(replay["mismatches"]), replay["forced"]
             return
         mismatches = find_mismatches()
-        lower_counts = self._count_mismatches(inp)
         if mismatches and not force:
-            self._reject_stale(inp, self._count_mismatches(inp, self.looks[-1:]))
             listed = "\n".join(f"  - {m}" for m in mismatches)
             only_renamed = all(m.startswith("experiment_name:") for m in mismatches)
             force_advice = (
@@ -441,11 +434,13 @@ class LookHistory:
                 if only_renamed
                 else " Pass --force to record the look anyway (flagged state_mismatch)."
             )
-            if lower_counts:
+            if self._count_mismatches(inp):
                 force_advice += (
                     " If bot filtering or deduplication lowered the counts, start a new state file "
                     "instead, with this file's sequential_tau as --sequential-tau."
                 )
+            fell = self._count_mismatches(inp, self.looks[-1:])
+            self._reject_stale(inp, fell, advice=force_advice)
             raise StateError(
                 f"This look does not continue the sequential experiment in {self.path} "
                 f"(look {self.look_number}):\n{listed}\n"

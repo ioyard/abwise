@@ -87,6 +87,8 @@ def test_an_older_look_with_lower_counts_needs_force(tmp_path: Path, method: str
     needle = "visitors for control decreased from 20000 to 10000"
     invoke_fails(stale, 1, "identical to look 1", "day-1", needle)
     assert ("--force" in stale.output) == (method != "group-sequential")
+    # A restatement needs a new file only where evidence is carried from look to look.
+    assert ("start a new state file" in stale.output) == (method == "sequential")
     assert state.read_bytes() == before
     if method == "group-sequential":
         return

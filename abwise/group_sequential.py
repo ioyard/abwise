@@ -707,7 +707,7 @@ class GroupSequentialHistory(LookHistory):
             mismatches = find_mismatches()
             if mismatches:
                 fell = self._count_mismatches(inp, self.looks[-1:])
-                self._reject_stale(inp, fell, can_force=False)
+                self._reject_stale(inp, fell)
                 listed = "\n".join(f"  - {m}" for m in mismatches)
                 raise StateError(
                     f"This look does not continue the group-sequential test in {self.path} "
