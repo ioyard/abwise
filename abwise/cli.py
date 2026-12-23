@@ -576,7 +576,7 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     default=None,
     help=(
         "Which way the primary metric improves: 'decrease' for churn, refunds or delivery time. "
-        "Never guessed from the metric. Not with --non-inferiority-margin. "
+        "Never guessed from the metric. "
         "[default: increase]"
     ),
 )
@@ -752,7 +752,8 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     help=(
         "Fixed and sequential: relative non-inferiority margin, a fraction of the control (e.g. 0.02 "
         "for 2%). A treatment passes when its relative interval's lower bound is above "
-        "-MARGIN (one-sided at alpha_per_comparison / 2). Not with holm, bh, ebh, strata or a ROPE."
+        "-MARGIN, or its upper bound below MARGIN with --primary-direction decrease (one-sided at "
+        "alpha_per_comparison / 2). Not with holm, bh, ebh, strata or a ROPE."
     ),
 )
 @_option(
@@ -1050,18 +1051,6 @@ def analyze(
 
     if rope is not None and relative_rope is not None:
         raise click.UsageError("Specify either --rope or --relative-rope, not both.")
-    if primary_direction == "decrease":
-        from .parsing import primary_direction_conflict
-
-        conflict = primary_direction_conflict(
-            {
-                "primary_direction": primary_direction,
-                "non_inferiority_margin": non_inferiority_margin,
-            },
-            cli=True,
-        )
-        if conflict is not None:
-            raise click.UsageError(conflict)
     parsed_rope: list[float] | None = None
     if rope is not None:
         try:
@@ -1337,12 +1326,6 @@ def analyze(
                 f"This decision_policy.enabled is set in [tool.abwise] in {config_source}: "
                 "remove it there, pass --no-recommend, or pass --no-config."
             )
-    if input_payload.get("primary_direction") == "decrease":
-        from .parsing import primary_direction_conflict
-
-        conflict = primary_direction_conflict(input_payload, cli=primary_direction is not None)
-        if conflict is not None:
-            raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
     for flag, bounds in (("--rope", parsed_rope), ("--relative-rope", parsed_relative_rope)):
         if bounds is None:
             continue

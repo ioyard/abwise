@@ -211,6 +211,59 @@ def test_a_flat_churn_test_is_reported_as_ruling_out_a_drop(tmp_path: Path) -> N
     assert "rules out a drop beyond -0.4 pp" in report
 
 
+@pytest.mark.parametrize("method", ["fixed", "sequential"])
+@pytest.mark.parametrize(
+    ("means", "fixed_action"),
+    [
+        ((10.0, 10.02, 9.98), "ship_B"),  # the lowest of two non-inferior arms
+        ((10.0, 10.45, 10.6), "do_not_ship"),
+    ],
+)
+def test_a_non_inferiority_margin_under_decrease_decides_on_the_upper_bound(
+    method: str, means: tuple[float, ...], fixed_action: str
+) -> None:
+    margin = {"non_inferiority_margin": 0.05, "n": 60000}
+    lower = invoke_ok(
+        "analyze", "-", stdin=_means(method, 1, *means, primary_direction="decrease", **margin)
+    )
+    mirror = invoke_ok("analyze", "-", stdin=_means(method, -1, *means, **margin))
+    assert validate_json_schema(lower, get_schema("analyze-output")) == []
+    rec, theirs = lower["recommendation"], mirror["recommendation"]
+    assert rec["action"] == theirs["action"]
+    assert rec["risk_flags"] == theirs["risk_flags"]
+    if method == "fixed":
+        assert rec["action"] == fixed_action
+        assert rec["evidence"]["kind"] == "relative_ci_high"
+        assert "upper bound" in rec["rationale"]
+        assert "the margin of +5.00%" in rec["rationale"]
+    for ours, other in zip(lower["comparisons"], mirror["comparisons"], strict=True):
+        verdict = ours["non_inferiority"]
+        assert verdict["deciding_bound"] == ours["relative_ci_high"]
+        assert verdict["non_inferior"] is other["non_inferiority"]["non_inferior"]
+
+
+def test_a_non_inferiority_loss_stays_a_rollback_across_looks(tmp_path: Path) -> None:
+    def look(sign: int, n: int, mean: float) -> dict:
+        extra = {"primary_direction": "decrease"} if sign == 1 else {}
+        payload = _means("sequential", sign, 10.0, mean, n=n, non_inferiority_margin=0.05, **extra)
+        state = tmp_path / f"state{sign}.json"
+        out = invoke_ok("analyze", "-", "--state", state, stdin=payload)
+        assert validate_json_schema(out, get_schema("analyze-output")) == []
+        return out
+
+    seen = []
+    # Non-inferior at look 1, then a rise whose whole interval is beyond the margin.
+    for n, mean in ((60000, 9.9), (120000, 11.0), (180000, 10.7)):
+        lower, mirror = look(1, n, mean), look(-1, n, mean)
+        verdicts = [out["comparisons"][0]["non_inferiority"] for out in (lower, mirror)]
+        assert verdicts[0]["non_inferior"] is verdicts[1]["non_inferior"]
+        assert verdicts[0]["non_inferior_look"] == verdicts[1]["non_inferior_look"]
+        action = lower["recommendation"]["action"]
+        assert action == mirror["recommendation"]["action"]
+        seen.append((action, verdicts[0]["non_inferior_look"]))
+    assert seen == [("ship_A", 1), ("stop_and_rollback", None), ("stop_and_rollback", None)]
+
+
 def test_a_rope_that_calls_no_drop_meaningful_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

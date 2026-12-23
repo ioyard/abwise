@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import numbers
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import MISSING, asdict, fields, is_dataclass, replace
 from typing import Any, TypeGuard, cast
 
@@ -1758,40 +1758,11 @@ def _validate_non_inferiority(inp: AnalysisInput) -> None:
         raise ValueError(conflict)
 
 
-def primary_direction_conflict(settings: Mapping[str, Any], *, cli: bool) -> str | None:
-    """Why ``primary_direction`` 'decrease' cannot run with these settings, or None when it can.
-
-    ``settings`` maps input fields to their values. The margin still puts the tolerated
-    change below 0.
-    """
-
-    def named(field: str) -> str:
-        return "--" + field.replace("_", "-") if cli else field
-
-    if settings.get("primary_direction") != "decrease":
-        return None
-    decrease = f"{named('primary_direction')} decrease"
-    given = [
-        named(field) for field in ("non_inferiority_margin",) if settings.get(field) is not None
-    ]
-    if not given:
-        return None
-    return (
-        f"{decrease} cannot be combined with {', '.join(given)} yet: "
-        f"{'it reads' if len(given) == 1 else 'they read'} a higher metric as better. Leave "
-        f"{'it' if len(given) == 1 else 'them'} out and compare the interval with your limit "
-        "yourself."
-    )
-
-
 def _validate_primary_direction(inp: AnalysisInput) -> None:
     if inp.primary_direction not in DIRECTIONS:
         raise ValueError(
             f"primary_direction must be 'increase' or 'decrease', got {inp.primary_direction!r}."
         )
-    conflict = primary_direction_conflict(vars(inp), cli=False)
-    if conflict is not None:
-        raise ValueError(conflict)
 
 
 def _validate_planned_n_total(inp: AnalysisInput) -> None:

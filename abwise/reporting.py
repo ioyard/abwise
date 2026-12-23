@@ -872,24 +872,32 @@ def _exec_lift_bullet(
     return f"- **Lift**: {summary}{_early_stop_note(result)}"
 
 
-def _non_inferiority_text(ni: NonInferiorityResult) -> str:
+def _non_inferiority_text(ni: NonInferiorityResult, *, lower_is_better: bool = False) -> str:
     """One comparison's non-inferiority verdict, with the bound it was decided on."""
     if ni.non_inferior is None or ni.deciding_bound is None:
         return f"undetermined ({ni.null_reason})"
-    bound, margin = f"{ni.deciding_bound:.2%}", f"{-ni.margin:.2%}"
+    bound = f"{ni.deciding_bound:.2%}"
+    edge, margin, passes, fails = (
+        ("upper", f"{ni.margin:+.2%}", "<", ">=")
+        if lower_is_better
+        else ("lower", f"{-ni.margin:.2%}", ">", "<=")
+    )
     if ni.non_inferior:
         at_look = "" if ni.non_inferior_look is None else f" at look {ni.non_inferior_look}"
-        return f"non-inferior (lower bound {bound}{at_look} > {margin})"
-    return f"not shown (lower bound {bound} <= {margin})"
+        return f"non-inferior ({edge} bound {bound}{at_look} {passes} {margin})"
+    return f"not shown ({edge} bound {bound} {fails} {margin})"
 
 
 def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None) -> str:
     if focal is None:
         return "- **Evidence**: No statistical comparisons available."
     if focal.non_inferiority is not None:
+        verdict = _non_inferiority_text(
+            focal.non_inferiority, lower_is_better=_lower_is_better(result)
+        )
         return (
             f"- **Evidence**: Non-inferiority of `{focal.treatment}` at a relative margin of "
-            f"{focal.non_inferiority.margin:.2%}: {_non_inferiority_text(focal.non_inferiority)}."
+            f"{focal.non_inferiority.margin:.2%}: {verdict}."
         )
 
     if result.method == "bayesian":
@@ -1373,7 +1381,8 @@ def _comparison_lines(
         text = _ROPE_STATUS_TEXT[comp.rope_status].format(beyond=side.beyond, bound=side.bound)
         lines.append(f"  - ROPE: {text}")
     if comp.non_inferiority is not None:
-        lines.append(f"  - Non-inferiority: {_non_inferiority_text(comp.non_inferiority)}")
+        verdict = _non_inferiority_text(comp.non_inferiority, lower_is_better=lower_is_better)
+        lines.append(f"  - Non-inferiority: {verdict}")
 
     if method == "bayesian":
         lines.extend(
@@ -1848,8 +1857,9 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         )
     if settings.non_inferiority is not None:
         ni = settings.non_inferiority
+        limit = f"{ni['margin']:+.2%}" if _lower_is_better(result) else f"{-ni['margin']:.2%}"
         lines.append(
-            f"- Non-inferiority margin (relative lift): `{-ni['margin']:.2%}`, one-sided "
+            f"- Non-inferiority margin (relative lift): `{limit}`, one-sided "
             f"alpha `{ni['one_sided_alpha']:g}` per comparison"
         )
     if result.method == "bayesian":

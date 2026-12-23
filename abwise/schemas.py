@@ -397,7 +397,10 @@ def _sequential_look_schema() -> dict[str, Any]:
                             "type": ["number", "null"],
                             "description": (
                                 "This look's relative_ci_high. Below -margin, it ends the "
-                                "non_inferiority verdicts of earlier looks. Absent in looks "
+                                "non_inferiority verdicts of earlier looks. When "
+                                "primary_direction is 'decrease' the two bounds swap roles: a "
+                                "later verdict can stand on this one, and relative_ci_low above "
+                                "margin ends earlier ones. Absent in looks "
                                 "written before abwise recorded it."
                             ),
                         },
@@ -1459,7 +1462,9 @@ def _comparison_result_schema() -> dict[str, Any]:
                                 "type": ["number", "null"],
                                 "description": (
                                     "relative_ci_low, the lower bound of the "
-                                    "(1 - alpha_per_comparison) relative interval; null when "
+                                    "(1 - alpha_per_comparison) relative interval, or "
+                                    "relative_ci_high, its upper bound, when "
+                                    "primary_direction is 'decrease'; null when "
                                     "there is no finite bound. When the verdict stands from an "
                                     "earlier look (non_inferior_look), that look's bound."
                                 ),
@@ -1467,7 +1472,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                             "non_inferior": {
                                 "type": ["boolean", "null"],
                                 "description": (
-                                    "true when deciding_bound > -margin: a one-sided test at "
+                                    "true when deciding_bound > -margin (< margin when "
+                                    "primary_direction is 'decrease'): a one-sided test at "
                                     "alpha_per_comparison / 2. null with null_reason when "
                                     "deciding_bound is null."
                                 ),
@@ -1974,7 +1980,7 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "recommendation, probability_beats_control, expected_loss, probability_best, "
                     "multi_arm_expected_loss and stratified.regressions. Lifts, intervals, "
                     "p-values and e-values keep their sign, and guardrails and secondary metrics "
-                    "are not affected. 'decrease' is not allowed with non_inferiority_margin."
+                    "are not affected."
                 ),
             },
             "quantile": _QUANTILE_LEVEL_INPUT,
@@ -2159,9 +2165,10 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "fraction of the control (e.g. 0.02 for 2%). method='fixed' or 'sequential' "
                     "only. Each "
                     "comparison reports non_inferiority: non-inferior when relative_ci_low "
-                    "> -margin, a one-sided test at alpha_per_comparison / 2. With the "
+                    "> -margin (relative_ci_high < margin when primary_direction is 'decrease'), a "
+                    "one-sided test at alpha_per_comparison / 2. With the "
                     "recommendation on, ships the non-inferior treatment with the largest "
-                    "relative lift, otherwise do_not_ship (for sequential, stop_and_rollback "
+                    "relative lift (the smallest under 'decrease'), otherwise do_not_ship (for sequential, stop_and_rollback "
                     "when every treatment is significantly worse, else "
                     "continue_collecting_data). Not with strata, correction 'holm', 'bh' or "
                     "'ebh', rope or relative_rope."
@@ -3383,7 +3390,9 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "probability that the effect is real. 'relative_ci_low' (with "
                     "non_inferiority_margin) is the deciding bound of a non-inferiority "
                     "decision: the shipped treatment's relative_ci_low, or the highest one "
-                    "when none clears -margin. 'rule' means a read below planned_n_total, a "
+                    "when none clears -margin. 'relative_ci_high' takes its place when "
+                    "primary_direction is 'decrease': the shipped treatment's, or the lowest one "
+                    "when none is below margin. 'rule' means a read below planned_n_total, a "
                     "failed guardrail, unit check, balance check (stratum SRM, covariate "
                     "imbalance/leakage, differential blank outcomes), or compromised --state history decided the action, not one "
                     "statistic; its value is null and the details are in 'rationale', 'guardrails' "
@@ -3417,14 +3426,14 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "properties": {
                             "kind": {
                                 "type": "string",
-                                "const": "relative_ci_low",
+                                "enum": ["relative_ci_low", "relative_ci_high"],
                                 "description": (
                                     "'value' is a bound on the relative lift, not a probability."
                                 ),
                             },
                             "value": {
                                 "type": "number",
-                                "description": "The deciding relative_ci_low.",
+                                "description": "The deciding relative interval bound.",
                             },
                         },
                         "required": ["kind", "value"],

@@ -300,17 +300,20 @@ def attach_rope_status(
     return comparisons
 
 
-def attach_non_inferiority(comparisons: list[ComparisonResult], margin: float | None) -> None:
+def attach_non_inferiority(
+    comparisons: list[ComparisonResult], margin: float | None, *, lower_is_better: bool = False
+) -> None:
     """Set ``non_inferiority`` on each comparison in place (issue #372).
 
     A treatment is non-inferior when its relative interval's lower bound lies above
-    ``-margin``. The interval is at 1 - alpha_per_comparison, so that is a one-sided test at
+    ``-margin``, or with ``lower_is_better`` when its upper bound lies below ``margin``. The
+    interval is at 1 - alpha_per_comparison, so that is a one-sided test at
     half of alpha_per_comparison. Without a finite bound there is no verdict.
     """
     if margin is None:
         return
     for comp in comparisons:
-        bound = comp.relative_ci_low
+        bound = comp.relative_ci_high if lower_is_better else comp.relative_ci_low
         if bound is None:
             comp.non_inferiority = NonInferiorityResult(
                 margin=margin,
@@ -322,5 +325,7 @@ def attach_non_inferiority(comparisons: list[ComparisonResult], margin: float | 
             )
             continue
         comp.non_inferiority = NonInferiorityResult(
-            margin=margin, deciding_bound=bound, non_inferior=bound > -margin
+            margin=margin,
+            deciding_bound=bound,
+            non_inferior=bound < margin if lower_is_better else bound > -margin,
         )
