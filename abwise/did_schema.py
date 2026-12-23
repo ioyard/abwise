@@ -6,6 +6,12 @@ from typing import Any
 
 from .models import SCHEMA_VERSION
 
+ABWISE_VERSION: dict[str, Any] = {
+    "type": "string",
+    "minLength": 1,
+    "description": "The abwise release that produced this output, such as '1.4.0'.",
+}
+
 
 def _object(properties: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -73,6 +79,7 @@ def _shared_properties() -> dict[str, Any]:
     ]
     return {
         "schema_version": {"type": "string", "const": SCHEMA_VERSION},
+        "abwise_version": ABWISE_VERSION,
         "method": {"type": "string", "const": "did"},
         "design": {"type": "string", "enum": ["common_timing", "switchback"]},
         "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
@@ -144,6 +151,7 @@ def build_did_output_schema() -> dict[str, Any]:
         **_object(
             {
                 "schema_version": shared["schema_version"],
+                "abwise_version": shared["abwise_version"],
                 "method": shared["method"],
                 "design": shared["design"],
                 "alpha": shared["alpha"],
@@ -174,6 +182,7 @@ def build_did_validate_output_schema() -> dict[str, Any]:
         **_object(
             {
                 "schema_version": shared["schema_version"],
+                "abwise_version": shared["abwise_version"],
                 "valid": {"type": "boolean", "const": True},
                 "method": shared["method"],
                 "design": shared["design"],

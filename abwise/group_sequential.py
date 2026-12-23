@@ -940,6 +940,7 @@ class GroupSequentialHistory(LookHistory):
                 "srm_p_value": result.srm.p_value,
                 "look_id": result.analysis_settings.look_id,
                 "input_hash": result.analysis_settings.input_hash,
+                "abwise_version": result.analysis_settings.abwise_version,
                 "arms": {v.name: {f: _count(v, f) for f in fields} for v in inp.variants},
                 "n_total": self.n_total,
                 "final_look": self.final,

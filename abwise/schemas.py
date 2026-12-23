@@ -3,7 +3,11 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from .did_schema import build_did_output_schema, build_did_validate_output_schema
+from .did_schema import (
+    ABWISE_VERSION,
+    build_did_output_schema,
+    build_did_validate_output_schema,
+)
 from .models import SCHEMA_VERSION
 from .state import STATE_SCHEMA_VERSION
 
@@ -218,6 +222,13 @@ _LOOK_IDENTITY: dict[str, Any] = {
             "The look's analysis_settings.input_hash. A run with the last look's hash replays "
             "that look and records nothing. Absent in looks written before abwise recorded it, "
             "which are never matched."
+        ),
+    },
+    "abwise_version": {
+        **ABWISE_VERSION,
+        "description": (
+            "The abwise release that computed the look. Looks from different releases continue "
+            "one experiment. Absent in looks written before abwise recorded it."
         ),
     },
 }
@@ -2281,6 +2292,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "statistical payload, excluding look_id and input_interpretation."
                         ),
                     },
+                    "abwise_version": ABWISE_VERSION,
                     "sequential_state": _nullable(_sequential_state_settings_schema()),
                     "group_sequential": _nullable(_group_sequential_settings_schema()),
                     "config_source": {
@@ -2388,6 +2400,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "decision_policy",
                     "input_interpretation",
                     "input_hash",
+                    "abwise_version",
                     "sequential_state",
                     "group_sequential",
                     "config_source",
@@ -3124,6 +3137,7 @@ def build_validate_output_schema() -> dict[str, Any]:
         },
         "properties": {
             "schema_version": {"type": "string", "const": SCHEMA_VERSION},
+            "abwise_version": ABWISE_VERSION,
             "valid": {"type": "boolean", "const": True},
             "experiment_name": {"type": "string"},
             "method": {
@@ -3199,6 +3213,7 @@ def build_validate_output_schema() -> dict[str, Any]:
         },
         "required": [
             "schema_version",
+            "abwise_version",
             "valid",
             "experiment_name",
             "method",
@@ -3532,6 +3547,7 @@ def build_duration_output_schema() -> dict[str, Any]:
         "type": "object",
         "properties": {
             "schema_version": {"type": "string", "const": SCHEMA_VERSION},
+            "abwise_version": ABWISE_VERSION,
             "method": {
                 "type": "string",
                 "enum": ["sequential", "fixed", "bayesian", "group-sequential"],
@@ -3626,6 +3642,7 @@ def build_duration_output_schema() -> dict[str, Any]:
         },
         "required": [
             "schema_version",
+            "abwise_version",
             "method",
             "estimated_days",
             "recommended_weeks",
@@ -3653,6 +3670,7 @@ def build_power_output_schema() -> dict[str, Any]:
         "type": "object",
         "properties": {
             "schema_version": {"type": "string", "const": SCHEMA_VERSION},
+            "abwise_version": ABWISE_VERSION,
             "solved_for": {
                 "type": "string",
                 "enum": ["power", "relative_mde", "absolute_mde"],
@@ -3725,6 +3743,7 @@ def build_power_output_schema() -> dict[str, Any]:
         },
         "required": [
             "schema_version",
+            "abwise_version",
             "solved_for",
             "method",
             "power",
@@ -3817,14 +3836,15 @@ def build_srm_output_schema() -> dict[str, Any]:
         "title": "abwise srm output",
         "description": (
             f"Output JSON contract for 'abwise srm' (schema_version {SCHEMA_VERSION}): the same "
-            "object as the 'srm' field of 'abwise analyze' output, plus schema_version."
+            "object as the 'srm' field of 'abwise analyze' output, plus schema_version and abwise_version."
         ),
         "type": "object",
         "properties": {
             "schema_version": {"type": "string", "const": SCHEMA_VERSION},
+            "abwise_version": ABWISE_VERSION,
             **srm["properties"],
         },
-        "required": ["schema_version", *srm["required"]],
+        "required": ["schema_version", "abwise_version", *srm["required"]],
         "additionalProperties": False,
     }
 
@@ -3841,6 +3861,7 @@ def build_doctor_output_schema() -> dict[str, Any]:
         "type": "object",
         "properties": {
             "schema_version": {"type": "string", "const": SCHEMA_VERSION},
+            "abwise_version": ABWISE_VERSION,
             "ok": {"type": "boolean", "description": "True when every check passed."},
             "checks": {
                 "type": "array",
@@ -3870,7 +3891,7 @@ def build_doctor_output_schema() -> dict[str, Any]:
                 },
             },
         },
-        "required": ["schema_version", "ok", "checks"],
+        "required": ["schema_version", "abwise_version", "ok", "checks"],
         "additionalProperties": False,
     }
 

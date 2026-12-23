@@ -253,6 +253,8 @@ class AnalysisSettings:
     decision_policy: dict[str, Any]
     input_interpretation: dict[str, Any]
     input_hash: str
+    # The abwise release that computed this result; never part of input_hash.
+    abwise_version: str
     # The look's place in a --state history (sequential only); None without --state.
     sequential_state: dict[str, Any] | None = None
     # The look's boundary and place in a group-sequential --state history; None otherwise.

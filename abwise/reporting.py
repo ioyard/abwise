@@ -2044,7 +2044,9 @@ def build_markdown_report(result: AnalysisResult) -> str:
             for comp in sec.comparisons:
                 lines.extend(_comparison_lines(comp, result.method))
 
-    lines.append("")
+    run_at = "" if settings.run_at is None else f" at `{settings.run_at}`"
+    footer = f"Computed by abwise `{settings.abwise_version}`{run_at}, input hash"
+    lines.extend(["", f"{footer} `{settings.input_hash}`", ""])
 
     return "\n".join(lines)
 

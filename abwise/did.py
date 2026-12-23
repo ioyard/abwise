@@ -671,6 +671,8 @@ def validate_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
     ``zero_variance`` is raised here only when all units move identically over time;
     ``analyze_panel`` also raises it when the model fits the panel exactly with the treatment.
     """
+    from . import __version__
+
     _check_leave_one_out_size(panel)
     panel, scale = _normalise(panel, alpha)
     design = _design(panel)
@@ -679,6 +681,7 @@ def validate_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
     pre_trend = _pre_trend_report(panel, design, alpha, scale)
     return {
         "schema_version": SCHEMA_VERSION,
+        "abwise_version": __version__,
         "valid": True,
         "method": "did",
         "design": design,
@@ -818,6 +821,8 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
 
 def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
     """The ``abwise did`` result for a validated panel (``abwise schema did-output``)."""
+    from . import __version__
+
     _check_leave_one_out_size(panel)
     raw = panel
     panel, scale = _normalise(panel, alpha)
@@ -860,6 +865,7 @@ def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
 
     return {
         "schema_version": SCHEMA_VERSION,
+        "abwise_version": __version__,
         "method": "did",
         "design": design,
         "alpha": alpha,

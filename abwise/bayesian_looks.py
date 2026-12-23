@@ -54,6 +54,7 @@ _LOOK_FIELDS = (
 )
 # Recorded since #354, always together; a look written before records neither and was not forced.
 _FORCE_FIELDS = ("forced", "mismatches")
+_VERSION_FIELD = "abwise_version"  # Recorded since #470.
 
 
 class BayesianLookHistory(LookHistory):
@@ -210,6 +211,7 @@ class BayesianLookHistory(LookHistory):
                 "timestamp": stamp,
                 "look_id": settings.look_id,
                 "input_hash": settings.input_hash,
+                "abwise_version": settings.abwise_version,
                 "visitors": {v.name: int(v.visitors) for v in inp.variants},
                 "recommendation_action": (
                     result.recommendation.action if result.recommendation is not None else None
@@ -276,10 +278,10 @@ def _look_problem(look: Any, number: int) -> str | None:
     """What is wrong with one recorded look, or None."""
     if not isinstance(look, dict):
         return " must be an object."
-    if set(look) not in (set(_LOOK_FIELDS), {*_LOOK_FIELDS, *_FORCE_FIELDS}):
+    if set(look) - {_VERSION_FIELD} not in (set(_LOOK_FIELDS), {*_LOOK_FIELDS, *_FORCE_FIELDS}):
         return (
             f" must have exactly the fields {', '.join(_LOOK_FIELDS)}, optionally with "
-            f"{' and '.join(_FORCE_FIELDS)} together."
+            f"{' and '.join(_FORCE_FIELDS)} together, and {_VERSION_FIELD}."
         )
     if "forced" in look:
         if not isinstance(look["forced"], bool):

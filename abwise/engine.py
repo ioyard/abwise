@@ -377,6 +377,8 @@ def _validate_analysis_input(
     inp: AnalysisInput, *, history: LookHistory | None = None
 ) -> dict[str, Any]:
     validate_input(inp)
+    from . import __version__
+
     _check_history(inp, history)
     control, treatments = _split_arms(inp.variants)
 
@@ -399,6 +401,7 @@ def _validate_analysis_input(
 
     return {
         "schema_version": SCHEMA_VERSION,
+        "abwise_version": __version__,
         "valid": True,
         "experiment_name": inp.experiment_name,
         "method": inp.method,
@@ -755,6 +758,8 @@ def build_analysis_settings(
     raw_interpretation = (
         input_interpretation if input_interpretation is not None else inp.input_interpretation
     )
+    from . import __version__
+
     uses_seed = _uses_random_seed(
         inp.method, raw_interpretation or {}, cross_fit_cuped=inp.cross_fit_cuped
     )
@@ -774,6 +779,7 @@ def build_analysis_settings(
         decision_policy=policy,
         input_interpretation=interpretation,
         input_hash=compute_input_hash(inp),
+        abwise_version=__version__,
         look_id=_validate_look_id(inp.look_id),
         run_at=None,
         rope=list(inp.rope) if inp.rope is not None else None,

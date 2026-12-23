@@ -57,10 +57,11 @@ class SrmCommandTests(unittest.TestCase):
                 )["srm"]
                 named = ",".join(f"arm{i}={n}" for i, n in enumerate(visitors, 1))
                 out = invoke_ok("srm", "--visitors", named, *split)
-                self.assertEqual(out.pop("schema_version"), "1")
+                versions = {k: out.pop(k) for k in ("schema_version", "abwise_version")}
+                self.assertEqual(versions["schema_version"], "1")
                 self.assertEqual(out, srm_block)
                 unnamed = invoke_ok("srm", "--visitors", _fmt(visitors), *split)
-                self.assertEqual(unnamed, {"schema_version": "1", **out, "variants": None})
+                self.assertEqual(unnamed, {**versions, **out, "variants": None})
 
     def test_json_counts_written_as_integral_floats_issue_569(self):
         out = invoke_ok("srm", "-", stdin='{"visitors": [50000.0, 48500]}')
@@ -79,7 +80,7 @@ class SrmCommandTests(unittest.TestCase):
             "analyze", "-", "--method", "fixed", "--no-config", stdin=json.dumps(payload)
         )["srm"]
         self.assertEqual(json.dumps(srm_block["observed"]), "[50000, 48500]")
-        named.pop("schema_version")
+        del named["schema_version"], named["abwise_version"]
         self.assertEqual(named, srm_block)
 
         for raw in ('{"visitors": [50000.5, 48500]}', '{"visitors": [true, 48500]}'):

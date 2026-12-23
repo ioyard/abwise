@@ -443,11 +443,12 @@ class SchemaValidationAgainstRealPayloadsTests(unittest.TestCase):
             self.assertEqual(res.exit_code, 0, res.output)
             self._assert_valid(json.loads(res.stdout), "srm-output")
         analyze_srm = self.schemas["analyze-output"]["$defs"]["SrmResult"]
+        versions = ["schema_version", "abwise_version"]
         self.assertEqual(
-            {k: v for k, v in schema["properties"].items() if k != "schema_version"},
+            {k: v for k, v in schema["properties"].items() if k not in versions},
             analyze_srm["properties"],
         )
-        self.assertEqual(schema["required"], ["schema_version", *analyze_srm["required"]])
+        self.assertEqual(schema["required"], [*versions, *analyze_srm["required"]])
         srm_fields = [f.name for f in dataclasses.fields(SrmResult)]
         self.assertEqual(sorted(analyze_srm["properties"]), sorted(srm_fields))
 
@@ -776,6 +777,7 @@ class SchemaModelSyncTests(unittest.TestCase):
         # config_source and config_unused are added by the CLI, which reads pyproject.toml.
         expected_out = {
             "schema_version",
+            "abwise_version",
             "config_source",
             "config_unused",
             *(f.name for f in dataclasses.fields(DurationPlan)),

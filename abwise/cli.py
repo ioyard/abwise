@@ -1404,7 +1404,10 @@ def doctor(strict: bool, text: bool) -> None:
                 f"- {icon} {check['name']}: {check['detail']} (required {check['required']})"
             )
     else:
-        _write_stdout(json.dumps({"schema_version": SCHEMA_VERSION, **result}, indent=2))
+        from . import __version__
+
+        versions = {"schema_version": SCHEMA_VERSION, "abwise_version": __version__}
+        _write_stdout(json.dumps({**versions, **result}, indent=2))
     if strict and not result["ok"]:
         raise SystemExit(1)
 
@@ -1472,6 +1475,7 @@ def srm(
 
     This is the same SRM check that analyze runs.
     """
+    from . import __version__
     from .connectors import build_srm_request_from_dict, parse_visitor_counts
     from .engine import evaluate_srm
 
@@ -1511,7 +1515,8 @@ def srm(
         raise click.ClickException(str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_SRM_OUT_OF_MEMORY) from exc
-    rendered = json.dumps({"schema_version": SCHEMA_VERSION, **asdict(result)}, indent=2)
+    versions = {"schema_version": SCHEMA_VERSION, "abwise_version": __version__}
+    rendered = json.dumps({**versions, **asdict(result)}, indent=2)
     _write_text(output_path or "-", rendered + "\n")
 
 

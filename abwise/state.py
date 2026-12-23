@@ -94,7 +94,7 @@ _LOOK_FIELDS = (
     "recommendation_action",
 )
 # Absent in looks written before each was recorded.
-_LOOK_OPTIONAL = ("srm_passed", "srm_p_value", "look_id", "input_hash")
+_LOOK_OPTIONAL = ("srm_passed", "srm_p_value", "look_id", "input_hash", "abwise_version")
 _INPUT_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 # Only a sequential state file tracks statistical guardrails (issue #484); absent in files
 # written before.
@@ -991,6 +991,7 @@ class LookHistory:
                 "srm_p_value": result.srm.p_value,
                 "look_id": result.analysis_settings.look_id,
                 "input_hash": result.analysis_settings.input_hash,
+                "abwise_version": result.analysis_settings.abwise_version,
                 "arms": {v.name: {f: _count(v, f) for f in fields} for v in inp.variants},
                 "comparisons": {
                     c.treatment: {
@@ -1509,6 +1510,10 @@ def _identity_problem(look: dict[str, Any]) -> str | None:
         not isinstance(look["input_hash"], str) or not _INPUT_HASH.fullmatch(look["input_hash"])
     ):
         return ".input_hash must be 'sha256:' followed by 64 hex digits."
+    if "abwise_version" in look and (
+        not isinstance(look["abwise_version"], str) or not look["abwise_version"]
+    ):
+        return ".abwise_version must be a non-empty string."
     return None
 
 
