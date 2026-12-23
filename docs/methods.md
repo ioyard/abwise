@@ -865,7 +865,53 @@ Top-level `comparisons`, `srm`, and `recommendation` continue to reflect the poo
 
 ### Checking for a novelty effect
 
-`analyze` takes a snapshot with no time dimension, so it has no built-in novelty check. To ask whether a lift fades, compare the lift across first-exposure cohorts with a stratified analysis:
+`analyze` has no built-in novelty check, but the way you build its input can answer two different questions:
+
+- **Does the lift fade as each user gets used to the change?** This is the usual meaning of a novelty effect. [Follow the same users](#following-the-same-users) over two windows.
+- **Does the lift depend on when a user joined the test?** [Compare first-exposure cohorts](#comparing-first-exposure-cohorts).
+
+#### Following the same users
+
+Measure each user over two equal windows after their own first exposure, for example days 0 to 6 and days 7 to 13. Keep only users whose second window has closed. The [same-user query](sql.md#same-users-for-a-novelty-check) returns one row per user. Then run this once, on the final data:
+
+<!-- docs-test: skip -->
+```bash
+abwise analyze same_users.csv --method fixed \
+  --columns variant=variant,numerator=orders_w2,denominator=orders_w1,unit=user_id
+```
+
+Each arm's value is its week 2 total over its week 1 total, so this tests whether the **relative** lift changed. In simulated data where the true lift fades from +10.8% in week 1 to +2.7% in week 2, with about 30,000 users per arm, the control's ratio is 1.006 and the treatment's is 0.920. `absolute_lift` is -0.086 (95% interval -0.108 to -0.065), so the lift faded. `ratio_components` gives the lift in each week as `relative_lift`: `denominator` is week 1 (+11.4%) and `numerator` is week 2 (+1.9%).
+
+To test whether the **absolute** lift changed, analyse each user's change instead:
+
+<!-- docs-test: skip -->
+```bash
+abwise analyze same_users.csv --method fixed --primary-metric arpu \
+  --columns variant=variant,outcome=orders_change,unit=user_id
+```
+
+On the same data the lift fell by 0.094 orders per user (95% interval 0.071 to 0.117). Ignore `relative_lift` here: it divides by the control's average change, which is close to 0.
+
+Use the ratio unless you need the absolute answer. Users often buy less in their second week whatever arm they are in, and a constant +10% of a smaller base is a smaller absolute lift. The table shows how often each check reports a difference at `alpha` 0.05, in 10,000 simulated tests per row with 30,000 users per arm and four weekly cohorts:
+
+| True effect | Ratio | Change | Cohorts |
+|---|---|---|---|
+| None | 5% | 5% | 5% |
+| Lift fades with each user's exposure, from +10.8% to +2.7% | 100% | 100% | 6% |
+| Constant +10%, and every user buys 20% less in week 2 | 5% | 40% | 5% |
+| Constant +15% for heavy users only, who tend to arrive first | 5% | 5% | 87% |
+
+What this cannot show:
+
+- **Why the lift changed.** Week 2 is also later in the calendar, so a treatment that worked better before a sale ended looks the same as one that users got tired of.
+- **A fade in something users do once.** The outcome must be able to happen in both windows, such as orders, sessions or revenue. A first purchase or a signup cannot.
+- **That a lift is stable, from a non-significant result.** Read the interval to see how large a fade the data still allows.
+
+Use whole weeks for both windows, so each holds every weekday. The change is a difference-in-differences on the same users. See Sadeghi et al. (2022), [Novelty and primacy: a long-term estimator for online experiments](https://arxiv.org/abs/2102.12893).
+
+#### Comparing first-exposure cohorts
+
+To ask whether the lift depends on when users joined, compare it across first-exposure cohorts with a stratified analysis:
 
 1. **Build the cohorts in SQL.** Give each unit the week (or, for a short test, the day) of its first exposure, and measure its outcome over the same window after that exposure, for example 7 days. Keep only units whose window has closed by the end of the data, so later cohorts are not judged on less exposure. See the [outcome window note](sql.md#cohorts-for-a-novelty-check) for the SQL.
 2. **Run the stratified analysis** with the cohort as the stratum, once, on the final data:
@@ -875,12 +921,13 @@ Top-level `comparisons`, `srm`, and `recommendation` continue to reflect the poo
    abwise analyze cohorts.csv --method fixed --stratum-column exposure_week
    ```
 
-3. **Read the cohorts' lifts and the interaction test.** Each entry of `stratified.strata` is one cohort (`name`, `weight`, `visitors`, `srm`, and `comparisons` with that cohort's `absolute_lift`, `relative_lift`, `p_value` and interval). Whether the cohorts differ is answered by `stratified.interactions`: the pairwise `contrasts` (`stratum_a`, `stratum_b`, `lift_a`, `lift_b`, `contrast`, `p_value`) and, under `fixed`, the omnibus `omnibus_q` and `omnibus_p_value`. A significant difference adds `subgroup_interaction_detected` to `risk_flags`; under `bayesian`, read `subgroup_interaction_detected` (which adjusts across cohort pairs at `1 - alpha / m`) rather than checking whether an unadjusted `(1 - alpha)` contrast interval excludes 0. A novelty effect shows as a lift that falls from the earliest cohort to the latest, with a contrast or omnibus test that says the cohorts differ. These tests compare absolute lifts, so also check that `relative_lift` falls: a constant relative lift on a falling baseline is flagged too.
+3. **Read the cohorts' lifts and the interaction test.** Each entry of `stratified.strata` is one cohort (`name`, `weight`, `visitors`, `srm`, and `comparisons` with that cohort's `absolute_lift`, `relative_lift`, `p_value` and interval). Whether the cohorts differ is answered by `stratified.interactions`: the pairwise `contrasts` (`stratum_a`, `stratum_b`, `lift_a`, `lift_b`, `contrast`, `p_value`) and, under `fixed`, the omnibus `omnibus_q` and `omnibus_p_value`. A significant difference adds `subgroup_interaction_detected` to `risk_flags`; under `bayesian`, read `subgroup_interaction_detected` (which adjusts across cohort pairs at `1 - alpha / m`) rather than checking whether an unadjusted `(1 - alpha)` contrast interval excludes 0. A significant difference says that users who joined at different times got different absolute lifts. Compare the cohorts' `relative_lift` too: a constant relative lift on a falling baseline is also flagged.
 
 What this cannot show:
 
-- **No interaction is not no novelty.** Interaction tests have much less power than the main comparison, since each cohort holds only part of the sample. A fading lift with a non-significant interaction is inconclusive, not reassuring.
-- **A fading lift is not proof of novelty.** Later cohorts are different users: the earliest cohort holds the most frequent visitors, who arrive first. A lift that is smaller in later cohorts is equally consistent with the treatment helping heavy users more than light ones. Only following the same users over time separates the two, and `analyze` does not do that.
+- **Whether the lift fades for each user.** Every cohort is measured over its own first week, so a lift that fades with each user's exposure is the same in every cohort. No sample size makes this check see it. [Follow the same users](#following-the-same-users) instead.
+- **Why the cohorts differ.** Later cohorts are different users: the earliest cohort holds the most frequent visitors, who arrive first. A lift that is smaller in later cohorts is equally consistent with the treatment helping heavy users more than light ones.
+- **That the cohorts are alike, from a non-significant result.** Interaction tests have much less power than the main comparison, since each cohort holds only part of the sample.
 - **The limits of stratified analysis apply.** Each cohort gets its own SRM check against `expected_split`, so a cohort exposed during a [traffic ramp](#when-traffic-ramps-during-the-test) fails it and raises `stratum_srm_detected`; the strata cannot be combined with `--state`, CUPED, `--winsorize` or `--bootstrap-samples`; and the caveats above about comparing per-stratum p-values hold here too.
 
 Two shortcuts look simpler but give the wrong answer:
