@@ -57,6 +57,7 @@ from .stats import (
     e_bh_adjusted_p_values,
     e_value_threshold,
     has_few_clusters,
+    interval_level,
     normal_two_sided_p,
     ratio_centred_sums,
 )
@@ -549,6 +550,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     degrees_of_freedom=float(df) if df is not None else None,
                     ci_low=float(ci[0]) if ci is not None else None,
                     ci_high=float(ci[1]) if ci is not None else None,
+                    ci_level=interval_level(alpha_comp) if ci is not None else None,
                     null_reason=null_reason,
                 )
             )
@@ -660,6 +662,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                     e_value=float(e_val),
                     ci_low=seq_ci[0],
                     ci_high=seq_ci[1],
+                    ci_level=interval_level(alpha_comp) if finite else None,
                     sequential_tau=float(tau),
                 )
             )
@@ -757,6 +760,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                         degrees_of_freedom=float(c_df) if c_df is not None else None,
                         ci_low=float(contrast_val - crit * se_int),
                         ci_high=float(contrast_val + crit * se_int),
+                        ci_level=interval_level(alpha_pair),
                     )
                 )
             adj_ps = adjust_p_values(raw_ps, correction)
@@ -819,6 +823,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                         e_value=float(e_val),
                         ci_low=contrast_ci[0],
                         ci_high=contrast_ci[1],
+                        ci_level=interval_level(alpha_pair) if finite else None,
                         sequential_tau=float(tau_int),
                     )
                 )
@@ -870,6 +875,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
                         probability_positive=prob_pos,
                         ci_low=float(ci_low),
                         ci_high=float(ci_high),
+                        ci_level=interval_level(inp.alpha),
                     )
                 )
 

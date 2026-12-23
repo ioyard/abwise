@@ -790,7 +790,7 @@ class TestFdrReportAgreesWithTheVerdict:
         line = next(
             ln
             for ln in text.splitlines()
-            if ln.startswith("  - Always-valid interval across looks")
+            if ln.startswith("  - 97.5% always-valid interval across looks")
         )
         assert "Bonferroni level" in line
         assert "not what the bh verdict is decided on" in line

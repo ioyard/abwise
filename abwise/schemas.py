@@ -967,6 +967,15 @@ def _ratio_component_schema(side: str) -> dict[str, Any]:
     }
 
 
+def _ci_level_schema(description: str) -> dict[str, Any]:
+    return {
+        "type": ["number", "null"],
+        "minimum": 0,
+        "maximum": 1,
+        "description": f"{description} Null exactly when ci_low and ci_high are null.",
+    }
+
+
 def _comparison_result_schema() -> dict[str, Any]:
     return {
         "type": "object",
@@ -1084,6 +1093,12 @@ def _comparison_result_schema() -> dict[str, Any]:
             },
             "ci_low": {"type": ["number", "null"]},
             "ci_high": {"type": ["number", "null"]},
+            "ci_level": _ci_level_schema(
+                "Level of ci_low/ci_high and of the relative interval: 1 - alpha for Bayesian, "
+                "1 - alpha_per_comparison for fixed, sequential and group-sequential (over all "
+                "looks for the last two), and 1 - 2 * alpha for a fixed or sequential guardrail's "
+                "comparison (alpha capped at 0.5)."
+            ),
             "relative_ci_low": {
                 "type": ["number", "null"],
                 "description": (
@@ -1190,6 +1205,7 @@ def _comparison_result_schema() -> dict[str, Any]:
             "non_inferiority",
             "ci_low",
             "ci_high",
+            "ci_level",
             "relative_ci_low",
             "relative_ci_high",
             "sequential_tau",
@@ -2648,6 +2664,10 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     },
                     "ci_low": {"type": ["number", "null"]},
                     "ci_high": {"type": ["number", "null"]},
+                    "ci_level": _ci_level_schema(
+                        "Level of ci_low/ci_high: 1 - alpha for Bayesian, otherwise corrected "
+                        "across this treatment's tested contrasts as well as across treatments."
+                    ),
                     "sequential_tau": {
                         "type": ["number", "null"],
                         "minimum": 0,
@@ -2685,6 +2705,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "probability_positive",
                     "ci_low",
                     "ci_high",
+                    "ci_level",
                     "sequential_tau",
                     "null_reason",
                 ],

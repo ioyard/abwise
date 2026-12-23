@@ -72,7 +72,7 @@ class BayesianReportTests(unittest.TestCase):
             variants=_variants(("control", 1_000_000, 500), ("v1", 1_000_000, 540)),
         )
         self.assertIn("- Absolute lift: +0.004 pp", report)
-        self.assertIn("- Confidence interval (absolute lift): [-0.002 pp, +0.01 pp]", report)
+        self.assertIn("- 95% confidence interval (absolute lift): [-0.002 pp, +0.01 pp]", report)
         self.assertNotIn("0.00 pp", report)
 
     def test_stratified_tables_print_a_rates_lift_in_pp(self):
@@ -120,7 +120,7 @@ class BayesianReportTests(unittest.TestCase):
             variants=_variants(("control", 20000, 800), ("v1", 20000, 900)),
             guardrails=[guardrail],
         )
-        self.assertIn("  - interval (absolute lift): [-0.50 pp, +1.00 pp]", report)
+        self.assertIn("  - 90% interval (absolute lift): [-0.50 pp, +1.00 pp]", report)
 
     def test_arpu_formatting_is_plain_float(self):
         report = _report(primary_metric="arpu", variants=_arpu_variants())

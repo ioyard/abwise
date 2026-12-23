@@ -341,6 +341,8 @@ class ComparisonResult:
     multi_arm_expected_loss: float | None = None
     ci_low: float | None = None
     ci_high: float | None = None
+    # Level of both intervals (0.975); None exactly when ci_low and ci_high are.
+    ci_level: float | None = None
     relative_ci_low: float | None = None
     relative_ci_high: float | None = None
     # The mSPRT mixing scale this comparison used (given or default); None unless sequential.
@@ -458,6 +460,8 @@ class InteractionContrast:
     probability_positive: float | None = None
     ci_low: float | None = None
     ci_high: float | None = None
+    # As ComparisonResult.ci_level.
+    ci_level: float | None = None
     sequential_tau: float | None = None
     null_reason: str | None = None
 

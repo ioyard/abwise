@@ -24,7 +24,7 @@ from .models import (
     StratifiedResult,
     VariantInput,
 )
-from .stats import CupedArm, arpu_mean_and_var
+from .stats import CupedArm, arpu_mean_and_var, interval_level
 
 # Location- and scale-invariant Jeffreys / reference prior on Normal(mu, sigma^2) for
 # Bayesian ARPU and CUPED: p(mu, sigma^2) proportional to 1 / sigma^2, the Normal-Inverse-Gamma
@@ -340,6 +340,7 @@ def _summarize_bayesian_draws(
                 probability_below_rope=p_below_rope,
                 ci_low=float(ci_low),
                 ci_high=float(ci_high),
+                ci_level=interval_level(alpha),
                 relative_ci_low=rel_ci_low,
                 relative_ci_high=rel_ci_high,
             )

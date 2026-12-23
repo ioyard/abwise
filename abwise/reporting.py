@@ -9,6 +9,7 @@ from .models import (
     ComparisonResult,
     DecisionEvidence,
     GuardrailResult,
+    InteractionContrast,
     NonInferiorityResult,
 )
 
@@ -506,10 +507,10 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
 
 
 def _interval_level(result: AnalysisResult) -> str:
-    """Level of every comparison interval, absolute and relative alike, such as '95%'.
+    """Level of the primary metric's intervals, such as '95%', for text about several of them.
 
     ``1 - alpha`` for Bayesian, which applies no correction, else ``1 - alpha_per_comparison``.
-    Secondary metrics cover every arm, so they share the primary's level.
+    A line about one interval prints that row's own ``ci_level``.
     """
     if result.method == "bayesian":
         return _fmt_level(1.0 - result.analysis_settings.alpha)
@@ -574,7 +575,8 @@ def _exec_lift_bullet(
             rel_lo = _fmt_exec_rel(focal.relative_ci_low)
             rel_hi = _fmt_exec_rel(focal.relative_ci_high)
             span += f", {rel_lo} to {rel_hi} relative"
-        level = _interval_level(result)
+        assert focal.ci_level is not None
+        level = _fmt_level(focal.ci_level)
         if custom_prior is not None:
             ci_part = f"{level} credible interval under the custom prior {custom_prior}: {span}"
         elif result.method == "bayesian":
@@ -582,7 +584,7 @@ def _exec_lift_bullet(
         elif result.method == "fixed":
             ci_part = f"{level} confidence interval: {span}"
         elif result.method == "group-sequential":
-            ci_part = f"repeated confidence interval: {lo} to {hi}"
+            ci_part = f"{level} repeated confidence interval: {lo} to {hi}"
         else:
             ci_part = f"{level} always-valid interval: {span}"
             seq = result.analysis_settings.sequential_state
@@ -955,7 +957,6 @@ def _executive_summary_lines(result: AnalysisResult) -> list[str]:
 def _comparison_lines(
     comp: ComparisonResult,
     method: str,
-    level: str,
     *,
     cuped: bool = False,
     custom_prior: bool = False,
@@ -1011,10 +1012,9 @@ def _comparison_lines(
             f"  - Effective clusters: {_fmt_float(den.control_effective_clusters, 1)} control, "
             f"{_fmt_float(den.treatment_effective_clusters, 1)} treatment"
         )
+    level = f"{_fmt_level(comp.ci_level)} " if comp.ci_level is not None else ""
     if method == "bayesian":
-        credible = f"{level} credible interval" + (
-            " under the custom prior" if custom_prior else ""
-        )
+        credible = f"{level}credible interval" + (" under the custom prior" if custom_prior else "")
         lines.append(f"  - {credible} (absolute lift): [{ci_low_display}, {ci_high_display}]")
         if comp.relative_ci_low is not None and comp.relative_ci_high is not None:
             lines.append(
@@ -1023,26 +1023,26 @@ def _comparison_lines(
             )
     elif method == "fixed":
         lines.append(
-            f"  - Confidence interval (absolute lift): [{ci_low_display}, {ci_high_display}]"
+            f"  - {level}confidence interval (absolute lift): [{ci_low_display}, {ci_high_display}]"
         )
         if comp.relative_ci_low is not None and comp.relative_ci_high is not None:
             lines.append(
-                f"  - {level} confidence interval (relative lift): "
+                f"  - {level}confidence interval (relative lift): "
                 f"[{_fmt_pct(comp.relative_ci_low)}, {_fmt_pct(comp.relative_ci_high)}]"
             )
     elif method == "group-sequential":
         lines.append(
-            f"  - Repeated confidence interval (absolute lift): "
+            f"  - {level}repeated confidence interval (absolute lift): "
             f"[{ci_low_display}, {ci_high_display}]"
         )
     else:
         lines.append(
-            f"  - Always-valid confidence interval (absolute lift): "
+            f"  - {level}always-valid confidence interval (absolute lift): "
             f"[{ci_low_display}, {ci_high_display}]"
         )
         if comp.relative_ci_low is not None and comp.relative_ci_high is not None:
             lines.append(
-                f"  - {level} always-valid confidence interval (relative lift): "
+                f"  - {level}always-valid confidence interval (relative lift): "
                 f"[{_fmt_pct(comp.relative_ci_low)}, {_fmt_pct(comp.relative_ci_high)}]"
             )
     if comp.rope_status is not None:
@@ -1157,8 +1157,10 @@ def _guardrail_lines(guardrails: list[GuardrailResult], method: str) -> list[str
         )
         if g.comparison is not None:
             comp = g.comparison
+            level = f"{_fmt_level(comp.ci_level)} " if comp.ci_level is not None else ""
             entry.append(
-                f"  - interval (absolute lift): {_fmt_lift_interval(comp.ci_low, comp.ci_high, comp.metric)}"
+                f"  - {level}interval (absolute lift): "
+                f"{_fmt_lift_interval(comp.ci_low, comp.ci_high, comp.metric)}"
             )
             if method == "bayesian":
                 entry.append(
@@ -1281,7 +1283,7 @@ def _sequential_comparison_lines(result: AnalysisResult, comp: ComparisonResult)
         f"  - Running max e-value: {_fmt_float(seq['running_max_e_values'][comp.treatment], 4)} "
         f"(look {seq['running_max_look_numbers'][comp.treatment]})",
         f"  - Decided on e-value: {_fmt_float(seq['decision_e_values'][comp.treatment], 4)}",
-        f"  - Always-valid interval across looks ({label}): {interval}",
+        f"  - {_interval_level(result)} always-valid interval across looks ({label}): {interval}",
     ]
 
 
@@ -1658,14 +1660,12 @@ def build_markdown_report(result: AnalysisResult) -> str:
     lines.extend(["", "## Variant Comparisons"])
 
     bootstrap_ci = interp.get("bootstrap_ci")
-    interval_level = _interval_level(result)
     adjusted = _arm_means_cuped_adjusted(result)
     for comp in result.comparisons:
         lines.extend(
             _comparison_lines(
                 comp,
                 result.method,
-                interval_level,
                 cuped=adjusted,
                 custom_prior=_custom_prior_name(result) is not None,
             )
@@ -1718,7 +1718,7 @@ def build_markdown_report(result: AnalysisResult) -> str:
         for sec in result.secondary_metrics:
             lines.extend(["", f"### {sec.name} (`{sec.metric}`)"])
             for comp in sec.comparisons:
-                lines.extend(_comparison_lines(comp, result.method, interval_level))
+                lines.extend(_comparison_lines(comp, result.method))
 
     lines.append("")
 
@@ -1743,6 +1743,12 @@ def _fmt_lift_interval(lo: float | None, hi: float | None, metric: str) -> str:
     return f"[{_fmt_float(lo)}, {_fmt_float(hi)}]"
 
 
+def _fmt_contrast_interval(c: InteractionContrast, metric: str) -> str:
+    """A contrast's interval and its level, which can differ between the rows of one table."""
+    interval = _fmt_lift_interval(c.ci_low, c.ci_high, metric)
+    return interval if c.ci_level is None else f"{interval} ({_fmt_level(c.ci_level)})"
+
+
 def _excluded_strata_note(names: list[str]) -> str:
     """Suffix naming the strata Cochran's Q left out, or nothing when it used them all."""
     if not names:
@@ -1760,7 +1766,7 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
     metric = result.analysis_settings.primary_metric
     rate_label = "CR" if metric == "conversion_rate" else ("Ratio" if metric == "ratio" else "ARPU")
     lines: list[str] = ["", "## Stratified Analysis", "", "### Stratum-Weighted Overall"]
-    level = _fmt_level(1.0 - result.analysis_settings.alpha)
+    level = _interval_level(result)
     # Under a custom prior, lifts stay observed while intervals are the posterior's (#559).
     custom = _custom_prior_name(result) is not None
     obs = "Observed " if custom else ""
@@ -1790,7 +1796,7 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
         lines.extend(
             [
                 f"| Treatment | Control | Control {rate_label} | Treatment {rate_label} "
-                "| Absolute Lift | Relative Lift | Confidence Interval | p-value | Significant |",
+                f"| Absolute Lift | Relative Lift | {level} Confidence Interval | p-value | Significant |",
                 "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
@@ -1809,7 +1815,7 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
         lines.extend(
             [
                 f"| Treatment | Control | Control {rate_label} | Treatment {rate_label} "
-                "| Absolute Lift | Relative Lift | Always-Valid CI | e-value | Always-Valid p | Significant |",
+                f"| Absolute Lift | Relative Lift | {level} Always-Valid CI | e-value | Always-Valid p | Significant |",
                 "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
@@ -1826,7 +1832,7 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
                 f"| `{comp.significant}` |"
             )
 
-    lines.extend(["", "### Per-Stratum Summary"])
+    lines.extend(["", "### Per-Stratum Summary", "", f"Intervals are at the {level} level.", ""])
     lines.extend(
         [
             f"| Stratum | Weight | Visitors | SRM | Treatment | {obs}Absolute Lift "
@@ -1911,7 +1917,7 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
                     f"| {_fmt_lift(c.lift_a, inter.metric)} "
                     f"| {_fmt_lift(c.lift_b, inter.metric)} "
                     f"| {_fmt_lift(c.contrast, inter.metric)} "
-                    f"| {_fmt_lift_interval(c.ci_low, c.ci_high, inter.metric)} "
+                    f"| {_fmt_contrast_interval(c, inter.metric)} "
                     f"| {_fmt_float(c.raw_p_value, 6)} "
                     f"| {_fmt_float(c.p_value, 6)} "
                     f"| `{c.significant}` |"
@@ -1931,7 +1937,7 @@ def _stratified_lines(result: AnalysisResult) -> list[str]:
                     f"| {_fmt_lift(c.lift_a, inter.metric)} "
                     f"| {_fmt_lift(c.lift_b, inter.metric)} "
                     f"| {_fmt_lift(c.contrast, inter.metric)} "
-                    f"| {_fmt_lift_interval(c.ci_low, c.ci_high, inter.metric)} "
+                    f"| {_fmt_contrast_interval(c, inter.metric)} "
                     f"| {_fmt_float(c.e_value, 4)} "
                     f"| {_fmt_float(c.p_value, 6)} "
                     f"| `{c.significant}` |"

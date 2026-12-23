@@ -33,6 +33,7 @@ from .stats import (
     e_bh_adjusted_p_values,
     e_value_threshold,
     fieller_interval,
+    interval_level,
     mean_and_var_from_aggregates,
     monte_carlo_chi_square_p,
     normal_two_sided_p,
@@ -388,6 +389,7 @@ def _frequentist_comparisons(
                         se,
                         exact,
                         critical_values[treatment.name],
+                        alpha_adj,
                         no_variance,
                     )
                 )
@@ -447,6 +449,7 @@ def _frequentist_comparisons(
                     e_value=float(e_val),
                     ci_low=ci_low,
                     ci_high=ci_high,
+                    ci_level=interval_level(alpha_adj) if finite else None,
                     relative_ci_low=rel_low,
                     relative_ci_high=rel_high,
                     sequential_tau=float(tau),
@@ -516,6 +519,7 @@ def _frequentist_comparisons(
                 degrees_of_freedom=float(df) if df is not None else None,
                 ci_low=float(ci[0]) if ci is not None else None,
                 ci_high=float(ci[1]) if ci is not None else None,
+                ci_level=interval_level(alpha_adj) if ci is not None else None,
                 relative_ci_low=rel_low,
                 relative_ci_high=rel_high,
                 quantile=inp.quantile if metric == "quantile" else None,
@@ -547,10 +551,12 @@ def _group_sequential_comparison(
     se: float,
     exact: bool,
     critical: float,
+    alpha: float,
     no_variance: bool,
 ) -> ComparisonResult:
     """This look's z-statistic and repeated confidence interval; no verdict yet.
 
+    ``critical`` is this look's boundary from spending ``alpha`` over the whole test.
     With no variance (``se`` 0) there is no evidence (z = 0), and an interval only when the
     difference is known exactly, as in the mSPRT. With no variance estimate at all
     (``no_variance``) there is no z-statistic, so no p-value follows.
@@ -577,6 +583,7 @@ def _group_sequential_comparison(
         test_statistic=None if no_variance else float(z),
         ci_low=ci_low,
         ci_high=ci_high,
+        ci_level=interval_level(alpha) if ci is not None else None,
     )
 
 
