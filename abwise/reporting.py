@@ -650,6 +650,47 @@ def _custom_prior_name(result: AnalysisResult) -> str | None:
     return None
 
 
+def _crossed_at_this_look(result: AnalysisResult, comp: ComparisonResult) -> bool:
+    """Whether ``comp`` first crossed its boundary at this ``--state`` look, an early stop.
+
+    Not at a group-sequential comparison's last look, where a crossing does not cut the test
+    short, nor when an earlier look's evidence carries the verdict.
+    """
+    if not comp.significant:
+        return False
+    settings = result.analysis_settings
+    if (gs := settings.group_sequential) is not None:
+        return (
+            gs["first_crossing_look"][comp.treatment] == gs["look_number"]
+            and not gs["final_look"]
+            and gs["information_fractions"][comp.treatment] < 1.0
+        )
+    seq = settings.sequential_state
+    if seq is None or _decided_at_earlier_look(result, comp) is not None:
+        return False
+    earlier = [
+        look["comparisons"][comp.treatment]
+        for look in seq["previous_looks"]
+        if look["look_number"] not in seq["srm_failed_looks"]
+    ]
+    return not any(
+        c["significant"] and (c["absolute_lift"] > 0) == (comp.absolute_lift > 0) for c in earlier
+    )
+
+
+def _early_stop_note(result: AnalysisResult) -> str:
+    """A sentence on the lifts estimated at the look that crossed the boundary (#631)."""
+    if not result.srm.passed or _data_quality_cause(result.risk_flags) is not None:
+        return ""
+    names = [f"`{c.treatment}`" for c in result.comparisons if _crossed_at_this_look(result, c)]
+    if not names:
+        return ""
+    return (
+        f" {' and '.join(names)} crossed the boundary at this look, and lifts estimated at a "
+        "crossing overstate the size of the effect on average, so quote the interval."
+    )
+
+
 def _exec_lift_bullet(
     result: AnalysisResult, focal: ComparisonResult | None, is_winner: bool
 ) -> str:
@@ -746,7 +787,7 @@ def _exec_lift_bullet(
                 )
         summary += f" Other arms vs `{focal.control}`: {', '.join(other_parts)}."
 
-    return f"- **Lift**: {summary}"
+    return f"- **Lift**: {summary}{_early_stop_note(result)}"
 
 
 def _non_inferiority_text(ni: NonInferiorityResult) -> str:
