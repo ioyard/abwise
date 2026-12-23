@@ -1218,19 +1218,22 @@ def _recommend_non_inferior(
     excluded_note: str,
     excluded: bool,
     undecided_flags: list[str],
-) -> Recommendation:
-    """Fixed-horizon recommendation under a non-inferiority margin (issue #372).
+) -> Recommendation | None:
+    """Recommendation under a non-inferiority margin (issues #372 and #494).
 
-    Ships the non-inferior treatment with the largest relative lift, otherwise keeps the
-    control. The evidence is the deciding bound: the lower bound of the relative interval.
+    Ships the non-inferior treatment with the largest relative lift. Otherwise ``fixed`` keeps
+    the control and ``sequential`` collects more data. The evidence is the deciding bound: the
+    lower bound of the relative interval. None when a sequential run has no non-inferior
+    treatment and every one is significantly worse, which the rules without a margin decide.
     """
+    fixed = inp.method == "fixed"
     margin = inp.non_inferiority_margin
     assert margin is not None
     n_comparisons = sum(1 for v in inp.variants if not v.is_control)
     level = interval_level(interval_alpha(inp.alpha, n_comparisons, effective_correction(inp)))
     level_text = f"{100 * level:.6g}%"
     against = f"the margin of {-margin:+.2%}"
-    once = " Valid only when evaluated once at the planned experiment end."
+    once = " Valid only when evaluated once at the planned experiment end." if fixed else ""
     decided = [
         (c, c.non_inferiority.deciding_bound)
         for c in eligible
@@ -1241,11 +1244,15 @@ def _recommend_non_inferior(
 
     if passed:
         clean = [c for c in passed if c.treatment not in inconclusive_variants]
-        winner = max(clean or passed, key=lambda c: c.relative_lift or 0.0)
+        ranked = sorted(passed, key=lambda c: -(c.relative_lift or 0.0))
+        # A sequential run can still settle a guardrail, so it holds the leader for it, as
+        # without a margin; a fixed one ships the best treatment with no guardrail pending.
+        winner = next((c for c in ranked if c in clean), ranked[0]) if fixed else ranked[0]
         held = [
             c.treatment
             for c in passed
-            if clean
+            if fixed
+            and clean
             and c.treatment in inconclusive_variants
             and (c.relative_lift or 0.0) > (winner.relative_lift or 0.0)
         ]
@@ -1265,17 +1272,24 @@ def _recommend_non_inferior(
             if held
             else ""
         )
+        look = winner.non_inferiority.non_inferior_look
+        at_look = "" if look is None else f" at look {look}"
+        stands = ""
+        if bound != winner.relative_ci_low:
+            own = winner.relative_ci_low
+            own_text = "has no finite bound" if own is None else f"has a bound of {own:+.2%}"
+            stands = f", which still stands. This look alone {own_text}"
         rec = Recommendation(
             action=f"ship_{winner.treatment}",
             rationale=(
-                f"{winner.treatment} is non-inferior: the lower bound of its "
-                f"{level_text} relative interval, {bound:+.2%}, is above {against}.{superior}"
+                f"{winner.treatment} is non-inferior: the lower bound of its {level_text} "
+                f"relative interval{at_look}, {bound:+.2%}, is above {against}{stands}.{superior}"
                 f"{once}{held_note}{excluded_note}"
             ),
             evidence=DecisionEvidence("relative_ci_low", float(bound)),
             next_best_action=(
-                "Roll out gradually and continue guardrail monitoring. "
-                "Do not reuse fixed-horizon testing for repeated peeking."
+                "Roll out gradually and continue guardrail monitoring."
+                + (" Do not reuse fixed-horizon testing for repeated peeking." if fixed else "")
             ),
             risk_flags=(
                 ["other_variant_significantly_worse"]
@@ -1285,10 +1299,20 @@ def _recommend_non_inferior(
             + (["other_variant_guardrail_failure"] if excluded else [])
             + (["guardrail_inconclusive"] if held else []),
         )
-        held_rec = _hold_inconclusive_winner(inp, rec, guardrails)
-        assert held_rec is not None
-        return held_rec
+        return _hold_inconclusive_winner(
+            inp,
+            rec,
+            guardrails,
+            clean_runners_up=[c.treatment for c in ranked[1:] if c in clean],
+        )
 
+    if not fixed and len(losers) == len(eligible):
+        return None
+    action = "do_not_ship" if fixed else "continue_collecting_data"
+    more_data = (
+        "Collect more data and re-run; the always-valid test controls the error rate no matter "
+        "how often you look."
+    )
     flags = (
         (["some_variants_significantly_worse"] if losers else [])
         + (["some_variants_guardrail_failure"] if excluded else [])
@@ -1296,18 +1320,22 @@ def _recommend_non_inferior(
     )
     if not decided:
         return Recommendation(
-            action="do_not_ship",
+            action=action,
             rationale=(
                 "No treatment has a finite relative interval to test against "
                 f"{against} (for example a control mean of 0).{excluded_note}"
             ),
             evidence=DecisionEvidence("rule", None),
-            next_best_action="Keep the control; non-inferiority cannot be shown on this data.",
+            next_best_action=(
+                "Keep the control; non-inferiority cannot be shown on this data."
+                if fixed
+                else more_data
+            ),
             risk_flags=flags,
         )
     closest, bound = max(decided, key=lambda item: item[1])
     return Recommendation(
-        action="do_not_ship",
+        action=action,
         rationale=(
             f"No treatment is non-inferior: the highest lower bound of the {level_text} "
             f"relative intervals, {bound:+.2%} ({closest.treatment}), is not above {against}."
@@ -1317,6 +1345,8 @@ def _recommend_non_inferior(
         next_best_action=(
             "Keep the control, or plan a larger fixed-horizon run: abwise power --method fixed "
             f"--relative-mde {-margin:g} sizes it conservatively."
+            if fixed
+            else more_data
         ),
         risk_flags=flags,
     )
@@ -1591,7 +1621,7 @@ def _recommend(
         )
 
     if inp.non_inferiority_margin is not None:
-        return _recommend_non_inferior(
+        decision = _recommend_non_inferior(
             inp,
             eligible,
             guardrails,
@@ -1600,6 +1630,8 @@ def _recommend(
             excluded=bool(excluded),
             undecided_flags=undecided_flags,
         )
+        if decision is not None:
+            return decision
 
     rope_ctx: tuple[str, float, float] | None = None
     if inp.rope is not None:

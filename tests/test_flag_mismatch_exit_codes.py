@@ -93,7 +93,7 @@ def test_method_flag_conflicts_win_over_unreadable_input(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("extra", "needle"),
     [
-        (("--method", "sequential"), "--method sequential"),
+        (("--method", "bayesian"), "--method bayesian"),
         (("--method", "fixed", "--stratum-column", "plat"), "--stratum-column"),
     ],
 )

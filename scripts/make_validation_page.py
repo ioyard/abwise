@@ -49,6 +49,7 @@ from abwise.planning import (
     fixed_horizon_duration_conversion,
     sequential_duration_conversion,
 )
+from abwise.state import LookHistory
 from abwise.stats import mean_and_var_from_aggregates
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,7 +198,7 @@ def planned_n(method: str) -> int:
 @dataclass(frozen=True)
 class Row:
     id: str
-    # 1: one planned look; 2: 20 equal looks; 3: non-inferiority at one look; 4: reliability;
+    # 1: one planned look; 2: 20 equal looks; 3: non-inferiority; 4: reliability;
     # 5: detection of the effect set's lift at a planned sample size
     table: int
     scenario: str
@@ -219,7 +220,7 @@ class Row:
     additive_lift: bool = False
     seed_key: str | None = None  # replaces the scenario id in the seeds
     n_per_arm: int = 0  # table 5 only
-    looks: int = LOOKS  # table 5 only: LOOKS, or 1 for a single analysis at the full size
+    looks: int = LOOKS  # tables 3 and 5: LOOKS, or 1 for a single analysis at the full size
 
 
 ONE_LOOK_METHODS = ("fixed", "sequential", "bayesian")
@@ -230,7 +231,10 @@ MANY_LOOK_METHODS = (
     ("group-sequential", "calibrated", "group-sequential, 20 planned O'Brien-Fleming looks"),
 )
 # Each scenario's relative margin, picked so the power at a true lift of 0 is neither 0 nor 1.
-NON_INFERIORITY_MARGINS = {"conv-5": 0.10, "revenue-heavy": 0.30, "revenue-cuped": 0.01}
+NON_INFERIORITY_MARGINS = {
+    "fixed": {"conv-5": 0.10, "revenue-heavy": 0.30, "revenue-cuped": 0.01},
+    "sequential": {"conv-5": 0.20},
+}
 
 SEQUENTIAL_PLAN = "detection/sequential-plan/sequential"
 FRESH_NULL = f"{LOOKS}-looks/conv-5-fresh/group-sequential"
@@ -305,20 +309,24 @@ def _rows() -> list[Row]:
                 looks=looks,
             )
         )
-    for scenario, margin in NON_INFERIORITY_MARGINS.items():
-        rows.append(
-            Row(
-                f"non-inferiority/{scenario}/fixed",
-                3,
-                scenario,
-                "fixed",
-                2_000,
-                (0, 2),
-                "non_inferiority",
-                f"fixed, margin {margin:.0%}",
-                margin,
+    for method, margins in NON_INFERIORITY_MARGINS.items():
+        looks = 1 if method == "fixed" else LOOKS
+        for scenario, margin in margins.items():
+            rows.append(
+                Row(
+                    f"non-inferiority/{scenario}/{method}",
+                    3,
+                    scenario,
+                    method,
+                    2_000,
+                    (0, 2),
+                    "non_inferiority",
+                    f"{method}, margin {100 * margin:g}%"
+                    + (f", {looks} looks" if looks > 1 else ""),
+                    margin,
+                    looks=looks,
+                )
             )
-        )
     rows.append(
         Row(
             "calibration/conv-5/matched-prior",
@@ -490,7 +498,8 @@ def _look(
 
 
 def _non_inferiority_counts(row: Row, part: int, runs: int) -> dict[str, int]:
-    """Runs where ``analyze --non-inferiority-margin`` calls the treatment non-inferior.
+    """Runs where ``analyze --non-inferiority-margin`` calls the treatment non-inferior at any
+    look. A row with several looks carries a ``--state`` history from look to look.
 
     Part 0 (no effect) gives the power at a true lift of 0, part 2 (the treatment multiplied by
     1 - margin) the error rate at the margin. Part 0 draws the same experiments as the null set
@@ -501,19 +510,31 @@ def _non_inferiority_counts(row: Row, part: int, runs: int) -> dict[str, int]:
     rng = np.random.default_rng(seed_sequence(row.scenario, part))
     lift = 1.0 - row.margin if part == 2 else 1.0
     counts = {"runs": runs, "non_inferior": 0}
+    plan = [
+        (round(k * sc.n_control / row.looks), round(k * sc.n_treatment / row.looks))
+        for k in range(1, row.looks + 1)
+    ]
     for _ in range(runs):
         data = [
-            _look_sums(sc.draw(rng, sc.n_control, 1.0), [sc.n_control], sc.metric),
-            _look_sums(sc.draw(rng, sc.n_treatment, lift), [sc.n_treatment], sc.metric),
+            _look_sums(sc.draw(rng, sc.n_control, 1.0), [c for c, _ in plan], sc.metric),
+            _look_sums(sc.draw(rng, sc.n_treatment, lift), [t for _, t in plan], sc.metric),
         ]
-        sizes = (sc.n_control, sc.n_treatment)
         names = ("control", "B")
-        arms = [_arm(n, d, 0, m, sc.metric) for n, d, m in zip(names, data, sizes, strict=True)]
-        payload = _payload(sc, "fixed", arms, 0, None)
-        payload["non_inferiority_margin"] = row.margin
-        (comp,) = analyze(parse_payload(payload)).comparisons
-        assert comp.non_inferiority is not None
-        counts["non_inferior"] += comp.non_inferiority.non_inferior is True
+        history = LookHistory("", None) if row.looks > 1 else None
+        for k, sizes in enumerate(plan):
+            arms = [_arm(n, d, k, m, sc.metric) for n, d, m in zip(names, data, sizes, strict=True)]
+            payload = _payload(sc, row.method, arms, 0, None)
+            payload["non_inferiority_margin"] = row.margin
+            inp = parse_payload(payload)
+            result = analyze(inp, history=history)
+            (comp,) = result.comparisons
+            assert comp.non_inferiority is not None
+            if comp.non_inferiority.non_inferior:
+                counts["non_inferior"] += 1
+                break
+            if history is not None:
+                recorded = history.record(inp, result, correction="bonferroni")
+                history = LookHistory("", json.loads(recorded))
     return counts
 
 
@@ -753,7 +774,7 @@ def _cost(task: tuple[str, int]) -> float:
         # Bayesian run (0.62 ms against 0.66 ms, and 0.23 ms for fixed).
         return row.runs * 4.0
     per_call = 4.0 if row.method == "bayesian" else 1.0
-    looks = {2: LOOKS, 5: row.looks}.get(row.table, 1)
+    looks = {2: LOOKS, 3: row.looks, 5: row.looks}.get(row.table, 1)
     return row.runs * looks * per_call
 
 
@@ -1402,10 +1423,12 @@ def render(data: dict[str, Any]) -> str:
         "",
         "## Non-inferiority",
         "",
-        "Each run is analysed once with `--method fixed --non-inferiority-margin M`, which "
+        "Each run is analysed with `--non-inferiority-margin M`, which "
         "calls the treatment non-inferior when the lower bound of its 95% relative interval "
         "is above `-M`: a one-sided test at 2.5% ([Non-inferiority margin]"
-        "(methods.md#non-inferiority-margin)). Each row runs 2,000 experiments per set:",
+        "(methods.md#non-inferiority-margin)). `fixed` runs are analysed once. `sequential` runs "
+        f"are analysed at {LOOKS} equal looks with a `--state` history, and count when any look "
+        "calls the treatment non-inferior. Each row runs 2,000 experiments per set:",
         "",
         "- **At the margin:** the treatment is multiplied by `1 - M`, so the true relative "
         "lift is exactly `-M`. A run that calls it non-inferior is an error, and the claim is "
@@ -1414,7 +1437,8 @@ def render(data: dict[str, Any]) -> str:
         "run that calls the treatment non-inferior is the right answer, so this column is the "
         "power. It is reported only.",
         "",
-        "The margins differ by scenario, so the power is neither close to 0 nor to 1.",
+        "The margins differ by scenario and method, so the power is neither close to 0 nor to 1. "
+        "Rows with different margins do not compare the methods.",
         "",
         *_non_inferiority_table(rows),
         "",
@@ -1573,6 +1597,9 @@ def render(data: dict[str, Any]) -> str:
         "- **fixed with a non-inferiority margin** claims that a treatment exactly `M` worse "
         "is called non-inferior at most 2.5% of the time (`alpha / 2`, one treatment). It "
         "rests on the same large-sample interval as the fixed rows above.",
+        "- **sequential with a non-inferiority margin** claims the same over every look at once. "
+        "The exact bound for a normal statistic with known variance is `(alpha / 2) / (1 - "
+        "alpha / 2)`, 2.56% ([Statistical guardrails](methods.md#statistical-guardrails)).",
         "- **`abwise duration`** claims the planned figures in [Does the planner agree?]"
         "(#does-the-planner-agree). A detection row at a method's own planned size meets its "
         "claim when each of that method's figures is within three Monte Carlo SEs. The other "

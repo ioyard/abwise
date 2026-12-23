@@ -98,18 +98,19 @@ Each figure is what `abwise duration` reports for `--baseline-rate 0.05 --relati
 
 ## Non-inferiority
 
-Each run is analysed once with `--method fixed --non-inferiority-margin M`, which calls the treatment non-inferior when the lower bound of its 95% relative interval is above `-M`: a one-sided test at 2.5% ([Non-inferiority margin](methods.md#non-inferiority-margin)). Each row runs 2,000 experiments per set:
+Each run is analysed with `--non-inferiority-margin M`, which calls the treatment non-inferior when the lower bound of its 95% relative interval is above `-M`: a one-sided test at 2.5% ([Non-inferiority margin](methods.md#non-inferiority-margin)). `fixed` runs are analysed once. `sequential` runs are analysed at 20 equal looks with a `--state` history, and count when any look calls the treatment non-inferior. Each row runs 2,000 experiments per set:
 
 - **At the margin:** the treatment is multiplied by `1 - M`, so the true relative lift is exactly `-M`. A run that calls it non-inferior is an error, and the claim is at most 2.5%.
 - **At a true lift of 0:** the null set of the first table, the same experiments. A run that calls the treatment non-inferior is the right answer, so this column is the power. It is reported only.
 
-The margins differ by scenario, so the power is neither close to 0 nor to 1.
+The margins differ by scenario and method, so the power is neither close to 0 nor to 1. Rows with different margins do not compare the methods.
 
 | Scenario | Method | Runs per set | Non-inferior at a true lift of -margin | Non-inferior at a true lift of 0 (power) | Status |
 |---|---|---:|---:|---:|---|
 | `conv-5` | fixed, margin 10% | 2,000 | 46 (2.3% ± 0.3) | 797 (39.9% ± 1.1) | meets claim |
 | `revenue-heavy` | fixed, margin 30% | 2,000 | 41 (2.1% ± 0.3) | 1,069 (53.4% ± 1.1) | meets claim |
 | `revenue-cuped` | fixed, margin 1% | 2,000 | 50 (2.5% ± 0.3) | 1,274 (63.7% ± 1.1) | meets claim |
+| `conv-5` | sequential, margin 20%, 20 looks | 2,000 | 2 (0.1% ± 0.1) | 1,383 (69.2% ± 1.0) | meets claim |
 
 ## Reliability of the probability of beating control
 
@@ -254,6 +255,7 @@ Each claim holds only under its method's assumptions, so a row that meets it her
 - **group-sequential** claims the same over its planned looks, here 20, when the looks happen as planned. Its boundaries assume each look's z-statistic is normal, so the guarantee is asymptotic: with heavy-tailed revenue and a small arm it can reject up to about 17% of the time at alpha 0.05 ([Group-sequential tests](methods.md#group-sequential-tests)).
 - **bayesian** reports posterior probabilities and credible intervals. It makes no frequentist claim, so its rows are reported only. The false-positive rule is the A/A check's: P(treatment beats control) at or beyond 97.5% or 2.5%. Repeated looks inflate it like they inflate the fixed test, and abwise flags them with `bayesian_repeated_looks` when it can see them through `--state`.
 - **fixed with a non-inferiority margin** claims that a treatment exactly `M` worse is called non-inferior at most 2.5% of the time (`alpha / 2`, one treatment). It rests on the same large-sample interval as the fixed rows above.
+- **sequential with a non-inferiority margin** claims the same over every look at once. The exact bound for a normal statistic with known variance is `(alpha / 2) / (1 - alpha / 2)`, 2.56% ([Statistical guardrails](methods.md#statistical-guardrails)).
 - **`abwise duration`** claims the planned figures in [Does the planner agree?](#does-the-planner-agree). A detection row at a method's own planned size meets its claim when each of that method's figures is within three Monte Carlo SEs. The other detection rows are reported only.
 
 `abwise did` is not simulated on this page, but its p-value and interval hold for one analysis at an end date fixed in advance, so decide that date before launch and treat interim runs as descriptive. In a separate one-off simulation of 1,000 geo tests with no true effect ([#607](https://github.com/ioyard/abwise/issues/607)), which this page does not regenerate, one planned analysis gave 4.7% false positives at alpha 0.05 (Monte Carlo SE 0.7%) and stopping at the first significant of 6 weekly runs gave 12.7% (SE 1.1%).
@@ -276,7 +278,7 @@ Rows marked approximate, by row id (`table/scenario/method`), with the bound eac
 uv run python scripts/make_validation_page.py --jobs 2
 ```
 
-The last run took 225 seconds of wall time and 403 CPU-seconds with `--jobs 2` on a 20-core machine. The simulated experiments use `numpy.random.default_rng([BASE, crc32(scenario), part])` with `BASE = 373` and part 0 for the null set, 1 for the effect set, 2 for the margin set and 3 for the calibration set, so every method sees the same data and adding a row changes no other row. The detection rows and the fresh group-sequential row replace `scenario` with a key of their own. Each Bayesian run's `random_seed` comes from `SeedSequence([BASE, crc32("posterior/" + scenario), part, run])`. The counts below feed the tables and the tests.
+The last run took 183 seconds of wall time and 363 CPU-seconds with `--jobs 2` on a 20-core machine. The simulated experiments use `numpy.random.default_rng([BASE, crc32(scenario), part])` with `BASE = 373` and part 0 for the null set, 1 for the effect set, 2 for the margin set and 3 for the calibration set, so every method sees the same data and adding a row changes no other row. The detection rows and the fresh group-sequential row replace `scenario` with a key of their own. Each Bayesian run's `random_seed` comes from `SeedSequence([BASE, crc32("posterior/" + scenario), part, run])`. The counts below feed the tables and the tests.
 
 <!-- validation-data
 {
@@ -1009,6 +1011,16 @@ The last run took 225 seconds of wall time and 403 CPU-seconds with `--jobs 2` o
     "runs": 2000
    }
   },
+  "non-inferiority/conv-5/sequential": {
+   "0": {
+    "non_inferior": 1383,
+    "runs": 2000
+   },
+   "2": {
+    "non_inferior": 2,
+    "runs": 2000
+   }
+  },
   "non-inferiority/revenue-cuped/fixed": {
    "0": {
     "non_inferior": 1274,
@@ -1226,10 +1238,10 @@ The last run took 225 seconds of wall time and 403 CPU-seconds with `--jobs 2` o
   }
  },
  "runtime": {
-  "cpu_seconds": 403,
+  "cpu_seconds": 363,
   "cpus": 20,
   "jobs": 2,
-  "wall_seconds": 225
+  "wall_seconds": 183
  }
 }
 -->

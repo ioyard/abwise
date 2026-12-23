@@ -434,6 +434,8 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                 if c.treatment not in blocked and _decided_direction(result, c) >= 0
             ],
         )
+        if action == "continue_collecting_data" and result.analysis_settings.non_inferiority:
+            return "- **Decision**: Keep running — non-inferiority is not shown yet."
         if action == "continue_collecting_data":
             if reading is not None and not reading.ruled_out:
                 return f"- **Decision**: Keep running — {reading.reason} yet."
@@ -798,7 +800,8 @@ def _non_inferiority_text(ni: NonInferiorityResult) -> str:
         return f"undetermined ({ni.null_reason})"
     bound, margin = f"{ni.deciding_bound:.2%}", f"{-ni.margin:.2%}"
     if ni.non_inferior:
-        return f"non-inferior (lower bound {bound} > {margin})"
+        at_look = "" if ni.non_inferior_look is None else f" at look {ni.non_inferior_look}"
+        return f"non-inferior (lower bound {bound}{at_look} > {margin})"
     return f"not shown (lower bound {bound} <= {margin})"
 
 
