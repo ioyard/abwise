@@ -51,7 +51,15 @@ def _shared_properties() -> dict[str, Any]:
             "n_pre_periods": {"type": ["integer", "null"], "minimum": 0},
             "p_value": _p_value(),
             "slope_difference": _optional_number(),
+            "slope_standard_error": {"type": ["number", "null"], "minimum": 0},
             "slope_p_value": _p_value(),
+            "minimum_detectable_slope": {"type": ["number", "null"], "minimum": 0},
+            "minimum_detectable_slope_power": {"enum": [0.8, None]},
+            "minimum_detectable_slope_alpha": _p_value(),
+            "effect_bias_at_minimum_detectable_slope": {
+                "type": ["number", "null"],
+                "minimum": 0,
+            },
             "joint_p_value": _p_value(),
             "reason": {"type": ["string", "null"]},
         }

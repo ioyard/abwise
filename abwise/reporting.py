@@ -2085,6 +2085,20 @@ def _did_executive_summary_lines(result: dict[str, Any]) -> list[str]:
     ]
 
 
+def _did_detectable_trend_lines(pre_trend: dict[str, Any]) -> list[str]:
+    if pre_trend["minimum_detectable_slope"] is None:
+        return []
+    return [
+        f"The pre-trend slope test would miss a linear trend of "
+        f"{_fmt_did(pre_trend['minimum_detectable_slope'])} per average pre-period step "
+        f"{1.0 - pre_trend['minimum_detectable_slope_power']:.0%} of the time (at level "
+        f"{pre_trend['minimum_detectable_slope_alpha']:g}), and a trend of that size that "
+        "continued after launch would bias this estimate by "
+        f"{_fmt_did(pre_trend['effect_bias_at_minimum_detectable_slope'])}, up or down.",
+        "",
+    ]
+
+
 def render_did_report(result: dict[str, Any]) -> str:
     """Markdown report for an ``abwise did`` result."""
     effect, panel, pre_trend = result["effect"], result["panel"], result["pre_trend"]
@@ -2136,6 +2150,7 @@ def render_did_report(result: dict[str, Any]) -> str:
         "| --- | --- |",
         *(f"| {name} | {value} |" for name, value in rows),
         "",
+        *_did_detectable_trend_lines(pre_trend),
         "## Pre-Trend Check",
         f"- Status: `{pre_trend['status']}`",
         f"- Pre-periods: {'n/a' if n_pre is None else n_pre}",
