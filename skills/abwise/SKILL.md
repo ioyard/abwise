@@ -67,7 +67,7 @@ For sizing (`abwise duration --method <sequential|fixed|bayesian|group-sequentia
 Open a reference only when the run takes its branch.
 
 - [`references/srm-and-data-quality.md`](references/srm-and-data-quality.md): sizing and localising a failed SRM check, row-level unit flags, covariate leakage, A/A resampling.
-- [`references/state-and-peeking.md`](references/state-and-peeking.md): `--state` and `--look-id` for sequential, group-sequential and Bayesian looks, lock files, fixed-horizon peeking, novelty effects (the same users over two windows, first-exposure cohorts).
+- [`references/state-and-peeking.md`](references/state-and-peeking.md): `--state` and `--look-id` for sequential, group-sequential and Bayesian looks, lock files, fixed-horizon peeking, novelty effects.
 - [`references/planning.md`](references/planning.md): `duration` and `power` inputs, CUPED and cluster planning, Bayesian planning bounds.
 - [`references/inputs.md`](references/inputs.md): XLSX sheets, stdin, CSV encoding, warehouse SQL, session denominators, rejected ARPU sums, the metric a table implies.
 - [`references/metrics-and-cuped.md`](references/metrics-and-cuped.md): CUPED/CUPAC, heavy tails, cluster-randomized tests, guardrails, ROPE, expected loss, sparse conversions.
