@@ -90,7 +90,7 @@ Pick by how you'll look at results: continuously, at a few planned points, once,
 
 ### What else is built in
 
-- **Data-quality gates:** SRM, covariate balance/leakage, duplicate units, differential blank outcomes, looks forced past a `--state` mismatch, and A/A checks in `risk_flags` ([details](https://github.com/ioyard/abwise/blob/main/docs/agents.md)).
+- **Data-quality gates:** SRM, covariate balance/leakage, duplicate units, differential blank outcomes, looks forced past a `--state` mismatch, and A/A checks in `risk_flags` (`abwise schema analyze-output` says what each means).
 - **Multi-variant & stratified:** Multiple comparisons, interaction tests, a flag for a stratum that regresses under a pooled win, secondary metrics, and non-inferiority guardrails ([details](https://github.com/ioyard/abwise/blob/main/docs/methods.md#multiple-comparisons)).
 - **Non-inferiority on the primary metric:** `--non-inferiority-margin 0.02` with `--method fixed` or `sequential` tests, one-sided, that a treatment is no more than 2% worse than control, and `--recommend` ships the non-inferior arm citing the deciding bound ([details](https://github.com/ioyard/abwise/blob/main/docs/methods.md#non-inferiority-margin)).
 - **Variance reduction:** Univariate and multivariate CUPED/CUPAC with cross-fitting and external ML predictions ([details](https://github.com/ioyard/abwise/blob/main/docs/methods.md#cuped-and-cupac-variance-reduction)).
@@ -102,7 +102,7 @@ Pick by how you'll look at results: continuously, at a few planned points, once,
 
 - **Schemas:** `abwise schema --all` prints Draft 2020-12 JSON Schemas for all inputs, outputs, and state files.
 - **Dry runs & isolation:** `--validate-only` checks inputs and SRM without inference; `--no-config` ignores `[tool.abwise]`.
-- **Exit codes:** `0` valid run (check `srm.passed` and `risk_flags`), `1` invalid input, settings or state, or an output that cannot be written, `2` invalid invocation or conflicting flags ([details](https://github.com/ioyard/abwise/blob/main/docs/agents.md#exit-codes)).
+- **Exit codes:** `0` valid run (check `srm.passed` and `risk_flags`), `1` invalid input, settings or state, or an output that cannot be written, `2` invalid invocation or conflicting flags ([details](https://github.com/ioyard/abwise/blob/main/docs/stability.md#exit-codes)).
 - **Opt-in verdicts:** `recommendation` is `null` by default; pass `--recommend` for rule-based actions.
 
 ### Give it to your agent
@@ -144,10 +144,8 @@ Runtime stays lean (`click` + `numpy`), while CI cross-checks estimators against
 - [Reference SQL](https://github.com/ioyard/abwise/blob/main/docs/sql.md): ANSI SQL for aggregated CSV and CUPED JSON
 - [Statistical methods](https://github.com/ioyard/abwise/blob/main/docs/methods.md): estimators, guardrails, CUPED, and DiD
 - [Duration and power](https://github.com/ioyard/abwise/blob/main/docs/duration.md): sample size, schedules, power, MDE, and bounds
-- [Agents and automation](https://github.com/ioyard/abwise/blob/main/docs/agents.md): schemas, playbook, exit codes, and output contract
 - [Stability](https://github.com/ioyard/abwise/blob/main/docs/stability.md): what 1.x keeps stable and what waits for 2.0
 - [Agent skill (`SKILL.md`)](https://github.com/ioyard/abwise/blob/main/skills/abwise/SKILL.md): operational guide for AI agents
-- [End-to-end pipeline example](https://github.com/ioyard/abwise/blob/main/docs/pipeline-example.md): dbt, S3, LangGraph, and `--state`
 - [Changelog](https://github.com/ioyard/abwise/blob/main/CHANGELOG.md)
 
 ## Limitations

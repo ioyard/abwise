@@ -1,6 +1,6 @@
 # Reference SQL
 
-A portable ANSI SQL query that turns raw exposure and event tables into `abwise`'s aggregated CSV input for `arpu` and `conversion_rate`, plus an optional CUPED variant for JSON input. For a full dbt → S3 → LangGraph → `abwise` automation walkthrough using these SQL patterns, see the [end-to-end pipeline example](pipeline-example.md).
+A portable ANSI SQL query that turns raw exposure and event tables into `abwise`'s aggregated CSV input for `arpu` and `conversion_rate`, plus an optional CUPED variant for JSON input.
 
 ## Expected tables
 

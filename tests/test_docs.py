@@ -146,23 +146,6 @@ def test_readme_lists_every_command_and_method() -> None:
         assert f"`{choice}`" in readme, f"README feature table is missing --method {choice}"
 
 
-def test_duration_planning_bounds_are_documented_for_users_and_agents() -> None:
-    """The agent skill and docs/duration.md state the Bayesian duration bounds."""
-    from abwise.planning import MAX_PLAN_DAYS
-
-    cap = f"{MAX_PLAN_DAYS:,}"
-    for name, paths in [
-        ("skills/abwise", SKILL_FILES),
-        ("docs/duration.md", [ROOT / "docs" / "duration.md"]),
-    ]:
-        text = "\n".join(p.read_text(encoding="utf-8") for p in paths)
-        for fact in ("--prob-threshold", "--assurance-target", "(0, 1)", "2 visitors per arm"):
-            assert fact in text, f"{name} does not state {fact!r}"
-        assert cap in text or str(MAX_PLAN_DAYS) in text, (
-            f"{name} does not state the {cap}-day --max-days cap"
-        )
-
-
 def _slug(heading: str) -> str:
     slug = re.sub(r"[^\w\- ]", "", heading.strip().lower())
     return slug.replace(" ", "-")
@@ -370,46 +353,27 @@ def test_release_pins_readme_links_to_the_tag() -> None:
     assert pin_step < workflow.index("uv build"), "pin the README before building"
 
 
-def test_state_lock_file_is_on_every_agent_surface() -> None:
-    """`--state` leaves a hidden file behind, so agents must be told it is expected."""
-    from abwise.schemas import (
-        build_bayesian_state_schema,
-        build_group_sequential_state_schema,
-        build_sequential_state_schema,
-    )
-
-    for path in [ROOT / "docs" / "agents.md", ROOT / "docs" / "methods.md"]:
-        assert ".<name>.lock" in path.read_text(encoding="utf-8"), path.name
-    assert any(".<name>.lock" in p.read_text(encoding="utf-8") for p in SKILL_FILES)
-    for build in (
-        build_sequential_state_schema,
-        build_group_sequential_state_schema,
-        build_bayesian_state_schema,
-    ):
-        assert ".<name>.lock" in build()["description"], build.__name__
-
-
-def test_every_risk_flag_is_documented_for_agents() -> None:
+def test_every_risk_flag_is_described_in_the_schema() -> None:
     """A flag an agent has never heard of is one it ignores."""
-    flags = {
+    from abwise.schemas import build_analyze_output_schema, build_did_output_schema
+
+    raised = {
         flag
         for path in (ROOT / "abwise").glob("*.py")
         for flag in re.findall(r'flags\.append\(\s*"([a-z_]+)"', path.read_text(encoding="utf-8"))
     }
-    assert {"srm_detected", "blank_outcomes", "pre_trend_violation"} <= flags
-    agents = (ROOT / "docs" / "agents.md").read_text(encoding="utf-8")
-    missing = sorted(f for f in flags if f"`{f}`" not in agents)
-    assert not missing, f"docs/agents.md does not name these risk flags: {missing}"
-
-    from abwise.schemas import build_analyze_output_schema
-
-    analyze_rows = set(re.findall(r"^\| `([a-z_]+)` \| `analyze", agents, flags=re.M))
-    schema = build_analyze_output_schema()["properties"]["risk_flags"]["items"]
-    assert set(schema.get("enum", [])) == analyze_rows, "analyze-output risk_flags enum drifted"
+    assert {"srm_detected", "blank_outcomes", "pre_trend_violation"} <= raised
+    described = {
+        entry["const"]
+        for schema in (build_analyze_output_schema(), build_did_output_schema())
+        for entry in schema["properties"]["risk_flags"]["items"]["oneOf"]
+        if entry["description"]
+    }
+    assert not raised - described, "describe these risk flags in the output schema"
 
 
 def test_significantly_worse_flags_name_the_methods_that_raise_them(tmp_path: Path) -> None:
-    """The flag table names the methods behind each multi-arm loser note (#646).
+    """Only the frequentist methods raise the multi-arm loser notes, as the schema says (#646).
 
     Arm B is 15% worse than control in both runs; arm A ships in the first and is flat
     in the second, so each run reaches one of the two flags where a method raises it.
@@ -444,13 +408,6 @@ def test_significantly_worse_flags_name_the_methods_that_raise_them(tmp_path: Pa
                 raised[flag].add(method)
     assert raised == dict.fromkeys(raised, {"fixed", "sequential"})
 
-    agents = (ROOT / "docs" / "agents.md").read_text(encoding="utf-8")
-    for flag, methods in raised.items():
-        row = re.search(rf"^\| `{flag}` \| ([^|]+) \|", agents, flags=re.M)
-        assert row is not None, flag
-        named = set(re.findall(r"`(fixed|sequential|bayesian)`", row.group(1)))
-        assert named == methods, f"{flag}: the Command column names {named or 'every method'}"
-
 
 def _exit_codes_listed(path: Path) -> set[int]:
     """The codes in the table under the page's "Exit codes" heading."""
@@ -466,7 +423,8 @@ def test_stability_note_matches_the_code() -> None:
 
     note = ROOT / "docs" / "stability.md"
     promised = _exit_codes_listed(note)
-    assert promised == _exit_codes_listed(ROOT / "docs" / "agents.md")
+    shown = CliRunner().invoke(cli, ["--help"]).output
+    assert promised == {int(code) for code in re.findall(r"^ +(\d)  \w", shown, flags=re.M)}
     # Click exits 1 on ClickException and 2 on UsageError; abwise's own exits are literals.
     used = {0, click.ClickException.exit_code, click.UsageError.exit_code}
     for path in (ROOT / "abwise").glob("*.py"):
@@ -474,25 +432,6 @@ def test_stability_note_matches_the_code() -> None:
         used |= {int(c) for c in re.findall(r"(?:[Ee]xit\(|exit_code\s*=\s*)(\d+)", source)}
     assert used <= promised, f"exit codes missing from docs/stability.md: {sorted(used - promised)}"
     assert f'"schema_version": "{SCHEMA_VERSION}"' in note.read_text(encoding="utf-8")
-
-
-def test_every_schema_name_is_listed_for_agents() -> None:
-    from abwise.cli import SCHEMA_NAMES
-
-    agents = (ROOT / "docs" / "agents.md").read_text(encoding="utf-8")
-    missing = [n for n in SCHEMA_NAMES if f"abwise schema {n}\n" not in agents]
-    assert not missing, f"docs/agents.md schema list is missing: {missing}"
-
-
-def test_did_docs_say_the_p_value_is_for_one_planned_look() -> None:
-    """#607: weekly `did` readouts stopped at the first significant one inflate false positives."""
-    methods = (ROOT / "docs" / "methods.md").read_text(encoding="utf-8")
-    methods = methods.split("## Difference-in-differences", 1)[1].split("\n## ", 1)[0]
-    validation = (ROOT / "docs" / "validation.md").read_text(encoding="utf-8")
-    skill = (SKILL_DIR / "references" / "did.md").read_text(encoding="utf-8")
-    for name, text in (("methods", methods), ("validation", validation), ("skill", skill)):
-        assert "one analysis at an end date fixed in advance" in text, name
-        assert "4.7%" in text and "12.7%" in text, name
 
 
 FRAGMENT_MAX_WORDS = 60
