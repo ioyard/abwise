@@ -19,12 +19,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from statistics import NormalDist
 from typing import Any
 
 import numpy as np
 
-from .frequentist import student_t_ppf, student_t_two_sided_p
+from .frequentist import noncentral_t_two_sided_power, student_t_ppf, student_t_two_sided_p
 from .models import SCHEMA_VERSION
+from .planning import _smallest_reaching
 from .stats import _krishnamoorthy_yu_df, check_alpha_floor, f_survival
 from .table import HeadersNotFound, UsageOptionError, exact_number, parse_number, variant_name
 
@@ -39,6 +41,7 @@ _FEW_DF = 4.0
 _FEW_DF_TOLERANCE = 1e-9
 # Small randomized switchbacks often reach a few percent by chance; flag only more than that.
 _NEGATIVE_WEIGHT_SHARE = 0.05
+_DETECTABLE_SLOPE_POWER = 0.8
 # Leave-one-out refits a (units - 1) x periods panel for every unit, so its work grows with
 # units^2 x periods whatever the schedule. 3,200 units over 100 periods reach 1e9: about a minute
 # for a random switchback, which also rebuilds the design per schedule, and less for a geo panel.
@@ -115,10 +118,10 @@ def _period_keys(labels: Sequence[str]) -> list[Any]:
     )
 
 
-def _pre_period_times(labels: Sequence[str]) -> np.ndarray:
-    """Centered times of the pre-periods, in units of their average spacing.
+def _period_times(labels: Sequence[str], n_pre: int) -> np.ndarray:
+    """Times of all periods from the mean pre-period time, in average pre-period steps.
 
-    Evenly spaced periods get 0, 1, 2, ... (centered) as they always have; uneven ones keep
+    Evenly spaced pre-periods get 0, 1, 2, ... (centered) as they always have; uneven ones keep
     their real gaps, so a slope is per average pre-period step either way. The gaps are
     exact decimals, so huge, tiny or long-decimal labels neither overflow nor look uneven.
     """
@@ -136,13 +139,13 @@ def _pre_period_times(labels: Sequence[str]) -> np.ndarray:
                 )
             exact.append(value)
         elapsed = [value - exact[0] for value in exact]
-    steps = [b - a for a, b in zip(elapsed, elapsed[1:], strict=False)]
-    n = len(labels)
+    pre = elapsed[:n_pre]
+    steps = [b - a for a, b in zip(pre, pre[1:], strict=False)]
+    time = np.array([float(e * (n_pre - 1) / pre[-1]) for e in elapsed])
     # Labels written from binary floats (0.30000000000000004) are evenly spaced too.
     if max(steps) - min(steps) <= Decimal("1e-9") * max(abs(step) for step in steps):
-        return np.arange(n) - (n - 1) / 2.0
-    time = np.array([float(e * (n - 1) / elapsed[-1]) for e in elapsed])
-    return time - time.mean()
+        time[:n_pre] = np.arange(n_pre)
+    return time - time[:n_pre].mean()
 
 
 def _and_list(words: Sequence[str]) -> str:
@@ -451,6 +454,21 @@ def _group_df(n1: int, n2: int) -> float:
     return (w1 + w2) ** 2 / (w1 * w1 / (n1 - 1) + w2 * w2 / (n2 - 1))
 
 
+def _detectable_ratio(df: float, alpha: float) -> float:
+    """The true difference, in standard errors, that a two-sided t test detects at the target power.
+
+    Solved on the noncentral t: the usual ``t_(1 - alpha/2) + t_power`` reaches only 73% power,
+    not 80%, at 1 degree of freedom.
+    """
+    crit = student_t_ppf(1.0 - alpha / 2.0, df)
+    normal = NormalDist()
+    return _smallest_reaching(
+        lambda ncp: noncentral_t_two_sided_power(crit, df, ncp) >= _DETECTABLE_SLOPE_POWER,
+        normal.inv_cdf(1.0 - alpha / 2.0) + normal.inv_cdf(_DETECTABLE_SLOPE_POWER),
+        integer=False,
+    )
+
+
 def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
     """Did the treated and never-treated groups move in parallel before treatment?
 
@@ -458,15 +476,23 @@ def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
     slope (the same CR2 errors and Bell-McCaffrey df as the effect), and,
     when there are enough units, a Hotelling T^2 test that the group gap is the same in every
     pre-period (which also catches a one-period jump). The p-value is Bonferroni-adjusted.
+
+    The minimum detectable slope is for the slope test alone, at the level the adjustment leaves it.
     """
     ever = panel.treated.any(axis=1)
-    start = int(np.argmax(panel.treated[ever][0]))
+    live = panel.treated[ever][0]
+    start = int(np.argmax(live))
     report: dict[str, Any] = {
         "status": "not_testable",
         "n_pre_periods": start,
         "p_value": None,
         "slope_difference": None,
+        "slope_standard_error": None,
         "slope_p_value": None,
+        "minimum_detectable_slope": None,
+        "minimum_detectable_slope_power": None,
+        "minimum_detectable_slope_alpha": None,
+        "effect_bias_at_minimum_detectable_slope": None,
         "joint_p_value": None,
         "reason": None,
     }
@@ -482,7 +508,8 @@ def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
     y_scale = math.ldexp(1.0, math.frexp(peak)[1] - 1) if peak > 0.0 else 1.0
     y = y / y_scale
     rounding = 64.0 * _EPS * (peak / y_scale)
-    time = _pre_period_times(panel.periods[:start])
+    times = _period_times(panel.periods, start)
+    time = times[:start]
     slopes = y @ time / float(time @ time)
     groups = [slopes[ever], slopes[~ever]]
     difference = float(groups[0].mean() - groups[1].mean())
@@ -525,9 +552,22 @@ def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
         status="failed" if p_value < alpha else "passed",
         p_value=p_value,
         slope_difference=difference * y_scale,
+        slope_standard_error=0.0 if se <= rounding else se * y_scale,
         slope_p_value=slope_p,
         joint_p_value=joint_p,
     )
+    if se > rounding:
+        level = alpha / len(p_values)
+        slope = _detectable_ratio(df, level) * se * y_scale
+        report.update(
+            minimum_detectable_slope=slope,
+            minimum_detectable_slope_power=_DETECTABLE_SLOPE_POWER,
+            minimum_detectable_slope_alpha=level,
+            # The estimate is the change from the untreated periods' mean to the treated periods'
+            # mean, so a linear trend shifts it by the slope times the distance between them.
+            effect_bias_at_minimum_detectable_slope=slope
+            * abs(float(times[live].mean() - times[~live].mean())),
+        )
     if joint_p is None:
         report["reason"] = (
             "Only the linear-slope test ran: the joint test needs at least 3 pre-periods, at "
@@ -550,20 +590,31 @@ def _normalise(panel: Panel, alpha: float) -> tuple[Panel, float]:
 
 
 def _pre_trend_report(panel: Panel, design: str, alpha: float, scale: float) -> dict[str, Any]:
-    """The ``pre_trend`` object, with the slope difference in the outcome's own unit."""
+    """The ``pre_trend`` object, with its slopes and bias in the outcome's own unit."""
     if design != "common_timing":
         return {
             "status": "not_applicable",
             "n_pre_periods": None,
             "p_value": None,
             "slope_difference": None,
+            "slope_standard_error": None,
             "slope_p_value": None,
+            "minimum_detectable_slope": None,
+            "minimum_detectable_slope_power": None,
+            "minimum_detectable_slope_alpha": None,
+            "effect_bias_at_minimum_detectable_slope": None,
             "joint_p_value": None,
             "reason": "Units do not share one treatment schedule with a never-treated group.",
         }
     report = _pre_trend(panel, alpha)
-    if report["slope_difference"] is not None:
-        report["slope_difference"] *= scale
+    for name in (
+        "slope_difference",
+        "slope_standard_error",
+        "minimum_detectable_slope",
+        "effect_bias_at_minimum_detectable_slope",
+    ):
+        if report[name] is not None:
+            report[name] *= scale
     return report
 
 

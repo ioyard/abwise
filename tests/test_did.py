@@ -215,6 +215,69 @@ def test_pre_trend_slope_uses_the_spacing_of_uneven_pre_periods(labels):
     assert report["slope_p_value"] == pytest.approx(expected, rel=1e-9)
 
 
+@pytest.mark.parametrize(
+    ("n_treated", "n_control", "pre", "level"),
+    [(6, 6, 6, 0.05), (2, 4, 6, 0.05), (8, 8, 4, 0.025)],
+    ids=["slope-only", "two-treated-units", "joint-test-halves-the-level"],
+)
+def test_minimum_detectable_slope_has_the_stated_power(n_treated, n_control, pre, level):
+    """#633: scipy's noncentral t gives 80% power at the reported slope, at the level used."""
+    panel = _geo(np.random.default_rng(4), n_treated, n_control, pre=pre)
+    report = analyze_panel(panel)["pre_trend"]
+    slopes = np.polyfit(np.arange(pre), panel.outcome[:, :pre].T, 1)[0]
+    welch = sps.ttest_ind(slopes[:n_treated], slopes[n_treated:], equal_var=False)
+    se = (slopes[:n_treated].mean() - slopes[n_treated:].mean()) / welch.statistic
+    assert report["slope_standard_error"] == pytest.approx(se, rel=1e-9)
+    assert report["minimum_detectable_slope_alpha"] == level
+    assert report["minimum_detectable_slope_power"] == 0.8
+
+    v1, v2 = 1 / n_treated, 1 / n_control
+    df = (v1 + v2) ** 2 / (v1**2 / (n_treated - 1) + v2**2 / (n_control - 1))
+    crit = sps.t.ppf(1 - level / 2, df)
+    ncp = report["minimum_detectable_slope"] / se
+    assert sps.nct.sf(crit, df, ncp) == pytest.approx(0.8, abs=1e-6)  # the far tail is < 1e-6
+
+
+@pytest.mark.parametrize(
+    ("days", "live"),
+    [
+        ([1, 2, 5, 6, 9, 13, 20, 30, 31, 50], range(6, 10)),
+        (list(range(1, 11)), range(3, 5)),
+    ],
+    ids=["uneven-spacing", "on-then-off"],
+)
+def test_effect_bias_is_the_shift_a_trend_of_that_size_causes(days, live):
+    """#633: add the detectable trend to the treated units and the estimate moves by it."""
+    z = np.arange(12) < 6
+    d = np.outer(z, np.isin(np.arange(10), live))
+    y = np.random.default_rng(6).normal(100, 1, (12, 10))
+    units, labels = [f"u{i}" for i in range(12)], [str(day) for day in days]
+    before = analyze_panel(Panel(units, labels, y, d))
+    report = before["pre_trend"]
+    pre = min(live)
+    steps = np.array(days) / ((days[pre - 1] - days[0]) / (pre - 1))
+    trend = report["minimum_detectable_slope"] * np.outer(z, steps)
+    after = analyze_panel(Panel(units, labels, y + trend, d))
+    shift = after["effect"]["estimate"] - before["effect"]["estimate"]
+    assert report["effect_bias_at_minimum_detectable_slope"] == pytest.approx(abs(shift), rel=1e-9)
+
+
+def test_detectable_trend_is_null_when_the_slope_test_cannot_say():
+    rng = np.random.default_rng(2)
+    names = [
+        "minimum_detectable_slope",
+        "minimum_detectable_slope_power",
+        "minimum_detectable_slope_alpha",
+        "effect_bias_at_minimum_detectable_slope",
+    ]
+    for panel, se in [(_geo(rng, pre=1), None), (_switchback(rng), None), (_geo(rng, noise=0), 0)]:
+        result = analyze_panel(panel)
+        assert [result["pre_trend"][name] for name in names] == [None] * 4
+        assert result["pre_trend"]["slope_standard_error"] == se
+        assert validate_json_schema(result, get_schema("did-output")) == []
+        assert "estimated to miss a linear trend" not in render_did_report(result)
+
+
 def _days(first: str, n: int, fmt: str) -> list[str]:
     from datetime import date, timedelta
 
@@ -254,6 +317,18 @@ def test_numeric_labels_that_are_not_all_yyyymmdd_dates_stay_numbers(spell):
     assert (
         analyze_panel(_relabel(panel, numbers))["pre_trend"]
         != (analyze_panel(_relabel(panel, days))["pre_trend"])
+    )
+
+
+def test_an_invalid_post_period_date_makes_the_pre_periods_plain_numbers():
+    """#633: one label that is not a date makes every label a number, wherever it falls."""
+    panel = _geo(np.random.default_rng(2), trend=1.0)
+    days = _days("2026-01-29", 9, "%Y%m%d")  # the pre-periods cross a month end
+    labels = [*days, "20260230"]
+    numbers = [str(int(label) - 20_000_000) for label in labels]
+    assert (
+        analyze_panel(_relabel(panel, labels))["pre_trend"]
+        == analyze_panel(_relabel(panel, numbers))["pre_trend"]
     )
 
 
@@ -997,6 +1072,9 @@ def test_cli_report_beside_json_on_disk_and_stdout(tmp_path):
     result = json.loads(out.read_text())
     assert validate_json_schema(result, get_schema("did-output")) == []
     assert report.read_text() == render_did_report(result)
+    effect_section = report.read_text().split("## Treatment Effect")[1].split("## ")[0]
+    assert "is estimated to miss a linear trend of 1.98" in effect_section
+    assert "bias this estimate by 9.9" in effect_section
 
     to_stdout = run_cli(*GEO_ARGS, "--output", str(out), "--report", "-")
     assert to_stdout.exit_code == 0 and to_stdout.output == report.read_text()
