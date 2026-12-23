@@ -86,7 +86,7 @@ arpu,sequential,12.5,25.0,0.05,50000,2,0.05,0.8
 
 ### Exit codes
 
-A mistake in a flag exits `2`. The same mistake in the input file exits `1`, as for every [input value error](agents.md#exit-codes).
+A mistake in a flag exits `2`. The same mistake in the input file exits `1`, as for every [input value error](stability.md#exit-codes).
 
 | Problem | Exit `2` | Exit `1` |
 |---|---|---|
@@ -94,7 +94,7 @@ A mistake in a flag exits `2`. The same mistake in the input file exits `1`, as 
 | Both fields of a pair: `relative_mde` and `absolute_mde`, `max_expected_loss` and `max_relative_expected_loss`, or `baseline_sd` and `baseline_cv` | Both are flags. | Both are in the input file. An MDE or expected-loss flag replaces both fields of its pair, so the file's pair is then no error. A `--baseline-sd` or `--baseline-cv` flag does not replace both. |
 | A setting the metric or method does not use, or an incomplete set of `--icc`, `--cluster-size` and `--cluster-size-cv` | At least one of the settings involved is a flag. | All of the settings involved come from the input file. |
 
-`analyze` is different. An `analyze` input with no `method` exits `2`, as [Exit codes](agents.md#exit-codes) lists.
+`analyze` is different. An `analyze` input with no `method` exits `2`, as [Exit codes](stability.md#exit-codes) lists.
 
 ### Monte Carlo error of Bayesian assurance
 

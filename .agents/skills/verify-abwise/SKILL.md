@@ -49,7 +49,7 @@ $VA sh stdin -- 'abwise example-input | abwise analyze - --method fixed'
 ```
 
 - Each drive writes `LABEL.cmd`, `LABEL.stdout`, `LABEL.stderr` and `LABEL.exit` to `$EV`. A label works once per run, so evidence is never overwritten.
-- The helper exits 0 whenever the drive ran. abwise's own exit code is in `$EV/LABEL.exit`, with the meanings in `docs/agents.md` (Exit codes).
+- The helper exits 0 whenever the drive ran. abwise's own exit code is in `$EV/LABEL.exit`, with the meanings in `abwise --help`.
 - Give inputs and outputs absolute paths (`"$EX/..."`, `"$EV/..."`). Relative paths resolve inside `work/`, which cleanup deletes.
 - Single-quote the `$VA sh` command. Inside it, `abwise` is a function bound to the run's checkout and `$REPO` is that checkout's root.
 - For input that `examples/` lacks, write the file to `$EV` or pipe it in with `$VA sh`, so the input is kept as evidence too.

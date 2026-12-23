@@ -1497,7 +1497,7 @@ def render(data: dict[str, Any]) -> str:
         "each estimate about 29% toward zero, so a flat-prior probability still overstates the "
         "chance that the treatment truly wins. The gap grows as true lifts shrink compared "
         "with the noise. The runs that cross 0.95 are partly the lucky ones, which is the "
-        "[winner's curse](agents.md#agent-playbook).",
+        "winner's curse.",
         "- **`revenue-heavy`, multiplicative lifts ~ N(0, 5%):** each run draws a true relative lift `r` "
         "from N(0, 0.05²) and multiplies every treatment revenue value by `1 + r`, with 5,000 "
         "visitors per arm. The treatment truly wins when `r` is above 0. The analysis uses the "
