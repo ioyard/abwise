@@ -1120,8 +1120,8 @@ def _comparison_result_schema() -> dict[str, Any]:
                                 "minimum": 1,
                                 "description": (
                                     "With a sequential --state, the first look non-inferiority "
-                                    "was shown at, if it stands: until an estimate is beyond "
-                                    "the margin. null otherwise."
+                                    "was shown at, if it stands: unless this look's estimate "
+                                    "is beyond the margin. null otherwise."
                                 ),
                             },
                         },

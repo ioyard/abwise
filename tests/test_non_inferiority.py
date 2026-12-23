@@ -525,7 +525,7 @@ def look_ok(tmp_path: Path, csv: str, *args: str, margin: str | None = "0.10") -
     return json.loads(result.stdout)
 
 
-def test_non_inferiority_stands_until_the_estimate_is_beyond_the_margin(tmp_path: Path) -> None:
+def test_non_inferiority_stands_unless_the_estimate_is_beyond_the_margin(tmp_path: Path) -> None:
     first = look_ok(tmp_path, SHOWN)["comparisons"][0]["non_inferiority"]
     assert (first["non_inferior"], first["non_inferior_look"]) == (True, 1)
 
@@ -535,7 +535,9 @@ def test_non_inferiority_stands_until_the_estimate_is_beyond_the_margin(tmp_path
     assert comp["non_inferiority"] == first
     assert second["recommendation"]["action"] == "ship_treatment"
     assert second["recommendation"]["evidence"]["value"] == first["deciding_bound"]
-    assert "at look 1" in second["recommendation"]["rationale"]
+    rationale = second["recommendation"]["rationale"]
+    assert "at look 1" in rationale
+    assert f"This look alone has a bound of {comp['relative_ci_low']:+.2%}." in rationale
     assert validate_json_schema(second, get_schema("analyze-output")) == []
 
     # A retried look gives the same verdict and records nothing (#809).

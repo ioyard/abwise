@@ -1209,11 +1209,14 @@ def _recommend_non_inferior(
         )
         look = winner.non_inferiority.non_inferior_look
         at_look = "" if look is None else f" at look {look}"
-        stands = (
-            ""
-            if bound == winner.relative_ci_low
-            else ", which stands while the estimate stays within the margin"
-        )
+        stands = ""
+        if bound != winner.relative_ci_low:
+            own = winner.relative_ci_low
+            own_text = "has no finite bound" if own is None else f"has a bound of {own:+.2%}"
+            stands = (
+                f", which stands while the estimate stays within the margin. This look alone "
+                f"{own_text}"
+            )
         rec = Recommendation(
             action=f"ship_{winner.treatment}",
             rationale=(
