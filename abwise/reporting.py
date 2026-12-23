@@ -223,7 +223,8 @@ def _rope_reading(
 ) -> _RopeReading | None:
     """What the intervals of undecided ``comparisons`` say about the ROPE's upper bound.
 
-    ``None`` without a ROPE, or when no comparison has an interval to compare with it.
+    ``None`` without a ROPE, or when no comparison has an interval to compare with it. One
+    comparison without an interval keeps the whole reading from being ruled out.
     """
     settings = result.analysis_settings
     readable = [c for c in comparisons if c.rope_status not in (None, "undefined")]
@@ -248,23 +249,25 @@ def _rope_reading(
 
     possible = [c for c in readable if c.rope_status in ("inconclusive", "above_rope")]
     if possible:
-        return _RopeReading(
-            False,
-            "could not tell",
-            f"a {kind} above {bound(high)} is not ruled out{names(possible)}",
-        )
-    if all(c.rope_status == "equivalent" for c in readable):
-        return _RopeReading(
-            True,
-            "no meaningful effect",
+        verdict = "could not tell"
+        reason = f"a {kind} above {bound(high)} is not ruled out{names(possible)}"
+    elif all(c.rope_status == "equivalent" for c in readable):
+        verdict = "no meaningful effect"
+        reason = (
             f"the interval rules out a {kind} outside {bound(low)} to {bound(high)}"
-            f"{names(readable)}",
+            f"{names(readable)}"
         )
-    return _RopeReading(
-        True,
-        "no meaningful lift",
-        f"the interval rules out a {kind} above {bound(high)}{names(readable)}",
-    )
+    else:
+        verdict = "no meaningful lift"
+        reason = f"the interval rules out a {kind} above {bound(high)}{names(readable)}"
+    undefined = [f"`{c.treatment}`" for c in comparisons if c.rope_status == "undefined"]
+    if undefined:
+        verdict = "could not tell"
+        reason += (
+            f", {'and' if possible else 'but'} {', '.join(undefined)} "
+            f"{'has' if len(undefined) == 1 else 'have'} no interval to compare with the ROPE"
+        )
+    return _RopeReading(not possible and not undefined, verdict, reason)
 
 
 def _select_focal_comparison(result: AnalysisResult) -> tuple[ComparisonResult | None, bool]:
@@ -480,7 +483,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"- **Decision**: Do not ship — {names} {verb} significantly better than "
                     f"`{result.control_variant}`, but {reason}."
                 )
-            if reading is not None and (reading.ruled_out or result.method == "fixed"):
+            if reading is not None and (result.method == "fixed" or "ROPE" in rec.rationale):
                 return f"- **Decision**: Do not ship ({reading.verdict}) — {reading.reason}."
             if result.method == "fixed":
                 return (

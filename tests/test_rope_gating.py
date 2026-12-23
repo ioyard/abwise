@@ -337,3 +337,33 @@ def test_flat_test_without_a_rope_is_told_how_it_can_end(method: str) -> None:
     rec = payload(run(FLAT, "--method", method))["recommendation"]
     assert rec["action"] == "continue_collecting_data"
     assert "--rope" in rec["next_best_action"]
+
+
+# A is flat on 4M per arm; B has one visitor, so it has no interval under fixed and sequential.
+ONE_ARM_WITHOUT_INTERVAL = (
+    "variant,visitors,revenue_sum,revenue_sum_squares\n"
+    "control,4000000,4000000,8000000\nA,4000000,4000100,8000000\nB,1,1,1\n"
+)
+
+
+@pytest.mark.parametrize("method", ["fixed", "sequential", "group-sequential"])
+def test_an_arm_without_an_interval_keeps_the_test_from_being_ruled_out(
+    method: str, tmp_path: Path
+) -> None:
+    args = ["analyze", "-", "--no-config", "--primary-metric", "arpu", "--method", method]
+    args += ["--rope", "0.05", "--expected-split", "control=4000000,A=4000000,B=1", "--text"]
+    plans = [[]]
+    if method == "group-sequential":
+        plans = [
+            ["--state", str(tmp_path / f"{n}.json"), "--max-n-total", n]
+            for n in ("24000000", "8000001")  # an interim look, then a final one
+        ]
+    reports = [run_cli(*args, *plan, stdin=ONE_ARM_WITHOUT_INTERVAL).output for plan in plans]
+    if method != "group-sequential":
+        reports.append(run_cli(*args, "--recommend", stdin=ONE_ARM_WITHOUT_INTERVAL).output)
+    for report in reports:
+        headline = next(x for x in report.splitlines() if x.startswith(("- **D", "- **S")))
+        assert "could not tell" in headline.lower()
+        assert "`B` has no interval to compare with the ROPE" in headline
+        assert "The test can stop" not in report
+        assert "no meaningful effect" not in report.lower()
