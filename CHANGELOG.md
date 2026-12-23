@@ -20,6 +20,13 @@ Before you upgrade:
 - **Upgrade every machine that shares a `--state` file together:** 1.5 continues files written by 1.4, but 1.4 cannot read a file once 1.5 has written to it.
 - **Regenerate saved schemas:** if you validate output against a saved copy, refresh it with `abwise schema`, because the output has new fields.
 - **Do not retry a look recorded by 1.4:** 1.5 can record it as a new look, under `sequential` and for row-level ratio data under `bayesian`. Continue with the next look instead.
+- **Newly rejected inputs (exit `1`):** `analyze` on ratio data whose numerators are almost exactly proportional to their denominators, and `did` on more staggered rollouts with an outage. Do not rely on 1.4 results for these; the error says what to do.
+- **Rerun these, because the result can change:**
+  - `bayesian` `--aa` checks that failed with two or more treatments;
+  - `bayesian` `--aa` checks that failed, or guardrails that regressed, on an uneven split where no user converted in either arm, or every user did in both;
+  - ratio tests, and `bayesian` ratio guardrails with `max_relative_change: 0`, where both arms have the same price in every row;
+  - `did` panels with an impossible date such as `20260230` among the post-period labels: correct the label first (only `pre_trend` changes).
+- **`--winsorize` with `--state`:** new `sequential` and `group-sequential` tests keep one cap, so their results can differ from 1.4. A test started on 1.4 still gets a cap per look; to give it one cap, rerun its looks in order into a new state file.
 
 ### Added
 
