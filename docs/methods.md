@@ -423,7 +423,7 @@ The error rate at the margin and the power at a true lift of 0 are on the [valid
 
 "Not significant" means that the test could not tell the lift from zero. It does not mean that the change had no effect. Report the interval, because it says which lifts the test ruled out: "the change moved conversion by between -2.2% and +2.8%".
 
-To say more, compare the interval with the smallest lift worth shipping. Choose that lift before you see the result, and pass it as a [ROPE](#minimum-meaningful-lift-rope-gating):
+To say more, compare the interval with the smallest lift worth shipping. Choose that lift before you see the result. Do not default to the planned MDE: with the bound there, a true lift of that size ships only about half the time at any one look ([What the upper bound costs in power](#what-the-upper-bound-costs-in-power)). Pass the lift as a [ROPE](#minimum-meaningful-lift-rope-gating):
 
 ```bash
 printf 'variant,visitors,conversions\ncontrol,8000,240\ntreatment,8000,252\n' | abwise analyze - --method fixed --recommend --relative-rope 0.05
