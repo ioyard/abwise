@@ -241,10 +241,18 @@ class AnalysisInput:
     cross_fit_cuped: CrossFitCupedPayload | None = None
     winsorization: RowWinsorization | None = None
     cuped_row_moments: RowCupedMomentsPayload | None = None
+    # Treatments switched off mid-test (--state only, issue #627). ``engine.analyze`` adds the
+    # ones the state file records, so from there on it lists them all.
+    stopped_arms: list[str] = field(default_factory=list)
 
     @property
     def lower_is_better(self) -> bool:
         return self.primary_direction == "decrease"
+
+    @property
+    def n_comparisons(self) -> int:
+        """The correction family: a stopped arm stays in it, so its alpha is never reused."""
+        return sum(1 for v in self.variants if not v.is_control) + len(self.stopped_arms)
 
 
 @dataclass
@@ -550,6 +558,19 @@ class AnalysisResult:
     risk_flags: list[str] = field(default_factory=list)
     aa_check: dict[str, Any] | None = None
     stratified: StratifiedResult | None = None
+    # Both are set, and in the JSON, only once --stopped-arm has switched an arm off.
+    stopped_arms: list[dict[str, Any]] | None = None
+    # None when no user was gained since the stop.
+    srm_since_stop: SrmResult | None = None
+
+    @property
+    def failed_srm(self) -> SrmResult | None:
+        """The SRM check that failed: of all users, or else of those gained since a stop."""
+        checks = (self.srm, self.srm_since_stop)
+        return next((c for c in checks if c is not None and not c.passed), None)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"schema_version": SCHEMA_VERSION, **asdict(self)}
+        out = {"schema_version": SCHEMA_VERSION, **asdict(self)}
+        if self.stopped_arms is None:
+            del out["stopped_arms"], out["srm_since_stop"]
+        return out

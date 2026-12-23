@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 from statistics import NormalDist
 from typing import TYPE_CHECKING, NamedTuple
@@ -278,7 +278,7 @@ def _frequentist_comparisons(
     """
     metric = inp.primary_metric
     correction = effective_correction(inp)
-    alpha_adj = interval_alpha(inp.alpha, len(treatments), correction)
+    alpha_adj = interval_alpha(inp.alpha, len(treatments) + len(inp.stopped_arms), correction)
     z_crit = NormalDist().inv_cdf(1.0 - alpha_adj / 2.0)
 
     def moments(v: VariantInput) -> tuple[float, float, int]:
@@ -544,7 +544,14 @@ def _frequentist_comparisons(
     for comp in out:
         comp.null_reason = untested.get(comp.treatment)
     if inp.method != "group-sequential":
-        _apply_correction(out, correction, inp.alpha, sequential=inp.method == "sequential")
+        # A stopped arm counts as e = 0 here; _decide_on_e_values gives the primary metric's own.
+        _apply_correction(
+            out,
+            correction,
+            inp.alpha,
+            sequential=inp.method == "sequential",
+            stopped_e_values=[0.0] * len(inp.stopped_arms),
+        )
     return out
 
 
@@ -605,7 +612,12 @@ def _group_sequential_comparison(
 
 
 def _apply_correction(
-    comparisons: list[ComparisonResult], correction: str, alpha: float, *, sequential: bool
+    comparisons: list[ComparisonResult],
+    correction: str,
+    alpha: float,
+    *,
+    sequential: bool,
+    stopped_e_values: Sequence[float] = (),
 ) -> None:
     """Set each comparison's adjusted ``p_value`` and its ``significant`` verdict.
 
@@ -616,10 +628,13 @@ def _apply_correction(
     ``significant`` is exactly ``e_value >= e_threshold`` (see ``e_value_threshold``), so an
     exact tie such as ``e = m/alpha`` is never lost to rounding in ``1/e``. Their ``p_value``
     agrees with ``p_value <= alpha`` except, at such a tie, in the last floating-point digit.
+    ``stopped_e_values`` are the sequential comparisons switched off at an earlier look, which
+    stay in the family at the evidence they had (issue #627).
     """
-    m = len(comparisons)
     if sequential:
         e_values = [c.e_value if c.e_value is not None else 1.0 for c in comparisons]
+        e_values += stopped_e_values
+        m = len(e_values)
         threshold = e_value_threshold(e_values, alpha, correction)
         if correction in {"none", "bonferroni"}:
             # The arithmetic of the Bonferroni-only releases, so default output is unchanged
@@ -627,10 +642,12 @@ def _apply_correction(
             alpha_adj = alpha if correction == "none" else per_comparison_alpha(alpha, m)
             adjusted = [min(1.0, (alpha / alpha_adj) / e) if e > 0 else 1.0 for e in e_values]
         elif correction == "holm":
-            adjusted = adjust_p_values(raw_p_values(comparisons), "holm")
+            stopped = [min(1.0, 1.0 / e) if e > 0 else 1.0 for e in stopped_e_values]
+            adjusted = adjust_p_values(raw_p_values(comparisons) + stopped, "holm")
         else:  # bh and ebh coincide on the always-valid p-values min(1, 1/e)
             adjusted = e_bh_adjusted_p_values(e_values)
-        for comp, e, p in zip(comparisons, e_values, adjusted, strict=True):
+        # strict=False: the stopped arms, last in both lists, keep the verdict they had.
+        for comp, e, p in zip(comparisons, e_values, adjusted, strict=False):
             comp.e_threshold = float(threshold)
             if comp.raw_p_value is not None:
                 comp.p_value = float(p)
@@ -649,6 +666,8 @@ def _decide_on_e_values(
     e_values: dict[str, float],
     correction: str,
     alpha: float,
+    *,
+    stopped_e_values: Sequence[float] = (),
 ) -> None:
     """Re-decide sequential comparisons on ``e_values`` (e.g. running maxima), by treatment.
 
@@ -663,7 +682,9 @@ def _decide_on_e_values(
         e = e_values[comp.treatment]
         comp.e_value = e
         comp.raw_p_value = min(1.0, 1.0 / e) if e > 0 else 1.0
-    _apply_correction(comparisons, correction, alpha, sequential=True)
+    _apply_correction(
+        comparisons, correction, alpha, sequential=True, stopped_e_values=stopped_e_values
+    )
     for comp, e in zip(comparisons, current, strict=True):
         comp.e_value = e
 

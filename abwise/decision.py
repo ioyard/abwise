@@ -348,6 +348,7 @@ def _submetric_analysis_input(
         priors=None,
         rope=None,
         relative_rope=None,
+        stopped_arms=inp.stopped_arms,
     )
 
 
@@ -1079,7 +1080,13 @@ def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult
         # the raw p-values, or e-BH on the mSPRT e-values for sequential (the same procedure
         # on min(1, 1/e)). Intervals keep each metric's own correction.
         family = [comp for sec_result in results for comp in sec_result.comparisons]
-        _apply_correction(family, "bh", inp.alpha, sequential=inp.method == "sequential")
+        _apply_correction(
+            family,
+            "bh",
+            inp.alpha,
+            sequential=inp.method == "sequential",
+            stopped_e_values=[0.0] * (len(inp.stopped_arms) * len(results)),
+        )
     return results
 
 
@@ -1266,8 +1273,7 @@ def _recommend_non_inferior(
     fixed = inp.method == "fixed"
     margin = inp.non_inferiority_margin
     assert margin is not None
-    n_comparisons = sum(1 for v in inp.variants if not v.is_control)
-    level = interval_level(interval_alpha(inp.alpha, n_comparisons, effective_correction(inp)))
+    level = interval_level(interval_alpha(inp.alpha, inp.n_comparisons, effective_correction(inp)))
     level_text = f"{100 * level:.6g}%"
     if inp.lower_is_better:
         sign, kind, limit = -1.0, "relative_ci_high", margin
@@ -2164,7 +2170,7 @@ def _recommend(
         harm = "harmful rise" if inp.lower_is_better else "negative lift"
         subject = (
             "every treatment"
-            if len(losers) == len(comparisons)
+            if len(losers) == inp.n_comparisons
             else ", ".join(c.treatment for c in losers)
         )
         evidence = (

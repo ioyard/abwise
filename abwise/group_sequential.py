@@ -22,7 +22,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Any, cast
@@ -45,6 +45,7 @@ from .state import (
     COUNT_FIELDS,
     PRIMARY_DIRECTION,
     STATE_SCHEMA_VERSION,
+    STOPPED_ARMS,
     LookHistory,
     StateError,
     _count,
@@ -61,6 +62,8 @@ from .state import (
     direction_problem,
     intersect_intervals,
     require_ledger,
+    srm_record,
+    stopped_arms_problem,
 )
 
 if TYPE_CHECKING:
@@ -598,6 +601,16 @@ def information_fractions(
     return [_information(arms, control, treatment) / planned for arms in looks]
 
 
+def planned_maximum(first: dict[str, int], arms: Iterable[str], max_n_total: int) -> int:
+    """The planned maximum visitors across ``arms``: their share of ``max_n_total``.
+
+    The share is the one of the first look, ``first``, as in ``information_fractions``, so while
+    the split holds the arms left after a stop reach it at information fraction 1, where they
+    would have finished had no arm stopped (issue #627). It is ``max_n_total`` for all the arms.
+    """
+    return -(-max_n_total * sum(first[arm] for arm in arms) // sum(first.values()))
+
+
 def alpha_spent_early_look(fractions: Sequence[float], *, final: bool) -> int | None:
     """The 1-indexed look before the planned final one that spent the last of alpha, if any.
 
@@ -636,6 +649,7 @@ class GroupSequentialHistory(LookHistory):
         self.critical: dict[str, list[float]] = {}
         self.spent: dict[str, list[float]] = {}
         self._own_p: dict[str, float] = {}
+        self._maximum = 0  # planned_maximum of this look's arms
 
     @staticmethod
     def _validate_data(data: Any, path: str) -> None:
@@ -704,6 +718,7 @@ class GroupSequentialHistory(LookHistory):
                 f"not {correction!r}."
             )
         assert self.max_n_total is not None
+        self._stop_arms(inp)
 
         def find_mismatches() -> list[str]:
             return self._config_mismatches(inp, correction) + self._count_mismatches(inp)
@@ -752,8 +767,11 @@ class GroupSequentialHistory(LookHistory):
             {v.name: v.visitors for v in inp.variants},
         ]
         self.n_total = sum(visitors[-1].values())
-        self.final = self.n_total >= self.max_n_total
-        self.alpha_level = inp.alpha if correction == "none" else inp.alpha / len(treatments)
+        self._maximum = planned_maximum(visitors[0], visitors[-1], self.max_n_total)
+        self.final = self.n_total >= self._maximum
+        # A stopped arm keeps its share of alpha: the others test at the level they started at.
+        family = len(treatments) + len(self.stopped)
+        self.alpha_level = inp.alpha if correction == "none" else inp.alpha / family
         for name in treatments:
             fractions = information_fractions(visitors, control, name, self.max_n_total)
             if fractions[0] <= 0.0:
@@ -824,7 +842,7 @@ class GroupSequentialHistory(LookHistory):
         ``raw_p_value <= alpha_per_comparison``. A comparison with no z-statistic (an ARPU arm
         with fewer than 2 visitors) has no p-value or verdict; the ledger records it as z = 0.
         """
-        m = len(comparisons)
+        m = len(comparisons) + len(self.stopped)
         for comp in comparisons:
             own = repeated_p_value(
                 self.fractions[comp.treatment],
@@ -886,6 +904,7 @@ class GroupSequentialHistory(LookHistory):
         return {
             "spending": self.spending,
             "max_n_total": self.max_n_total,
+            **({"max_n_total_remaining": self._maximum} if self.stopped else {}),
             "look_number": self.look_number,
             "n_total": self.n_total,
             "final_look": self.final,
@@ -945,8 +964,7 @@ class GroupSequentialHistory(LookHistory):
             {
                 "look_number": self.look_number,
                 "timestamp": stamp,
-                "srm_passed": result.srm.passed,
-                "srm_p_value": result.srm.p_value,
+                **srm_record(result),
                 "look_id": result.analysis_settings.look_id,
                 "input_hash": result.analysis_settings.input_hash,
                 "abwise_version": result.analysis_settings.abwise_version,
@@ -1046,23 +1064,40 @@ def _validate(data: Any, path: str) -> None:
         raise fail("looks must be a non-empty list.")
     if len(looks) > MAX_LOOKS:
         raise fail(f"it records {len(looks)} looks, more than the {MAX_LOOKS} supported.")
-    arms = [data["control_variant"], *data["treatments"]]
+    stopped = data.get(STOPPED_ARMS)
+    # Its shape is checked below, once the looks are known to be valid.
+    last_look = (
+        {k: v for k, v in stopped.items() if _is_int(v)} if isinstance(stopped, dict) else {}
+    )
     for i, look in enumerate(cast("list[Any]", looks)):
+        running = [t for t in data["treatments"] if i < last_look.get(t, len(looks))]
+        arms = [data["control_variant"], *running]
         problem = _look_problem(look, i + 1, arms)
         if problem:
             raise fail(f"looks[{i}]{problem}")
         if look["n_total"] != sum(counts["visitors"] for counts in look["arms"].values()):
             raise fail(f"looks[{i}].n_total must be the visitors of its arms.")
-        if look["final_look"] != (look["n_total"] >= data["max_n_total"]):
-            raise fail(f"looks[{i}].final_look must say whether n_total reached max_n_total.")
+        first = {arm: counts["visitors"] for arm, counts in looks[0]["arms"].items()}
+        maximum = planned_maximum(first, arms, data["max_n_total"])
+        if look["final_look"] != (look["n_total"] >= maximum):
+            raise fail(
+                f"looks[{i}].final_look must say whether n_total reached max_n_total (its share "
+                "for the arms still running)."
+            )
         if i < len(looks) - 1 and look["final_look"]:
             raise fail(f"looks[{i}] is the final look, so no look may follow it.")
-    visitors = [{arm: c["visitors"] for arm, c in look["arms"].items()} for look in looks]
+    problem = stopped_arms_problem(data)
+    if problem:
+        raise fail(problem)
     for name in data["treatments"]:
+        compared = looks[: last_look.get(name)]
         fractions = information_fractions(
-            visitors, data["control_variant"], name, data["max_n_total"]
+            [{arm: c["visitors"] for arm, c in look["arms"].items()} for look in compared],
+            data["control_variant"],
+            name,
+            data["max_n_total"],
         )
-        recorded = [look["comparisons"][name]["information_fraction"] for look in looks]
+        recorded = [look["comparisons"][name]["information_fraction"] for look in compared]
         if recorded != fractions:
             raise fail(
                 f"the information_fraction of {name} must follow from the arms' visitors and "

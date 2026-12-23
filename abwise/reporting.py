@@ -576,7 +576,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             return f"- **Decision**: Do not ship — keep `{result.control_variant}`."
         return f"- **Decision**: {action.replace('_', ' ').capitalize()}."
 
-    if not result.srm.passed:
+    if result.failed_srm is not None:
         return (
             "- **Status**: Data quality warning — sample ratio mismatch detected; "
             "treat results with caution (no decision policy enabled)."
@@ -757,7 +757,7 @@ def _crossed_at_this_look(result: AnalysisResult, comp: ComparisonResult) -> boo
 
 def _early_stop_note(result: AnalysisResult) -> str:
     """A sentence on the lifts estimated at the look that crossed the boundary (#631)."""
-    if not result.srm.passed or _data_quality_cause(result.risk_flags) is not None:
+    if result.failed_srm is not None or _data_quality_cause(result.risk_flags) is not None:
         return ""
     names = [f"`{c.treatment}`" for c in result.comparisons if _crossed_at_this_look(result, c)]
     if not names:
@@ -1098,7 +1098,7 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
             )
         return f"- **Next step**: {rec.next_best_action}"
 
-    if not result.srm.passed:
+    if result.failed_srm is not None:
         return (
             "- **Next step**: Audit traffic splitting, randomization, and event tracking "
             "before acting on these numbers."
@@ -1209,6 +1209,10 @@ def _exec_data_quality_bullet(result: AnalysisResult) -> str:
         parts.append(f"SRM passed ({srm_p})")
     else:
         parts.append(f"SRM failed ({srm_p}; traffic split does not match expected)")
+    since = result.srm_since_stop
+    if since is not None and not since.passed:
+        since_p = _fmt_exec_p_expr("p", since.p_value)
+        parts.append(f"SRM failed on the users gained since an arm was stopped ({since_p})")
 
     if result.srm.observed:
         total = sum(result.srm.observed)
@@ -1624,6 +1628,38 @@ def _sequential_comparison_lines(result: AnalysisResult, comp: ComparisonResult)
     ]
 
 
+def _stopped_arm_lines(result: AnalysisResult) -> list[str]:
+    """The arms switched off with ``--stopped-arm``, as their last look left them."""
+    if not result.stopped_arms:
+        return []
+    metric = result.analysis_settings.primary_metric
+    lines = [
+        "",
+        "## Stopped Arms",
+        "Results from each arm's last look, not from this one. They stay in the correction for "
+        "multiple comparisons.",
+    ]
+    for arm in result.stopped_arms:
+        comp = arm["comparison"]
+        verdict = {
+            True: "significant",
+            False: "not significant",
+            None: "not tested",
+        }[comp["significant"]]
+        visitors = arm["arms"][arm["treatment"]]["visitors"]
+        srm = "; SRM failed at that look" if arm["srm_passed"] is False else ""
+        lines.append(
+            f"- `{arm['treatment']}` vs `{arm['control']}`, stopped after look "
+            f"{arm['last_look']} ({visitors:,} visitors): lift "
+            f"{_fmt_lift(comp['absolute_lift'], metric)}, interval "
+            f"{_fmt_lift_interval(comp['ci_low'], comp['ci_high'], metric)}, "
+            f"adjusted p={_fmt_float(comp['p_value'], 6)}, {verdict}{srm}"
+        )
+        for name, outcome in arm["guardrails"].items():
+            lines.append(f"  - Guardrail `{name}`: {outcome.replace('_', '-')}")
+    return lines
+
+
 def _group_sequential_lines(gs: dict | None, looks_before_cap: list[int] | None) -> list[str]:
     """The boundary and look-history lines of a group-sequential look."""
     if gs is None:
@@ -1631,6 +1667,14 @@ def _group_sequential_lines(gs: dict | None, looks_before_cap: list[int] | None)
     lines = [
         f"- Alpha spending: `{gs['spending']}` (Lan-DeMets), planned maximum "
         f"`{gs['max_n_total']:,}` visitors",
+        *(
+            [
+                "- Planned maximum for the arms still running: "
+                f"`{gs['max_n_total_remaining']:,}` visitors"
+            ]
+            if "max_n_total_remaining" in gs
+            else []
+        ),
         f"- Look: `{gs['look_number']}` ({gs['n_total']:,} visitors"
         f"{'; final look' if gs['final_look'] else ''}), alpha per comparison "
         f"`{gs['alpha_per_comparison']:g}`",
@@ -1941,6 +1985,12 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         f"- SRM expected proportions: {', '.join(_fmt_pct(p) for p in result.srm.expected_proportions)}",
         f"- SRM reason: {result.srm.reason}",
     ]
+    if result.srm_since_stop is not None:
+        lines.append(
+            "- SRM on users gained since an arm was stopped "
+            f"({' / '.join(f'{n:,}' for n in result.srm_since_stop.observed)} across arms): "
+            f"{result.srm_since_stop.reason}"
+        )
 
     interp = settings.input_interpretation
     unit_checks = interp.get("unit_checks")
@@ -2119,6 +2169,8 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
                 f"resamples{single_look}): "
                 f"[{_fmt_float(bci.get('ci_low'))}, {_fmt_float(bci.get('ci_high'))}]"
             )
+
+    lines.extend(_stopped_arm_lines(result))
 
     if result.method == "bayesian" and result.bayesian_arms:
         lines.extend(["", "## Joint Posterior Summary"])

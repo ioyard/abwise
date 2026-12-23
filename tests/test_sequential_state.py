@@ -1058,3 +1058,106 @@ class TestSrmFailedLooks:
         assert seq2["running_max_look_numbers"]["B"] == 1
         assert validate_json_schema(out2, get_schema("analyze-output")) == []
         assert validate_json_schema(read_state(tmp_path), get_schema("sequential-state")) == []
+
+
+class TestStoppedArm:
+    """#627: ``--stopped-arm`` switches off one arm and keeps testing the others."""
+
+    # B is significantly worse at look 2 and is switched off; A crosses 2 / alpha at look 4.
+    LOOKS = (
+        {"control": (10000, 500), "A": (10000, 545), "B": (10000, 380)},
+        {"control": (20000, 1000), "A": (20000, 1100), "B": (20000, 750)},
+        {"control": (30000, 1500), "A": (30000, 1660)},
+        {"control": (40000, 2000), "A": (40000, 2280)},
+    )
+
+    def look(self, tmp_path: Path, number: int, *extra: str, **fields: object) -> Result:
+        return run_look(tmp_path, self.LOOKS[number - 1], *extra, **fields)
+
+    def two_looks(self, tmp_path: Path, *extra: str, **fields: object) -> dict:
+        ok(self.look(tmp_path, 1, *extra, **fields))
+        return ok(self.look(tmp_path, 2, *extra, **fields))
+
+    def test_the_others_go_on_in_a_family_of_the_original_size(self, tmp_path):
+        before = self.two_looks(tmp_path, "--recommend")
+        assert "stopped_arms" not in before and "stopped_arms" not in read_state(tmp_path)
+
+        third = ok(self.look(tmp_path, 3, "--stopped-arm", "B", "--recommend"))
+        fourth = ok(self.look(tmp_path, 4, "--recommend"))  # the state file remembers
+
+        assert read_state(tmp_path)["stopped_arms"] == {"B": 2}
+        for out in (third, fourth):
+            validate_json_schema(out, get_schema("analyze-output"))
+            [comp] = out["comparisons"]
+            assert (comp["treatment"], comp["e_threshold"]) == ("A", 40.0)
+            assert comp["ci_level"] == 0.975
+            [stopped] = out["stopped_arms"]
+            assert (stopped["treatment"], stopped["last_look"]) == ("B", 2)
+            assert stopped["arms"]["B"] == {"visitors": 20000, "conversions": 750}
+            [_, b] = before["comparisons"]
+            for field in ("significant", "p_value", "absolute_lift", "ci_low", "ci_high"):
+                assert stopped["comparison"][field] == b[field]
+            assert "state_mismatch" not in out["risk_flags"]
+        assert third["srm_since_stop"]["observed"] == [10000, 10000]
+        assert third["recommendation"]["action"] == "continue_collecting_data"
+        assert fourth["recommendation"]["action"] == "ship_A"
+        validate_json_schema(read_state(tmp_path), get_schema("sequential-state"))
+
+        recorded = read_state(tmp_path)
+        retry = ok(self.look(tmp_path, 4, "--recommend", "--stopped-arm", "B"))
+        assert retry["analysis_settings"]["replayed_look"] is True
+        assert retry["comparisons"] == fourth["comparisons"]
+        assert read_state(tmp_path) == recorded
+
+    def test_holm_keeps_the_stopped_arms_rejection(self, tmp_path):
+        self.two_looks(tmp_path, "--correction", "holm")
+        out = ok(self.look(tmp_path, 3, "--stopped-arm", "B", "--correction", "holm"))
+        assert out["comparisons"][0]["e_threshold"] == 20.0
+
+    def test_a_loss_of_users_after_the_stop_fails_srm(self, tmp_path):
+        """5% of A's new users are lost, too few to show in the totals since the start."""
+        self.two_looks(tmp_path)
+        arms = {"control": (32000, 1600), "A": (31400, 1700)}
+        out = ok(run_look(tmp_path, arms, "--stopped-arm", "B", "--recommend"))
+        assert out["srm"]["passed"] is True
+        assert out["srm_since_stop"]["observed"] == [12000, 11400]
+        assert out["srm_since_stop"]["passed"] is False
+        assert out["risk_flags"] == ["srm_detected"]
+        assert out["recommendation"]["action"] == "investigate_data_quality"
+        assert read_state(tmp_path)["looks"][-1]["srm_passed"] is False
+
+    def test_secondary_metrics_keep_the_original_family(self, tmp_path):
+        def secondary(number: int) -> list[dict]:
+            arms = self.LOOKS[number - 1]
+            rows = [{"name": n, "visitors": v, "conversions": x} for n, (v, x) in arms.items()]
+            return [{"name": "signup", "metric": "conversion_rate", "variants": rows}]
+
+        for number, extra in ((1, ()), (2, ()), (3, ("--stopped-arm", "B"))):
+            out = ok(self.look(tmp_path, number, *extra, secondary_metrics=secondary(number)))
+            assert out["secondary_metrics"][0]["comparisons"][0]["e_threshold"] == 40.0
+
+    @pytest.mark.parametrize(
+        ("arms", "extra", "needle"),
+        [
+            (["control", "A"], ["--stopped-arm", "control"], "control"),
+            (["control", "A"], ["--stopped-arm", "Z"], "'Z'"),
+            (["control", "A", "B"], ["--stopped-arm", "B"], "leave out"),
+            (["control"], ["--stopped-arm", "A", "--stopped-arm", "B"], "every treatment"),
+        ],
+    )
+    def test_a_stop_that_cannot_be_is_refused_even_with_force(self, tmp_path, arms, extra, needle):
+        self.two_looks(tmp_path)
+        before = read_state(tmp_path)
+        result = run_look(tmp_path, dict.fromkeys(arms, (30000, 1500)), *extra, "--force")
+        invoke_fails(result, 1, needle)
+        assert read_state(tmp_path) == before
+
+    def test_a_stopped_arm_cannot_come_back(self, tmp_path):
+        self.two_looks(tmp_path)
+        ok(self.look(tmp_path, 3, "--stopped-arm", "B"))
+        arms = dict.fromkeys(["control", "A", "B"], (40000, 2000))
+        invoke_fails(run_look(tmp_path, arms, "--force"), 1, "B", "stopped", "look 2")
+
+    @pytest.mark.parametrize("extra", [["--method", "bayesian"], ["--correction", "bh"]])
+    def test_methods_without_a_guarantee_across_looks_refuse_it(self, tmp_path, extra):
+        invoke_fails(self.look(tmp_path, 3, "--stopped-arm", "B", *extra), 2, "--stopped-arm")

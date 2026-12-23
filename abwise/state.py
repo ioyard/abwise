@@ -42,6 +42,9 @@ STATE_SCHEMA_VERSION = "1"
 PRIMARY_DIRECTION = "primary_direction"
 # A file written before the direction was recorded (issue #618) read a higher metric as better.
 UNRECORDED_DIRECTION = "increase"
+# The treatments switched off mid-test, each with the last look that has it (issue #627). Absent
+# until one is, so other files stay as earlier releases wrote them.
+STOPPED_ARMS = "stopped_arms"
 
 # Corrections whose error guarantee covers rejections accumulated across looks, so a crossed
 # threshold may stay crossed. bh and ebh control the FDR of one look's rejections only, unless
@@ -83,7 +86,13 @@ _REQUIRED = (
     "created_at",
     "looks",
 )
-_OPTIONAL = ("cuped_settings", "winsorization", "non_inferiority_margin", PRIMARY_DIRECTION)
+_OPTIONAL = (
+    "cuped_settings",
+    "winsorization",
+    "non_inferiority_margin",
+    PRIMARY_DIRECTION,
+    STOPPED_ARMS,
+)
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
 _WINSORIZATION_FIELDS = ("quantile", "covariates")
 # Absent in files written before the cap was recorded (issue #501); null until a look sets it.
@@ -98,7 +107,14 @@ _LOOK_FIELDS = (
     "recommendation_action",
 )
 # Absent in looks written before each was recorded.
-_LOOK_OPTIONAL = ("srm_passed", "srm_p_value", "look_id", "input_hash", "abwise_version")
+_LOOK_OPTIONAL = (
+    "srm_passed",
+    "srm_p_value",
+    "srm_since_stop_p_value",
+    "look_id",
+    "input_hash",
+    "abwise_version",
+)
 _INPUT_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 # Only a sequential state file tracks statistical guardrails (issue #484); absent in files
 # written before.
@@ -384,6 +400,88 @@ class LookHistory:
         return len(self.looks) + 1
 
     @property
+    def stopped(self) -> dict[str, int]:
+        """Each stopped treatment and the last look that has it, once ``check`` has run."""
+        return (self._data or {}).get(STOPPED_ARMS, {})
+
+    def _stop_arms(self, inp: AnalysisInput) -> None:
+        """Stop ``inp.stopped_arms`` at their last look; raise for a stop that cannot be.
+
+        ``--force`` gets past none of these: a file cannot hold an arm as stopped and running.
+        """
+        names = list(dict.fromkeys([*self.stopped, *inp.stopped_arms]))
+        if not names:
+            return
+        if self._data is None:
+            raise StateError(
+                f"Cannot stop {_quoted(names)}: {self.path} has no earlier look to stop it at. "
+                "Leave an arm you do not want to test out of the first look."
+            )
+        if self._data["control_variant"] in names:
+            raise StateError(
+                f"Cannot stop {self._data['control_variant']!r}: it is the control, which every "
+                "treatment is compared with. End the test instead."
+            )
+        unknown = [name for name in names if name not in self._data["treatments"]]
+        if unknown:
+            raise StateError(
+                f"Cannot stop {_quoted(unknown)}: the treatments in {self.path} are "
+                f"{_quoted(self._data['treatments'])}."
+            )
+        if len(names) == len(self._data["treatments"]):
+            raise StateError(
+                f"Stopping every treatment leaves nothing to test: the verdicts are in {self.path}."
+            )
+        last = {
+            name: max(k["look_number"] for k in self.looks if name in k["comparisons"])
+            for name in names
+        }
+        back = [v.name for v in inp.variants if v.name in names]
+        if back:
+            self._reject_stale(inp, self._count_mismatches(inp, self.looks[-1:]))
+            raise StateError(
+                f"This look has data for {_quoted(back)}, stopped after look "
+                f"{', '.join(str(last[name]) for name in back)} of {self.path}. A stopped arm "
+                "keeps the result of its last look and cannot come back: leave out its row."
+            )
+        self._data = {**self._data, STOPPED_ARMS: last}
+
+    def _running_treatments(self) -> list[str]:
+        assert self._data is not None
+        return [name for name in self._data["treatments"] if name not in self.stopped]
+
+    def visitors_at_last_stop(self) -> dict[str, int] | None:
+        """Visitors per arm at the look after which an arm was last stopped; None without one."""
+        if not self.stopped:
+            return None
+        look = self.looks[max(self.stopped.values()) - 1]
+        return {arm: counts["visitors"] for arm, counts in look["arms"].items()}
+
+    def stopped_results(self) -> list[dict[str, Any]]:
+        """The output's ``stopped_arms``: each stopped arm's comparison as its last look had it."""
+        assert self._data is not None
+        out = []
+        for name, number in self.stopped.items():
+            look = self.looks[number - 1]
+            control = self._data["control_variant"]
+            out.append(
+                {
+                    "treatment": name,
+                    "control": control,
+                    "last_look": number,
+                    "timestamp": look["timestamp"],
+                    "srm_passed": look.get("srm_passed"),
+                    "arms": {arm: dict(look["arms"][arm]) for arm in (control, name)},
+                    "comparison": dict(look["comparisons"][name]),
+                    "guardrails": {
+                        guardrail: entry["comparisons"][name]["outcome"]
+                        for guardrail, entry in look.get(_GUARDRAILS, {}).items()
+                    },
+                }
+            )
+        return out
+
+    @property
     def compromised(self) -> bool:
         """Whether this look or an earlier one was forced past a mismatch."""
         return self.forced or any(look["forced"] for look in self.looks)
@@ -486,14 +584,21 @@ class LookHistory:
     def _changed_arms_advice(self, inp: AnalysisInput) -> str:
         """How to go on when this look's treatments are not the recorded ones, else ""."""
         assert self._data is not None
-        if not treatments_mismatch(self._data["treatments"], inp):
+        running = self._running_treatments()
+        if not treatments_mismatch(running, inp):
             return ""
         arms = {v.name for v in inp.variants}
         if self._data["control_variant"] in arms and arms < set(self.looks[0]["arms"]):
-            return (
-                ' If you stopped an arm, follow "Stopping one arm" in docs/methods.md to keep '
-                "testing the others."
+            flags = " ".join(
+                f"--stopped-arm {shlex.quote(name)}" for name in running if name not in arms
             )
+            how = (
+                f'pass {flags} to keep testing the others (see "Stopping one arm" in '
+                "docs/methods.md)."
+                if self._data["correction"] in STICKY_CORRECTIONS
+                else 'see "Stopping one arm" in docs/methods.md.'
+            )
+            return f" If you stopped an arm, {how}"
         return (
             " Keep the recorded arms and their names at every look. To test other arms, start a "
             "new experiment with its own state file."
@@ -525,6 +630,7 @@ class LookHistory:
         recorded with the look and flagged ``state_mismatch``. A replay of a forced look needs no
         ``force``: its mismatches are already recorded.
         """
+        self._stop_arms(inp)
         if self._data is None:
             return
 
@@ -611,7 +717,7 @@ class LookHistory:
                     f"{_describe_margin(current)} now"
                 )
         treatments = [v.name for v in inp.variants if not v.is_control]
-        changed = treatments_mismatch(self._data["treatments"], inp)
+        changed = treatments_mismatch(self._running_treatments(), inp)
         if changed:
             out.append(changed)
         if inp.sequential_tau is not None:
@@ -866,7 +972,11 @@ class LookHistory:
         look; looks from before a default tau could be pinned (see ``TauPins``), or before the
         ``--winsorize`` cap was kept, ran another test and are left out.
         """
-        tau = self._taus.used.get(treatment)
+        tau = (
+            self.looks[self.stopped[treatment] - 1]["comparisons"][treatment]["sequential_tau"]
+            if treatment in self.stopped
+            else self._taus.used.get(treatment)
+        )
         return [
             (look["look_number"], look["comparisons"][treatment])
             for look in self.looks
@@ -929,6 +1039,24 @@ class LookHistory:
             direction = self._first_significant_direction(comp.treatment)
             flipped = sign != best_sign or (direction is not None and sign != direction)
             out[comp.treatment] = float(comp.e_value or 0.0) if flipped else best
+        return out
+
+    def stopped_e_values(self) -> list[float]:
+        """The e-value each stopped arm keeps in the family, by the rule of ``decision_e_values``.
+
+        Holm's threshold for the others depends on it. 0 when no look of the arm counts.
+        """
+        out = []
+        for name in self.stopped:
+            records = [record for _, record in self._counted_looks(name)]
+            if not records:
+                out.append(0.0)
+                continue
+            best = max(records, key=lambda record: record["e_value"])
+            sign = _sign(records[-1]["absolute_lift"])
+            direction = self._first_significant_direction(name)
+            flipped = sign != _sign(best["absolute_lift"]) or direction not in (None, sign)
+            out.append((records[-1] if flipped else best)["e_value"])
         return out
 
     def _first_significant_direction(self, treatment: str) -> int | None:
@@ -1053,8 +1181,7 @@ class LookHistory:
                 "timestamp": stamp,
                 "forced": self.forced,
                 "mismatches": list(self.mismatches),
-                "srm_passed": result.srm.passed,
-                "srm_p_value": result.srm.p_value,
+                **srm_record(result),
                 "look_id": result.analysis_settings.look_id,
                 "input_hash": result.analysis_settings.input_hash,
                 "abwise_version": result.analysis_settings.abwise_version,
@@ -1186,6 +1313,20 @@ def guardrail_definition(item: GuardrailInput) -> dict[str, Any]:
         "test": item.test or "harm",
         "explicit_sequential_tau": item.sequential_tau,
     }
+
+
+def srm_record(result: AnalysisResult) -> dict[str, Any]:
+    """A recorded look's SRM fields."""
+    since = result.srm_since_stop
+    return {
+        "srm_passed": result.failed_srm is None,
+        "srm_p_value": result.srm.p_value,
+        **({} if since is None else {"srm_since_stop_p_value": since.p_value}),
+    }
+
+
+def _quoted(names: Iterable[str]) -> str:
+    return ", ".join(map(repr, names))
 
 
 def _statistical_guardrails(inp: AnalysisInput) -> list[GuardrailInput]:
@@ -1444,6 +1585,9 @@ def _validate(data: Any, path: str) -> None:
         problem = _look_problem(look, i + 1)
         if problem:
             raise fail(f"looks[{i}]{problem}")
+    stopped = stopped_arms_problem(data)
+    if stopped:
+        raise fail(stopped)
     # Every treatment has a tau entry (null while unpinned), and no other variant does: the
     # treatments of the first look, plus any a forced look added.
     compared = set(data["treatments"]).union(*(look["comparisons"] for look in looks))
@@ -1564,10 +1708,36 @@ def _srm_failed(look: dict[str, Any]) -> bool:
 def _srm_fields_problem(look: dict[str, Any]) -> str | None:
     if "srm_passed" in look and not isinstance(look["srm_passed"], bool):
         return ".srm_passed must be true or false."
-    if "srm_p_value" in look and (
-        not _is_number(look["srm_p_value"]) or not 0 <= look["srm_p_value"] <= 1
+    for field in ("srm_p_value", "srm_since_stop_p_value"):
+        if field in look and (not _is_number(look[field]) or not 0 <= look[field] <= 1):
+            return f".{field} must be a number in [0, 1]."
+    return None
+
+
+def stopped_arms_problem(data: dict[str, Any]) -> str | None:
+    """What is wrong with a state file's ``stopped_arms``, or None (or absent).
+
+    Called once every look is known to be valid.
+    """
+    if STOPPED_ARMS not in data:
+        return None
+    stopped: Any = data[STOPPED_ARMS]
+    if (
+        not isinstance(stopped, dict)
+        or not 0 < len(stopped) < len(data["treatments"])
+        or not set(stopped) <= set(data["treatments"])
+        or not all(
+            _is_int(last)
+            and last
+            == max((k["look_number"] for k in data["looks"] if name in k["comparisons"]), default=0)
+            and last < len(data["looks"])
+            for name, last in stopped.items()
+        )
     ):
-        return ".srm_p_value must be a number in [0, 1]."
+        return (
+            f"{STOPPED_ARMS} must map some, not all, of the treatments to the last look that has "
+            "each, with a later look after it."
+        )
     return None
 
 

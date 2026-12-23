@@ -313,6 +313,15 @@ def _sequential_look_guardrails_schema() -> dict[str, Any]:
     }
 
 
+_SRM_SINCE_STOP_P: dict[str, Any] = {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1,
+    "description": (
+        "The p-value of the look's srm_since_stop check, which srm_passed includes. Absent "
+        "without a stopped arm."
+    ),
+}
 _LOOK_IDENTITY: dict[str, Any] = {
     "look_id": {
         "type": ["string", "null"],
@@ -380,6 +389,7 @@ def _sequential_look_schema() -> dict[str, Any]:
                     "state files written before SRM status was recorded."
                 ),
             },
+            "srm_since_stop_p_value": _SRM_SINCE_STOP_P,
             **_LOOK_IDENTITY,
             "arms": {
                 "type": "object",
@@ -775,6 +785,7 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                     "state files written before SRM status was recorded."
                 ),
             },
+            "srm_since_stop_p_value": _SRM_SINCE_STOP_P,
             **_LOOK_IDENTITY,
             "arms": {
                 "type": "object",
@@ -935,6 +946,97 @@ def _group_sequential_look_schema() -> dict[str, Any]:
     }
 
 
+def _stopped_arms_schema() -> dict[str, Any]:
+    """The output's ``stopped_arms``: comparisons that stand as an earlier look left them."""
+
+    def recorded(look: dict[str, Any], method: str) -> dict[str, Any]:
+        comparison = look["properties"]["comparisons"]["additionalProperties"]
+        return {**comparison, "description": f"As a {method} state file records it."}
+
+    return {
+        "type": "array",
+        "minItems": 1,
+        "description": (
+            "Only once --stopped-arm has stopped an arm: each stopped arm with its result at its "
+            "last look. Nothing here is computed at this look, and later results of the other "
+            "arms do not change it. The arm is in no other part of the output but "
+            "previous_looks."
+        ),
+        "items": {
+            "type": "object",
+            "properties": {
+                "treatment": {"type": "string", "description": "The stopped arm."},
+                "control": {"type": "string", "description": "The arm it was compared with."},
+                "last_look": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The number of the last look with data for the arm.",
+                },
+                "timestamp": {
+                    "type": "string",
+                    "description": "UTC time of that look (ISO 8601).",
+                },
+                "srm_passed": {
+                    "type": ["boolean", "null"],
+                    "description": (
+                        "Whether that look's SRM check passed; null when the state file is from "
+                        "before it was recorded."
+                    ),
+                },
+                "arms": {
+                    "type": "object",
+                    "additionalProperties": _ARM_COUNTS,
+                    "description": "The totals of the control and the arm at that look.",
+                },
+                "comparison": {
+                    "anyOf": [
+                        recorded(_sequential_look_schema(), "sequential"),
+                        recorded(_group_sequential_look_schema(), "group-sequential"),
+                    ],
+                    "description": (
+                        "The arm's statistics and verdict at that look, as in "
+                        "previous_looks[].comparisons. The sign of absolute_lift says whether "
+                        "the arm was ahead or behind."
+                    ),
+                },
+                "guardrails": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "enum": ["regressed", "non_inferior", "inconclusive"],
+                    },
+                    "description": (
+                        "The outcome of each statistical guardrail for the arm at that look; "
+                        "empty when there was none."
+                    ),
+                },
+            },
+            "required": [
+                "treatment",
+                "control",
+                "last_look",
+                "timestamp",
+                "srm_passed",
+                "arms",
+                "comparison",
+                "guardrails",
+            ],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _srm_since_stop_schema() -> dict[str, Any]:
+    return {
+        "$ref": "#/$defs/SrmResult",
+        "description": (
+            "Only once an arm is stopped: the SRM check of the users the remaining arms gained "
+            "since the last look before the latest stop, against the same expected split. A "
+            "failure adds srm_detected as one of 'srm' does."
+        ),
+    }
+
+
 def _group_sequential_settings_schema() -> dict[str, Any]:
     """``analysis_settings.group_sequential``: this look's boundary and history."""
     treatment_map = {"type": "object"}
@@ -956,6 +1058,14 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                 "minimum": 2,
                 "description": "Planned maximum visitors across all arms, fixed at the first look.",
             },
+            "max_n_total_remaining": {
+                "type": "integer",
+                "minimum": 1,
+                "description": (
+                    "Only once an arm is stopped: the planned maximum visitors across the arms "
+                    "still running, their share of max_n_total at the first look's traffic split."
+                ),
+            },
             "look_number": {
                 "type": "integer",
                 "minimum": 1,
@@ -964,12 +1074,13 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
             "n_total": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "Visitors across all arms at this look.",
+                "description": "Visitors across all arms at this look, without stopped ones.",
             },
             "final_look": {
                 "type": "boolean",
                 "description": (
-                    "n_total reached max_n_total: this look spent what was left of alpha, and no "
+                    "n_total reached max_n_total (max_n_total_remaining once an arm is stopped): "
+                    "this look spent what was left of alpha, and no "
                     "further looks are allowed."
                 ),
             },
@@ -2262,6 +2373,18 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "recommendation at continue_collecting_data; more than 10% past it, adds "
                     "'past_planned_sample'. 'fixed_horizon_peeking' then marks reads below it, "
                     "whatever look_id says. Estimates and intervals never change."
+                ),
+            },
+            "stopped_arms": {
+                "type": ["array", "null"],
+                "items": {"type": "string", "minLength": 1},
+                "default": None,
+                "description": (
+                    "Optional treatments switched off mid-test, as --stopped-arm. method="
+                    "'sequential' or 'group-sequential' with --state only, and not with "
+                    "correction 'bh' or 'ebh'. Leave their rows out of variants: the state file "
+                    "keeps each one's last look and remembers it at later looks, and the others "
+                    "are tested on in a family of the original size."
                 ),
             },
             "covariate_names": {
@@ -4333,6 +4456,14 @@ def build_analyze_output_schema() -> dict[str, Any]:
                 "$ref": "#/$defs/SrmResult",
                 "description": "The sample ratio mismatch check on all visitors.",
             },
+            "stopped_arms": _stopped_arms_schema(),
+            "srm_since_stop": _nullable(
+                {
+                    **_srm_since_stop_schema(),
+                    "description": _srm_since_stop_schema()["description"]
+                    + " Null when no user was gained.",
+                }
+            ),
             "risk_flags": {
                 **risk_flags_schema(ANALYZE_RISK_FLAGS),
                 "description": (
@@ -4482,6 +4613,7 @@ def build_validate_output_schema() -> dict[str, Any]:
                 ),
             },
             "srm": {"$ref": "#/$defs/SrmResult"},
+            "srm_since_stop": _srm_since_stop_schema(),
             "cuped": _cuped_diagnostics_schema(),
             "arpu_tail_diagnostics": _arpu_tail_diagnostics_schema(),
             "risk_flags": {
@@ -5289,6 +5421,16 @@ def build_sequential_state_schema() -> dict[str, Any]:
                 ),
             },
             "treatments": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "stopped_arms": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {"type": "integer", "minimum": 1},
+                "description": (
+                    "Each treatment stopped with --stopped-arm and the number of the last look "
+                    "that has it; that look holds its totals and verdict. Absent until an arm is "
+                    "stopped."
+                ),
+            },
             "sequential_tau": {
                 "type": "object",
                 "minProperties": 1,
@@ -5406,6 +5548,7 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
             "cuped_settings": sequential["cuped_settings"],
             "winsorization": sequential["winsorization"],
             "treatments": sequential["treatments"],
+            "stopped_arms": sequential["stopped_arms"],
             "spending": {
                 "type": "string",
                 "enum": ["obrien-fleming", "pocock"],
@@ -5416,7 +5559,8 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
                 "minimum": 2,
                 "description": (
                     "The planned maximum visitors across all arms, fixed at the first look. "
-                    "The look that reaches it is the last."
+                    "The look that reaches it is the last. Once an arm is stopped, the others "
+                    "finish at their share of it."
                 ),
             },
             "created_at": sequential["created_at"],
