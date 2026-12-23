@@ -764,7 +764,6 @@ def _sequential_stopping_diagnostics(
     estimated_days: float,
     daily_total_traffic: int,
     proportions: Sequence[float] | None,
-    relative_mde: float | None,
     absolute_mde: float | None,
 ) -> dict[str, Any]:
     """The plan's note on when the test stops, and the 50% point when ``power`` is above it."""
@@ -780,19 +779,17 @@ def _sequential_stopping_diagnostics(
         fields["n_per_variant_at_50_power"] = n_at_half[0]
         fields["estimated_days_at_50_power"] = days_at_half
         half = f", and at least half by n_per_variant_at_50_power (day {day(days_at_half)})"
-    if absolute_mde is None:
-        assert relative_mde is not None
-        rope_flag, rope = "--relative-rope", f"{abs(relative_mde):g}"
-    else:
-        rope_flag, rope = "--rope", f"{abs(absolute_mde):g}"
+    rope_flag = "--relative-rope" if absolute_mde is None else "--rope"
     fields["note"] = (
         f"At least {100 * power:.10g}% (--power) of tests whose true effect is the MDE have "
         f"crossed the mSPRT threshold (sequential_tau {tau:g}) by n_per_variant "
         f"(day {day(estimated_days)}){half}. This is not a limit: smaller effects take longer, "
-        "and with no effect the test usually never crosses. To end a flat test, run analyze with --recommend "
-        f"{rope_flag} {rope}, which returns do_not_ship once the interval lies inside the ROPE "
-        f"(a ship then also needs an estimate of at least {rope}). That can take longer than "
-        "this plan, so also fix a last day in advance."
+        "and with no effect the test usually never crosses. To end a flat test, run analyze with "
+        f"--recommend {rope_flag} BOUND, where BOUND is the smallest lift worth shipping. It returns "
+        "do_not_ship once the interval rules out a lift above BOUND, and a ship then also needs an "
+        "estimate of at least BOUND. Set BOUND below the MDE: at the MDE, a true lift of that size "
+        "ships at most about 50% of the time at any one look. A flat test can take longer than this "
+        "plan, so also fix a last day in advance."
     )
     return fields
 
@@ -931,7 +928,6 @@ def sequential_duration_conversion(
                 estimated_days,
                 daily_total_traffic,
                 proportions,
-                relative_mde,
                 absolute_mde,
             ),
         },
@@ -1482,7 +1478,6 @@ def sequential_duration_arpu(
                 estimated_days,
                 daily_total_traffic,
                 proportions,
-                relative_mde,
                 absolute_mde,
             ),
         },
