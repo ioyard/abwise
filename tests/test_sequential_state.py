@@ -332,6 +332,11 @@ class TestForce:
         invoke_fails(result, 1, "visitors for control decreased from 24000 to 13000")
         assert len(read_state(tmp_path)["looks"]) == 2
 
+    def test_a_lower_count_points_to_a_new_state_file(self, tmp_path):
+        ok(run_look(tmp_path, {"control": (16000, 800), "B": (16000, 905)}))
+        result = run_look(tmp_path, {"control": (15780, 796), "B": (15775, 899)})
+        invoke_fails(result, 1, "start a new state file instead")
+
 
 class TestStickyStopping:
     def test_a_crossed_threshold_stays_significant(self, tmp_path):
