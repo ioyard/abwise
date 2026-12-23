@@ -2676,7 +2676,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "the unadjusted always-valid p-value (sequential), or "
                             "2 * min(P, 1 - P) for P the probability of beating control "
                             "(bayesian): a posterior tail measure, not a frequentist p-value, "
-                            "which single-run --aa flags at alpha."
+                            "which single-run --aa flags at alpha / m for m treatments."
                         ),
                     },
                     "interval_method": {"const": "wilson"},

@@ -72,12 +72,29 @@ if TYPE_CHECKING:
     from .state import LookHistory, TauPins
 
 
+def _no_events_either_way(comp: ComparisonResult) -> bool:
+    """Nobody converted in either arm, or everybody did in both.
+
+    The arms' Beta posteriors then differ by arm size alone: under ``Beta(1, 1)`` with no
+    conversions, P(treatment beats control) is the control's share of users, 0.99 at a 99/1
+    split. That is the prior, not evidence of a difference (#829).
+    """
+    return (
+        comp.metric == "conversion_rate"
+        and comp.control_rate == comp.treatment_rate
+        and comp.control_rate in (0.0, 1.0)
+    )
+
+
+def is_exact_null(comp: ComparisonResult) -> bool:
+    """Whether the data cannot show a difference, whatever ``probability_beats_control`` says:
+    an exact zero-width tie (identical zero-variance arms, where it is 0), or no events."""
+    zero_width_tie = comp.absolute_lift == 0.0 and comp.ci_low == 0.0 and comp.ci_high == 0.0
+    return zero_width_tie or _no_events_either_way(comp)
+
+
 def _is_bayesian_aa_flagged(comp: ComparisonResult, alpha: float) -> bool:
-    if comp.probability_beats_control is None:
-        return False
-    # Exact zero-difference zero-width intervals (e.g. identical zero-variance arms where
-    # P(treatment > control) == 0.0) represent exact null equality, not an A/A failure.
-    if comp.absolute_lift == 0.0 and comp.ci_low == 0.0 and comp.ci_high == 0.0:
+    if comp.probability_beats_control is None or is_exact_null(comp):
         return False
     half_alpha = alpha / 2.0
     return (
@@ -172,8 +189,10 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
     if inp.method in {"fixed", "sequential", "group-sequential"}:
         flagged_variants = [c.treatment for c in result.comparisons if c.significant]
     elif inp.method == "bayesian":
+        # Bonferroni over treatments, as fixed and sequential correct by default.
+        level = inp.alpha / max(len(result.comparisons), 1)
         flagged_variants = [
-            c.treatment for c in result.comparisons if _is_bayesian_aa_flagged(c, inp.alpha)
+            c.treatment for c in result.comparisons if _is_bayesian_aa_flagged(c, level)
         ]
     else:
         raise ValueError(f"No A/A check is defined for method {inp.method!r}.")
@@ -707,20 +726,32 @@ def _evaluate_statistical_guardrail(
     verdicts: list[tuple[ComparisonResult, bool, bool, str]] = []
     if inp.method == "bayesian":
         rates, draws, _ = _draw_bayesian_samples(sub_inp, [control, *treatments])
+        # The verdict reads the draws the comparison does, where arms whose constant ratios or
+        # means tie up to rounding share one value (#830).
+        snapped: dict[str, np.ndarray] = {}
         comparisons, _ = _summarize_bayesian_draws(
-            ordered, control, treatments, item.metric, rates, draws, alpha=inp.alpha
+            ordered,
+            control,
+            treatments,
+            item.metric,
+            rates,
+            draws,
+            alpha=inp.alpha,
+            snapped_draws_out=snapped,
         )
+        c_draws = snapped[control.name]
         effective_control = 0.0 if control_is_zero else rates[0]
         # The margin moves with each control draw, so the posterior carries the control's own
         # uncertainty about the margin (issue #172).
-        margin = 0.0 if control_is_zero else item.max_relative_change * np.abs(draws[0])
+        margin = 0.0 if control_is_zero else item.max_relative_change * np.abs(c_draws)
         note = _zero_control_note(effective_control, item.max_relative_change)
         note = f"; {note}" if note else ""
-        for comp, treatment, t_draws in zip(comparisons, treatments, draws[1:], strict=True):
-            diff = t_draws - draws[0]
+        for comp, treatment in zip(comparisons, treatments, strict=True):
+            diff = snapped[treatment.name] - c_draws
             beyond = diff > margin if direction == "decrease" else diff < -margin
             prob = float(np.mean(beyond))
-            regressed = prob >= 1.0 - level
+            no_events = _no_events_either_way(comp)
+            regressed = prob >= 1.0 - level and not no_events
             # Ruling a regression out needs the boundary itself excluded, which matters when the
             # posterior has an atom there (identical all-zero arms).
             at_or_beyond = diff >= margin if direction == "decrease" else diff <= -margin
@@ -735,7 +766,11 @@ def _evaluate_statistical_guardrail(
                 else treatment.conversions == treatment.visitors
             )
             shown = f"P(regressed > {limit})={prob:.3f}"
-            harm_detail = f"{shown} {'>=' if regressed else '<'} {1.0 - level:.3f}{note}"
+            harm_detail = f"{shown} {'>=' if prob >= 1.0 - level else '<'} {1.0 - level:.3f}{note}"
+            if no_events and prob >= 1.0 - level:
+                harm_detail += (
+                    f", but both arms are at {comp.control_rate:.0%}, so only the prior shows it"
+                )
             safe_detail = (
                 f"P(regressed >= {limit})={prob_at_or_beyond:.3f} "
                 f"{'<=' if safe else '>'} {level:.3f}{note}"
