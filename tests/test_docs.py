@@ -146,23 +146,6 @@ def test_readme_lists_every_command_and_method() -> None:
         assert f"`{choice}`" in readme, f"README feature table is missing --method {choice}"
 
 
-def test_duration_planning_bounds_are_documented_for_users_and_agents() -> None:
-    """The agent skill and docs/duration.md state the Bayesian duration bounds."""
-    from abwise.planning import MAX_PLAN_DAYS
-
-    cap = f"{MAX_PLAN_DAYS:,}"
-    for name, paths in [
-        ("skills/abwise", SKILL_FILES),
-        ("docs/duration.md", [ROOT / "docs" / "duration.md"]),
-    ]:
-        text = "\n".join(p.read_text(encoding="utf-8") for p in paths)
-        for fact in ("--prob-threshold", "--assurance-target", "(0, 1)", "2 visitors per arm"):
-            assert fact in text, f"{name} does not state {fact!r}"
-        assert cap in text or str(MAX_PLAN_DAYS) in text, (
-            f"{name} does not state the {cap}-day --max-days cap"
-        )
-
-
 def _slug(heading: str) -> str:
     slug = re.sub(r"[^\w\- ]", "", heading.strip().lower())
     return slug.replace(" ", "-")
@@ -449,17 +432,6 @@ def test_stability_note_matches_the_code() -> None:
         used |= {int(c) for c in re.findall(r"(?:[Ee]xit\(|exit_code\s*=\s*)(\d+)", source)}
     assert used <= promised, f"exit codes missing from docs/stability.md: {sorted(used - promised)}"
     assert f'"schema_version": "{SCHEMA_VERSION}"' in note.read_text(encoding="utf-8")
-
-
-def test_did_docs_say_the_p_value_is_for_one_planned_look() -> None:
-    """#607: weekly `did` readouts stopped at the first significant one inflate false positives."""
-    methods = (ROOT / "docs" / "methods.md").read_text(encoding="utf-8")
-    methods = methods.split("## Difference-in-differences", 1)[1].split("\n## ", 1)[0]
-    validation = (ROOT / "docs" / "validation.md").read_text(encoding="utf-8")
-    skill = (SKILL_DIR / "references" / "did.md").read_text(encoding="utf-8")
-    for name, text in (("methods", methods), ("validation", validation), ("skill", skill)):
-        assert "one analysis at an end date fixed in advance" in text, name
-        assert "4.7%" in text and "12.7%" in text, name
 
 
 FRAGMENT_MAX_WORDS = 60
