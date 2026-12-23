@@ -261,7 +261,7 @@ Each statistical guardrail tests one metric per treatment against a relative mar
 
 | Method | `regressed` | `non_inferior` |
 |---|---|---|
-| `fixed`, `sequential` | Lower bound of $\theta_t - (1 + r)\theta_c > 0$ | Upper bound of $\theta_t - (1 + r)\theta_c < 0$ |
+| `fixed`, `sequential` | Lower bound of $\theta_t - (1 + r)\theta_c > 0$, and harm is also shown at every smaller margin including 0 | Upper bound of $\theta_t - (1 + r)\theta_c < 0$ |
 | `bayesian` | $P(\theta_t - \theta_c > r\lvert\theta_c\rvert) \ge 1 - \alpha$ | $P(\theta_t - \theta_c \ge r\lvert\theta_c\rvert) \le \alpha$ |
 
 All other cases are `inconclusive`. Signs reverse for `direction: "increase"`.
@@ -269,7 +269,7 @@ All other cases are `inconclusive`. Signs reverse for `direction: "increase"`.
 - **Passing a harm test does not prove safety.** The default `test: "harm"` passes unless a regression is statistically proven, so underpowered guardrails pass. Use `test: "non_inferiority"` to require proof that regression is ruled out (FDA 2016).
 - **Control variance is included.** The contrast $\theta_t - (1 + r)\theta_c$ accounts for sampling error in the control mean; comparing $D$ directly to $r\hat\theta_c$ treats control as exact and passes too often near the margin.
 - **Procedures.** `fixed` uses the Miettinen-Nurminen score test for conversion rates, Welch's t with Satterthwaite df for ARPU, and z-tests for ratios and quantiles. `sequential` uses mSPRT at `2 * alpha`, with Agresti-Caffo variance for conversion rates (Agresti & Caffo 2000; Price & Bonett 2004).
-- **Sparse conversion tables** never return `non_inferior` because score intervals are unreliable at very low event counts.
+- **Sparse conversion tables** never return `non_inferior` under `fixed` or `sequential` because score intervals are unreliable at very low event counts.
 - **Sequential error.** Under known normal variance, each one-sided error across all looks is at most $\alpha/(1-\alpha)$ (0.053 at `alpha` 0.05). Extreme rates, uneven splits, or hundreds of looks can exceed it.
 - **No multiplicity correction.** Missing a real harm is the costly guardrail error, and multiplicity correction reduces sensitivity (Schultzberg, Ankargren & Frånberg 2024). With $m$ treatments, the chance of at least one false guardrail failure rises toward $m\alpha$.
 
@@ -415,7 +415,7 @@ $$\sum_k RSS_k\frac{n_k - 1}{n_k - 1 - r_k} \le 0.01\sum_k S_{YY,k}$$
 ## Numerical precision
 
 - **Units.** Explicit `sequential_tau`, absolute expected-loss cutoffs, and Normal-Inverse-Gamma priors use the metric's units and must be rescaled alongside the data.
-- **Variance cancellation in aggregated sums.** Computing `sum_squares - sum^2 / n` loses precision when values sit far from 0 relative to their spread. When precision loss could distort variance, `abwise` rejects the input: pass row-level data, or subtract a shared constant from all revenue values before aggregating. For ratios, pass row-level data because shifting values alters the ratio.
+- **Variance cancellation in aggregated sums.** Computing `sum_squares - sum^2 / n` loses precision when values sit far from 0 relative to their spread. When precision loss could distort variance, `abwise` rejects the input: pass row-level data, or subtract a shared constant from all revenue values before aggregating (and pass `--sequential-tau` under `sequential`, because shifting revenue changes the default tau). For ratios, pass row-level data because shifting values alters the ratio.
 - **Zero variance in both arms.** Exact differences produce a p-value of 0 (if arms differ) or 1 (if equal).
 
 ## References

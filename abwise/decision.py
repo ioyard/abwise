@@ -355,7 +355,7 @@ def effective_expected_loss_threshold(inp: AnalysisInput) -> tuple[str, float, b
 
 
 def expected_loss_cutoff(inp: AnalysisInput, control: VariantInput) -> float | None:
-    """Absolute expected-loss cutoff in metric units, or ``None`` when the control is 0."""
+    """Absolute expected-loss cutoff in metric units, or ``None`` for a relative threshold with zero control."""
     kind, value, _ = effective_expected_loss_threshold(inp)
     if kind == "absolute":
         return value

@@ -371,7 +371,8 @@ def _draw_bayesian_samples(
     """Point estimate and ``inp.samples`` posterior draws of the metric for each arm, in order.
 
     Under CUPED, one draw of the pooled covariate mean's shift is shared by every arm and the
-    unadjusted control mean, so lifts covary as they do in the data.
+    unadjusted control mean, so lifts covary as they do in the data. Keep the order and kind of
+    every RNG call so ``random_seed`` outputs stay reproducible.
     """
     if rng is None:
         rng = np.random.default_rng(inp.random_seed)

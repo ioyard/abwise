@@ -265,9 +265,9 @@ def _frequentist_comparisons(
         return v.conversions / v.visitors, 0.0, v.visitors
 
     c_mean, c_var, c_n = moments(control)
-    # c_cov is the control variance inside the difference, so Cov(diff, control) = -c_cov. With
-    # CUPED, Var(theta_c' X_bar_c) = theta_x_se^2 gives
-    # c_cov = (resid_var + denom_var - theta_x_se^2) / 2, and the pooled mean adds
+    # c_cov is the covariance of the control mean inside the difference with the unadjusted
+    # control mean, so Cov(diff, control) = -c_cov. With CUPED, Var(theta_c' X_bar_c) = theta_x_se^2
+    # gives c_cov = (resid_var + denom_var - theta_x_se^2) / 2, and the pooled mean adds
     # (theta_t - theta_c)' Cov(X_bar_pool, Y_bar_c), the treatment's control_cov.
     if cuped_arms is None:
         if metric == "conversion_rate":

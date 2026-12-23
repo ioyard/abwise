@@ -394,7 +394,8 @@ def group_sequential_duration(
     """The maximum sample size of a group-sequential test with ``looks`` equal looks.
 
     ARPU plans scale the ``fixed`` one by ``R`` (Jennison & Turnbull 2000, chapter 2). Conversion
-    plans are solved for the analysis statistic, whose SE is the larger of pooled and unpooled.
+    plans are solved for the analysis statistic, whose SE is the larger of pooled and unpooled
+    (unpooled only with CUPED).
     """
     if isinstance(looks, bool) or not isinstance(looks, int) or not 1 <= looks <= MAX_LOOKS:
         raise ValueError(f"looks must be a whole number from 1 to {MAX_LOOKS}, got {looks!r}.")
