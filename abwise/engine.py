@@ -58,6 +58,7 @@ from .models import (
     AnalysisSettings,
     CrossFitCupedPayload,
     DecisionPolicy,
+    SrmResult,
 )
 from .parsing import DEFAULT_RANDOM_SEED as DEFAULT_RANDOM_SEED
 from .parsing import DEFAULT_SAMPLES as DEFAULT_SAMPLES
@@ -388,12 +389,13 @@ def _validate_analysis_input(
         cuped_arms, cuped_diag = _compute_cuped_for_input(inp)
 
     srm_result = evaluate_srm(inp.variants, expected_split=inp.expected_split)
+    srm_since_stop = _srm_since_stop(inp, history)
     tail_diag = _resolve_arpu_tail_diagnostics(inp, inp.input_interpretation)
 
     risk_flags = _collect_data_risk_flags(
         inp,
         interpretation=inp.input_interpretation,
-        srm_passed=srm_result.passed,
+        srm_passed=srm_result.passed and (srm_since_stop is None or srm_since_stop.passed),
         cuped_diag=cuped_diag,
         tail_diag=tail_diag,
         history=history,
@@ -417,6 +419,7 @@ def _validate_analysis_input(
         "run_at": None,
         "config_source": None,
         "srm": asdict(srm_result),
+        **({} if srm_since_stop is None else {"srm_since_stop": asdict(srm_since_stop)}),
         "cuped": cuped_diag,
         "arpu_tail_diagnostics": tail_diag,
         "risk_flags": risk_flags,
@@ -435,6 +438,11 @@ def _check_history(inp: AnalysisInput, history: LookHistory | None) -> None:
             raise ValueError("A Bayesian state file only applies when method is 'bayesian'.")
     elif history is not None and inp.method != "sequential":
         raise ValueError("A sequential state file only applies when method is 'sequential'.")
+    if inp.stopped_arms and history is None:
+        raise ValueError(
+            "stopped_arms needs a state file (--state PATH), which holds the stopped arm's last "
+            "look."
+        )
     if history is not None and inp.strata:
         raise ValueError("Stratified analysis cannot be combined with a state file.")
     if history is not None and inp.method == "sequential":
@@ -445,6 +453,22 @@ def _check_history(inp: AnalysisInput, history: LookHistory | None) -> None:
                 "A sequential state file tracks statistical guardrails by name, so each needs "
                 f"its own: {', '.join(map(repr, repeated))} is used more than once."
             )
+
+
+def _srm_since_stop(inp: AnalysisInput, history: LookHistory | None) -> SrmResult | None:
+    """The SRM check of the users the running arms gained since the last stop (issue #627).
+
+    The totals since the start can hide a loss that began at the stop, among the many users from
+    before it. None when no arm is stopped, when no user was gained, or when a forced look has
+    fewer users than at the stop.
+    """
+    before = history.visitors_at_last_stop() if history is not None else None
+    if before is None:
+        return None
+    gained = [replace(v, visitors=v.visitors - before.get(v.name, 0)) for v in inp.variants]
+    if min(v.visitors for v in gained) < 0 or not any(v.visitors for v in gained):
+        return None
+    return evaluate_srm(gained, expected_split=inp.expected_split)
 
 
 def _is_repeated_bayesian_look(inp: AnalysisInput, history: LookHistory | None) -> bool:
@@ -522,6 +546,8 @@ def _analyze(
             "Method 'group-sequential' needs a state file (--state PATH): each look's boundary "
             "depends on the looks before it."
         )
+    if history is not None and history.stopped:
+        inp = replace(inp, stopped_arms=list(history.stopped))
     control, treatments = _split_arms(inp.variants)
 
     cuped_arms: dict[str, CupedArm] | None = None
@@ -534,6 +560,9 @@ def _analyze(
     guardrail_results = evaluate_guardrails(inp, sequential_history)
     guardrails_passed = all(g.passed for g in guardrail_results)
     srm_result = evaluate_srm(inp.variants, expected_split=inp.expected_split)
+    srm_since_stop = _srm_since_stop(inp, history)
+    # The check that gates: the one that failed, if either did.
+    srm_gate = srm_since_stop if srm_result.passed and srm_since_stop is not None else srm_result
     sequential_taus = (
         sequential_history.sequential_taus() if sequential_history is not None else None
     )
@@ -558,7 +587,7 @@ def _analyze(
     if group_sequential is not None:
         group_sequential.decide(comparisons, effective_correction(inp))
         group_sequential_state = group_sequential.look_settings(
-            comparisons, srm_passed=srm_result.passed
+            comparisons, srm_passed=srm_gate.passed
         )
     decision_e_values: dict[str, float] | None = None
     sequential_state: dict[str, Any] | None = None
@@ -566,12 +595,18 @@ def _analyze(
         correction = effective_correction(inp)
         decision_e_values = history.decision_e_values(comparisons, correction)
         if decision_e_values is not None:
-            _decide_on_e_values(comparisons, decision_e_values, correction, inp.alpha)
+            _decide_on_e_values(
+                comparisons,
+                decision_e_values,
+                correction,
+                inp.alpha,
+                stopped_e_values=history.stopped_e_values(),
+            )
         sequential_state = history.settings(
             comparisons,
             correction=correction,
             decision_e_values=decision_e_values,
-            srm_passed=srm_result.passed,
+            srm_passed=srm_gate.passed,
         )
     # After the state history: a sequential or group-sequential look may replace the intervals.
     attach_rope_status(
@@ -597,7 +632,7 @@ def _analyze(
             inp,
             comparisons,
             guardrails_passed,
-            srm_result,
+            srm_gate,
             guardrails=guardrail_results,
             decision_e_values=decision_e_values,
             stratified=stratified_result,
@@ -616,7 +651,7 @@ def _analyze(
     data_risk_flags = _collect_data_risk_flags(
         inp,
         interpretation=input_interpretation,
-        srm_passed=srm_result.passed,
+        srm_passed=srm_gate.passed,
         cuped_diag=cuped_diag,
         tail_diag=tail_diag,
         history=history,
@@ -683,6 +718,8 @@ def _analyze(
         secondary_metrics=secondary_results,
         risk_flags=top_risk_flags,
         stratified=stratified_result,
+        stopped_arms=history.stopped_results() if inp.stopped_arms and history else None,
+        srm_since_stop=srm_since_stop,
     )
     if aa_mode:
         aa_check = evaluate_aa_check(result, inp)
@@ -742,7 +779,7 @@ def build_analysis_settings(
         "must_not_break_strata": list(inp.decision_policy.must_not_break_strata),
     }
 
-    n_comparisons = sum(1 for v in inp.variants if not v.is_control)
+    n_comparisons = inp.n_comparisons
     correction = effective_correction(inp)
     multiple_comparisons: dict[str, Any] = (
         {
@@ -762,7 +799,7 @@ def build_analysis_settings(
         multiple_comparisons["secondary_metrics"] = {
             "correction": "bh",
             "error_rate": "fdr",
-            "n_comparisons": sum(len(sec.variants) - 1 for sec in inp.secondary_metrics),
+            "n_comparisons": n_comparisons * len(inp.secondary_metrics),
         }
 
     raw_interpretation = (

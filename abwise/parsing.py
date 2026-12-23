@@ -434,6 +434,7 @@ _ALLOWED_PAYLOAD_KEYS = frozenset(
         "relative_rope",
         "non_inferiority_margin",
         "planned_n_total",
+        "stopped_arms",
         "input_interpretation",
         "look_id",
         "covariate_names",
@@ -1415,7 +1416,16 @@ def _parse_payload(payload: dict) -> AnalysisInput:
         cross_fit_cuped=cross_fit_cuped,
         cuped_row_moments=carriers.get("_cuped_row_moments"),
         winsorization=carriers.get("_winsorization"),
+        stopped_arms=_parse_stopped_arms(payload.get("stopped_arms")),
     )
+
+
+def _parse_stopped_arms(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(n, str) and n.strip() for n in raw):
+        raise ValueError(f"stopped_arms must be a list of treatment names, got {raw!r}.")
+    return list(dict.fromkeys(variant_name(n) for n in raw))
 
 
 def _check_quantile_values(variant: VariantInput, label: str) -> None:
@@ -1765,6 +1775,39 @@ def _validate_primary_direction(inp: AnalysisInput) -> None:
         )
 
 
+def stopped_arms_conflict(*, method: str, correction: str, cli: bool) -> str | None:
+    """Why no arm can be stopped under these settings, or None when one can (issue #627).
+
+    ``cli`` as for ``non_inferiority_conflict``.
+    """
+    name = "--stopped-arm" if cli else "stopped_arms"
+    if method == "bayesian":
+        return (
+            f"{name} does not apply to method 'bayesian', which carries no evidence between looks "
+            "and rejects a changed set of arms: analyze the remaining arms with a new state file."
+        )
+    if method == "fixed":
+        return (
+            f"{name} does not apply to method 'fixed', which has one look. Use 'sequential' or "
+            "'group-sequential'."
+        )
+    if correction in {"bh", "ebh"}:
+        return (
+            f"{name} cannot be combined with correction '{correction}', whose guarantee covers "
+            "the rejections of one look only. It needs none, bonferroni or holm."
+        )
+    return None
+
+
+def _validate_stopped_arms(inp: AnalysisInput) -> None:
+    if inp.stopped_arms:
+        conflict = stopped_arms_conflict(
+            method=inp.method, correction=effective_correction(inp), cli=False
+        )
+        if conflict is not None:
+            raise ValueError(conflict)
+
+
 def _validate_planned_n_total(inp: AnalysisInput) -> None:
     planned = inp.planned_n_total
     if planned is None:
@@ -1906,6 +1949,10 @@ def _validate_strata(inp: AnalysisInput) -> None:
 
 
 def validate_input(inp: AnalysisInput) -> None:
+    if len(inp.variants) == 1 and inp.stopped_arms:
+        raise ValueError(
+            "Stopping every treatment leaves nothing to test: the verdicts are in the state file."
+        )
     if not inp.variants or len(inp.variants) < 2:
         raise ValueError("At least 2 variants are required.")
 
@@ -1995,6 +2042,7 @@ def validate_input(inp: AnalysisInput) -> None:
     _validate_rope(inp)
     _validate_non_inferiority(inp)
     _validate_planned_n_total(inp)
+    _validate_stopped_arms(inp)
 
     if inp.method == "bayesian" and inp.decision_policy.enabled:
         if inp.decision_policy.thresholds is None:
@@ -2118,7 +2166,8 @@ def compute_input_hash(inp: AnalysisInput) -> str:
     """Deterministic SHA-256 hash of the canonicalized statistical input payload.
 
     Excludes ``look_id`` and ``input_interpretation`` so identical data with different
-    look identifiers or source paths produces the same hash.
+    look identifiers or source paths produces the same hash, and ``stopped_arms``, which the
+    state file remembers, so a retried look is the same with or without it.
     """
     priors_canonical: dict[str, Any] | None = None
     if inp.priors is not None:

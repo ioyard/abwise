@@ -830,7 +830,9 @@ class SchemaModelSyncTests(unittest.TestCase):
 
         expected_top = {"schema_version", *(f.name for f in dataclasses.fields(AnalysisResult))}
         self.assertEqual(set(out_schema["properties"]), expected_top)
-        self.assertEqual(set(out_schema["required"]), expected_top)
+        # Printed only once an arm is stopped, so output without --stopped-arm is unchanged.
+        only_with_a_stopped_arm = {"stopped_arms", "srm_since_stop"}
+        self.assertEqual(set(out_schema["required"]), expected_top - only_with_a_stopped_arm)
 
         for cls, def_name in (
             (AnalysisSettings, "AnalysisSettings"),

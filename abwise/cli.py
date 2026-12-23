@@ -789,6 +789,18 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     ),
 )
 @_option(
+    SEQ,
+    "--stopped-arm",
+    "stopped_arms",
+    multiple=True,
+    metavar="NAME",
+    help=(
+        "Treatment switched off mid-test (repeatable; sequential or group-sequential with "
+        "--state). Leave its row out: --state keeps its last look, and the others are tested on "
+        "in a family of the original size."
+    ),
+)
+@_option(
     GROUP_SEQ,
     "--max-n-total",
     "max_n_total",
@@ -921,6 +933,7 @@ def analyze(
     planned_n_total: int | None,
     sequential_tau: float | None,
     state_path: str | None,
+    stopped_arms: tuple[str, ...],
     max_n_total: int | None,
     spending: str | None,
     force: bool,
@@ -1018,6 +1031,10 @@ def analyze(
         raise click.UsageError(
             "--state needs a file path: abwise reads the look history from it and saves the "
             "new look back, so '-' (stdin/stdout) cannot hold it."
+        )
+    if stopped_arms and state_path is None:
+        raise click.UsageError(
+            "--stopped-arm needs --state PATH, the file that holds the arm's last look."
         )
     if force and state_path is None:
         raise click.UsageError("--force overrides --state checks, so it requires --state PATH.")
@@ -1125,6 +1142,7 @@ def analyze(
         "relative_rope": parsed_relative_rope,
         "non_inferiority_margin": non_inferiority_margin,
         "planned_n_total": planned_n_total,
+        "stopped_arms": list(stopped_arms) or None,
         "expected_split": parsed_expected_split,
     }
 
@@ -1348,6 +1366,16 @@ def analyze(
         problem = rope_bounds_error(*bounds, name=flag, lower_is_better=direction == "decrease")
         if problem is not None:
             raise click.ClickException(problem)
+    if input_payload.get("stopped_arms"):
+        from .parsing import stopped_arms_conflict
+
+        conflict = stopped_arms_conflict(
+            method=effective_method,
+            correction=str(input_payload.get("correction") or "bonferroni"),
+            cli=bool(stopped_arms),
+        )
+        if conflict is not None:
+            raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
     if input_payload.get("non_inferiority_margin") is not None:
         from .parsing import non_inferiority_conflict
 

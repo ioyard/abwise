@@ -494,6 +494,46 @@ def test_treatments_share_a_bonferroni_boundary(tmp_path: Path) -> None:
     assert out["analysis_settings"]["multiple_comparisons"]["alpha_per_comparison"] == 0.025
 
 
+def test_a_stopped_arm_leaves_the_others_boundaries_and_final_look(tmp_path: Path) -> None:
+    """#627: the remaining arms take the looks they would have taken had B gone on.
+
+    72,000 planned visitors are 24,000 per arm, so two remaining arms finish at 48,000.
+    """
+    looks: list[dict[str, tuple[int, int]]] = [
+        {"control": (8000, 400), "A": (8000, 430), "B": (8000, 330)},
+        {"control": (16000, 800), "A": (16000, 880), "B": (16000, 610)},
+        {"control": (24000, 1200), "A": (24000, 1330), "B": (24000, 900)},
+    ]
+    runs = {}
+    for name in ("on", "stopped"):
+        folder = tmp_path / name
+        folder.mkdir()
+        for number, arms in enumerate(looks, 1):
+            stop = name == "stopped" and number == 3
+            shown = {k: v for k, v in arms.items() if not (stop and k == "B")}
+            data = write_arms(
+                folder / f"{number}.json", shown, **({"stopped_arms": ["B"]} if stop else {})
+            )
+            plan = ("--max-n-total", "72000") if number == 1 else ()
+            runs[name] = run_look_ok(folder, data, *plan)
+    on, stopped = (runs[k]["analysis_settings"]["group_sequential"] for k in ("on", "stopped"))
+    for field in ("information_fractions", "critical_values", "alpha_spent", "repeated_p_values"):
+        assert stopped[field] == {"A": on[field]["A"]}
+    assert runs["stopped"]["comparisons"] == runs["on"]["comparisons"][:1]
+    assert on["final_look"] and stopped["final_look"]
+    assert (stopped["n_total"], stopped["max_n_total"]) == (48000, 72000)
+    assert stopped["max_n_total_remaining"] == 48000
+    [b] = runs["stopped"]["stopped_arms"]
+    assert (b["treatment"], b["last_look"], b["comparison"]["significant"]) == ("B", 2, True)
+
+    state = json.loads((tmp_path / "stopped" / "gs.json").read_text())
+    validate_json_schema(runs["stopped"], get_schema("analyze-output"))
+    validate_json_schema(state, get_schema("group-sequential-state"))
+    # The state file loads again: the test is over.
+    more = write_arms(tmp_path / "more.json", {"control": (30000, 1500), "A": (30000, 1600)})
+    invoke_fails(run_look(tmp_path / "stopped", more), 1, "is over")
+
+
 def test_the_bootstrap_cross_check_uses_the_per_comparison_level(tmp_path: Path) -> None:
     rng = np.random.default_rng(5)
     rows = [f"{arm},{v:.4f}" for arm in ("control", "B", "C") for v in rng.normal(10, 3, 40)]
