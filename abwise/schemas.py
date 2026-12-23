@@ -34,7 +34,10 @@ SCHEMA_NAMES: tuple[str, ...] = (
 
 # Every flag `analyze` (and `--validate-only`) can put in `risk_flags`, and what it means.
 ANALYZE_RISK_FLAGS: dict[str, str] = {
-    "srm_detected": "The visitor split fails the SRM check (p < 0.001).",
+    "srm_detected": (
+        "The visitor split fails the SRM check (p < 0.001), over all users or, once an arm is "
+        "stopped, over the users gained since."
+    ),
     "stratum_srm_detected": "A stratum fails its SRM check (p < 0.001 / S for S strata).",
     "duplicate_units": "A unit= id is on several rows of one arm.",
     "cross_arm_units": "A unit= id is in more than one arm.",
