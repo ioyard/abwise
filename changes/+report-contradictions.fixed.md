@@ -1,1 +1,1 @@
-The Markdown report no longer contradicts the analysis: it names the protected stratum that blocked a ship, repeats the ROPE reading of the look that spent a `group-sequential` test's alpha, and quotes only this look's interval when `running_interval_inconsistent` fires. The `sequential` note in `abwise duration` no longer suggests the MDE as the ROPE bound.
+The `sequential` note in `abwise duration` no longer suggests the MDE as the ROPE bound.
