@@ -664,6 +664,7 @@ def _analyze(
     )
     analysis_settings.sequential_state = sequential_state
     analysis_settings.group_sequential = group_sequential_state
+    analysis_settings.replayed_look = history is not None and history.replayed
     result = AnalysisResult(
         experiment_name=inp.experiment_name,
         method=inp.method,

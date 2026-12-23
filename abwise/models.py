@@ -259,6 +259,8 @@ class AnalysisSettings:
     config_source: str | None = None
     # Caller-supplied identifier for this look (from JSON look_id or --look-id).
     look_id: str | None = None
+    # Whether this run repeated a look of its --state file, so nothing was recorded.
+    replayed_look: bool = False
     # UTC ISO-8601 timestamp (YYYY-MM-DDTHH:MM:SSZ) set by the CLI; None in pure-Python analyze().
     run_at: str | None = None
     # Configured Region of Practical Equivalence [low, high] on absolute lift.

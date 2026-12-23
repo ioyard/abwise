@@ -348,8 +348,8 @@ def test_cli_csv_stdin_xlsx_validate_aa_state_and_markdown(tmp_path: Path) -> No
     state = tmp_path / "state.json"
     look = ["analyze", str(csv_path), "--no-config", "--method", "sequential"]
     look += ["--covariate-column", covariates, "--state", str(state)]
-    for number in (1, 2):
-        out = invoke_ok(*look)
+    for number, extra in ((1, []), (2, ["--rope=0.001"])):
+        out = invoke_ok(*look, *extra)
         assert out["analysis_settings"]["sequential_state"]["look_number"] == number
         assert _cuped(out)["r_squared"] == pytest.approx(expected, rel=1e-9)
 

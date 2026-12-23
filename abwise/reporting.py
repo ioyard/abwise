@@ -1519,6 +1519,11 @@ def build_markdown_report(result: AnalysisResult) -> str:
             f"- Planned sample: `{sum(result.srm.observed):,}` of "
             f"`{settings.planned_n_total:,}` visitors reached"
         )
+    if settings.replayed_look:
+        lines.append(
+            "- Replayed look: this input is already a look in the state file, so nothing was "
+            "recorded"
+        )
     if settings.config_source is not None:
         lines.append(f"- Project config: `{settings.config_source}`")
     if settings.rope is not None:

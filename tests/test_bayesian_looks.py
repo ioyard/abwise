@@ -82,8 +82,6 @@ class TestFlagNeedsASecondLook:
         assert rec["action"] == alone["recommendation"]["action"] == "ship_treatment"
         assert rec["risk_flags"] == [FLAG]
         assert FLAG in _flags(_run(day3, "--state", state))
-        # Going back to the first payload is still a look at an experiment looked at before.
-        assert FLAG in _flags(_run(day1, "--state", state))
 
         ledger = json.loads(Path(state).read_text(encoding="utf-8"))
         assert validate_json_schema(ledger, get_schema("bayesian-state")) == []

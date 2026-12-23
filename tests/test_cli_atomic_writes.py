@@ -294,7 +294,7 @@ def test_failed_replace_rolls_back_every_target(tmp_path, monkeypatch) -> None:
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     _deny_replace(monkeypatch, state, times=10_000)
 
-    result = invoke([*args, "--output", str(out), "--report", str(report)])
+    result = invoke([*args, "--rope=0.001", "--output", str(out), "--report", str(report)])
 
     invoke_fails(result, 1)
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
