@@ -359,7 +359,9 @@ def test_the_report_says_what_an_uncrossed_test_showed(
     first = write_arms(tmp_path / "a.json", {"control": (5000, 500), "t": (5000, 510)})
     last = write_arms(tmp_path / "b.json", {"control": (10000, 1000), "t": (10000, 1015)})
     args = ("--max-n-total", "20000", *rope, "--text")
-    assert interim in run_look(tmp_path, first, *args).output
+    report = run_look(tmp_path, first, *args).output
+    assert interim in report
+    assert ("continue to the next planned look" in report) == ("Keep the test running" in report)
     report = run_look(tmp_path, last, *args).output
     assert final in report
     assert "reached a verdict" not in report

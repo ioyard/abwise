@@ -892,9 +892,15 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
                 f"- **Evidence**: No boundary crossed by the final look ({boundary}; {p_expr}); "
                 f"the difference is consistent with random chance.{loser_note}"
             )
+        reading = _rope_reading(result, [c for c in result.comparisons if not c.significant])
+        outlook = (
+            f", but {reading.reason}"
+            if reading is not None and reading.ruled_out
+            else "; continue to the next planned look"
+        )
         return (
             f"- **Evidence**: Group-sequential test has not crossed its boundary yet "
-            f"({boundary}; {p_expr}); continue to the next planned look.{loser_note}"
+            f"({boundary}; {p_expr}){outlook}.{loser_note}"
         )
 
     p_label = "adjusted p" if adjusted else "p"
