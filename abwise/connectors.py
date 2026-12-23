@@ -1734,7 +1734,9 @@ def _build_payload_from_row_level(
         if copies:
             extra_interpretation["covariates_equal_to_outcome"] = copies
         if winsorize is not None:
-            arrays, winsor_diag = winsorize_pooled(raw_arrays, winsorize)
+            cap, cap_look = defaults.get("_winsorize_cap", (None, None))
+            arrays, winsor_diag = winsorize_pooled(raw_arrays, winsorize, cap=cap)
+            winsor_diag["cap_look"] = cap_look
             _refuse_constant_outcome_cap(raw_arrays, winsorize, winsor_diag["cap_value"])
             if winsorize_covariates:
                 cov_mats, winsor_diag["covariates"] = _winsorize_covariates(
@@ -1742,7 +1744,7 @@ def _build_payload_from_row_level(
                 )
             extra_interpretation["winsorization"] = winsor_diag
             extra_interpretation["_winsorization"] = RowWinsorization(
-                winsor_diag["quantile"], winsorize_covariates
+                winsor_diag["quantile"], winsorize_covariates, winsor_diag["cap_value"]
             )
         else:
             arrays = raw_arrays

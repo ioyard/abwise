@@ -1833,9 +1833,10 @@ def build_markdown_report(result: AnalysisResult) -> str:
             lines.append(f"- Blank outcome balance: passed (p={p_text}; rates: {rate_summary})")
     winsor = interp.get("winsorization")
     if isinstance(winsor, dict):
+        source = " (set at look 1)" if winsor.get("cap_look") == 1 else ""
         lines.append(
             f"- Winsorization: pooled q=`{winsor.get('quantile')}`, "
-            f"cap={_fmt_float(winsor.get('cap_value'), 4)}, "
+            f"cap={_fmt_float(winsor.get('cap_value'), 4)}{source}, "
             f"capped={winsor.get('capped_count')} ({_fmt_pct(float(winsor.get('capped_rate', 0.0)))}), "
             f"variance reduction={_fmt_pct(float(winsor.get('variance_reduction_ratio', 0.0)))}"
         )

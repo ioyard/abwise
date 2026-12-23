@@ -447,12 +447,13 @@ def welch_fieller_df(
 
 
 def winsorize_pooled(
-    groups: dict[str, np.ndarray], quantile: float
+    groups: dict[str, np.ndarray], quantile: float, *, cap: float | None = None
 ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """Cap row-level ARPU outcomes at the pooled ``quantile`` across all variants.
 
     Pooling prevents any treatment arm from shifting its own upper cap (post-treatment
-    selection bias). Returns ``(capped_groups, diagnostics)``.
+    selection bias). A given ``cap`` (an earlier look's) is used instead of this data's
+    quantile. Returns ``(capped_groups, diagnostics)``.
     """
     if (
         isinstance(quantile, bool)
@@ -469,7 +470,8 @@ def winsorize_pooled(
         raise ValueError("Cannot winsorize empty variant data.")
 
     pooled = np.concatenate(non_empty)
-    cap = float(np.quantile(pooled, q))
+    if cap is None:
+        cap = float(np.quantile(pooled, q))
     capped_groups: dict[str, np.ndarray] = {}
     per_variant_capped: dict[str, int] = {}
     total_capped = 0

@@ -82,6 +82,8 @@ _REQUIRED = (
 _OPTIONAL = ("cuped_settings", "winsorization", "non_inferiority_margin")
 _CUPED_SETTINGS_FIELDS = ("covariates", "n_covariates", "folds", "seed")
 _WINSORIZATION_FIELDS = ("quantile", "covariates")
+# Absent in files written before the cap was recorded (issue #501).
+_WINSORIZATION_CAP = "cap"
 _LOOK_FIELDS = (
     "look_number",
     "timestamp",
@@ -366,6 +368,21 @@ class LookHistory:
         """Whether this look or an earlier one was forced past a mismatch."""
         return self.forced or any(look["forced"] for look in self.looks)
 
+    def winsorize_cap(self, quantile: float) -> tuple[float | None, int | None]:
+        """The cap ``--winsorize quantile`` uses at this look, and the look whose data set it.
+
+        The first look sets the cap, ``(None, 1)``, and later looks reuse it, ``(cap, 1)``, so
+        every look tests one metric. ``(None, None)``, a cap from this look's own data, when the
+        file records no cap for this quantile: it was written before caps were recorded, or the
+        look changes ``--winsorize`` (a mismatch, see ``_config_mismatches``).
+        """
+        if self._data is None:
+            return None, 1
+        settings = self._data.get("winsorization") or {}
+        if settings.get("quantile") != quantile or _WINSORIZATION_CAP not in settings:
+            return None, None
+        return settings[_WINSORIZATION_CAP], 1
+
     def _recorded_look(self, inp: AnalysisInput) -> dict[str, Any] | None:
         """The latest recorded look with ``inp``'s ``input_hash``, or None."""
         from .parsing import compute_input_hash
@@ -495,11 +512,9 @@ class LookHistory:
                 out.append(f"cuped_settings: {before!r} in the state file, {current!r} now")
         if "winsorization" in self._data:
             before, current = self._data["winsorization"], _winsorization(inp)
-            if before != current:
-                out.append(
-                    f"winsorization: {_describe_winsorization(before)} in the state file, "
-                    f"{_describe_winsorization(current)} now"
-                )
+            recorded, now_used = _describe_winsorization(before), _describe_winsorization(current)
+            if recorded != now_used:
+                out.append(f"winsorization: {recorded} in the state file, {now_used} now")
         # Absent in files written before it was recorded: the next look records it.
         if "non_inferiority_margin" in self._data:
             before, current = self._data["non_inferiority_margin"], inp.non_inferiority_margin
@@ -1160,7 +1175,11 @@ def _winsorization(inp: AnalysisInput) -> dict[str, Any] | None:
     applied = inp.winsorization
     if applied is None:
         return None
-    return {"quantile": applied.quantile, "covariates": applied.covariates}
+    return {
+        "quantile": applied.quantile,
+        "covariates": applied.covariates,
+        _WINSORIZATION_CAP: applied.cap,
+    }
 
 
 def _describe_winsorization(settings: dict[str, Any] | None) -> str:
@@ -1180,14 +1199,15 @@ def _winsorization_problem(data: dict[str, Any]) -> str | None:
         return None
     if (
         not isinstance(settings, dict)
-        or set(settings) != set(_WINSORIZATION_FIELDS)
+        or set(settings) - {_WINSORIZATION_CAP} != set(_WINSORIZATION_FIELDS)
         or not _is_number(settings["quantile"])
         or not 0.5 < settings["quantile"] < 1
         or not isinstance(settings["covariates"], bool)
+        or not _is_number(settings.get(_WINSORIZATION_CAP, 0))
     ):
         return (
-            "winsorization must be null or an object with a quantile between 0.5 and 1 and "
-            "covariates true or false."
+            "winsorization must be null or an object with a quantile between 0.5 and 1, "
+            "covariates true or false and, if present, a finite cap."
         )
     return None
 

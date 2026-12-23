@@ -196,6 +196,7 @@ class RowWinsorization:
 
     quantile: float
     covariates: bool
+    cap: float
 
 
 class RowBootstrapCI(dict):

@@ -1166,6 +1166,38 @@ def analyze(
             "--aa-resamples cannot be combined with bootstrap_samples in [tool.abwise] in "
             f"{config_source}: remove it there or pass --no-config."
         )
+
+    @functools.cache
+    def load_history(effective_method: str) -> LookHistory:
+        assert state_path is not None
+        # A new file starts a new ledger, so a mistyped or unmounted directory must not.
+        # A symlink is followed, as the write follows it.
+        target = os.path.realpath(state_path) if os.path.islink(state_path) else state_path
+        folder = os.path.dirname(target) or "."
+        if not os.path.isdir(folder):
+            raise ValueError(
+                f"Could not use state file {state_path}: directory {folder} does not exist."
+            )
+        if effective_method == "group-sequential":
+            from .group_sequential import GroupSequentialHistory
+
+            return GroupSequentialHistory.open(
+                state_path, max_n_total=max_n_total, spending=spending
+            )
+        if effective_method == "bayesian":
+            from .bayesian_looks import BayesianLookHistory
+
+            return BayesianLookHistory.load(state_path)
+        return LookHistory.load(state_path)
+
+    def winsorize_cap(effective_method: str, quantile: float) -> tuple[float | None, int | None]:
+        if state_path is None or effective_method not in ("sequential", "group-sequential"):
+            return None, None
+        try:
+            return load_history(effective_method).winsorize_cap(quantile)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+
     try:
         input_payload, table_source = _load_analysis_payload(
             input_path=input_path,
@@ -1174,6 +1206,7 @@ def analyze(
             defaults=defaults,
             config_payload=config_payload,
             config_source=config_source,
+            winsorize_cap=winsorize_cap,
         )
     except UsageOptionError as exc:
         raise click.UsageError(blame(str(exc)) or str(exc)) from exc
@@ -1283,28 +1316,6 @@ def analyze(
         if conflict is not None:
             raise click.UsageError(blame(conflict, merged_input=input_payload) or conflict)
 
-    def load_history() -> LookHistory:
-        assert state_path is not None
-        # A new file starts a new ledger, so a mistyped or unmounted directory must not.
-        # A symlink is followed, as the write follows it.
-        target = os.path.realpath(state_path) if os.path.islink(state_path) else state_path
-        folder = os.path.dirname(target) or "."
-        if not os.path.isdir(folder):
-            raise ValueError(
-                f"Could not use state file {state_path}: directory {folder} does not exist."
-            )
-        if effective_method == "group-sequential":
-            from .group_sequential import GroupSequentialHistory
-
-            return GroupSequentialHistory.open(
-                state_path, max_n_total=max_n_total, spending=spending
-            )
-        if effective_method == "bayesian":
-            from .bayesian_looks import BayesianLookHistory
-
-            return BayesianLookHistory.load(state_path)
-        return LookHistory.load(state_path)
-
     try:
         if aa_resamples is not None:
             from .aa_resampling import split_resample_seed
@@ -1321,7 +1332,7 @@ def analyze(
             if state_path is not None:
                 from .engine import effective_correction
 
-                history = load_history()
+                history = load_history(effective_method)
                 history.check(inp, correction=effective_correction(inp), force=force)
             validation = validate_analysis_input(inp, history=history)
             validation["config_source"] = config_source
@@ -1354,7 +1365,7 @@ def analyze(
         else:
             from .engine import effective_correction, validate_input
 
-            history = load_history()
+            history = load_history(effective_method)
             validate_input(inp)
             history.check(inp, correction=effective_correction(inp), force=force)
             result = run_analysis(inp, history=history)

@@ -4,6 +4,7 @@ import json
 import random
 from pathlib import Path
 
+import numpy as np
 import pytest
 from click.testing import Result
 from conftest import invoke_ok, run_cli
@@ -64,6 +65,16 @@ def _state(tmp_path: Path) -> dict:
     return json.loads((tmp_path / "w.state.json").read_text(encoding="utf-8"))
 
 
+def _quantile(data: Path, q: float) -> float:
+    revenue = [float(line.split(",")[1]) for line in data.read_text("utf-8").splitlines()[1:]]
+    return float(np.quantile(revenue, q))
+
+
+def _block(result: Result) -> dict:
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)["analysis_settings"]["input_interpretation"]["winsorization"]
+
+
 CAPPED = ("--winsorize", "0.99")
 COVARIATE = ("--covariate-column", "pre_revenue")
 
@@ -113,7 +124,8 @@ def test_the_same_winsorization_at_every_look_continues(
     result = _look(tmp_path, w2, method, *args)
     assert result.exit_code == 0, result.output
     state = _state(tmp_path)
-    assert state["winsorization"] == recorded
+    settings = state["winsorization"]
+    assert (settings and {k: settings[k] for k in ("quantile", "covariates")}) == recorded
     assert len(state["looks"]) == 2
     assert validate_json_schema(state, get_schema(f"{method}-state")) == []
 
@@ -127,7 +139,11 @@ def test_a_forced_sequential_look_keeps_the_recorded_winsorization(
     assert result.exit_code == 0, result.output
     assert "state_mismatch" in json.loads(result.stdout)["risk_flags"]
     state = _state(tmp_path)
-    assert state["winsorization"] == {"quantile": 0.99, "covariates": False}
+    assert state["winsorization"] == {
+        "quantile": 0.99,
+        "covariates": False,
+        "cap": _quantile(w1, 0.99),
+    }
     assert state["looks"][-1]["mismatches"] == [
         "winsorization: --winsorize 0.99 in the state file, no --winsorize now"
     ]
@@ -174,3 +190,63 @@ def test_json_input_cannot_claim_a_winsorization_it_did_not_have(
 
     assert result.exit_code == 0, result.output
     assert _state(tmp_path)["winsorization"] is None
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_later_looks_reuse_the_cap_of_look_1(
+    tmp_path: Path, looks: tuple[Path, Path], method: str
+) -> None:
+    cap = _quantile(looks[0], 0.99)
+    assert cap != _quantile(looks[1], 0.99)
+    capped = [_look(tmp_path, data, method, *CAPPED) for data in looks]
+    assert [(b["cap_value"], b["cap_look"]) for b in map(_block, capped)] == [(cap, 1), (cap, 1)]
+    before = (tmp_path / "w.state.json").read_bytes()
+    replay = _look(tmp_path, looks[1], method, *CAPPED)
+    assert _block(replay) == _block(capped[1])
+    assert json.loads(replay.stdout)["analysis_settings"]["replayed_look"] is True
+    assert (tmp_path / "w.state.json").read_bytes() == before
+
+    # The same looks as data capped upstream at that value.
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    for data, look in zip(looks, capped, strict=True):
+        rows = [line.split(",") for line in data.read_text("utf-8").splitlines()]
+        rows[1:] = [[arm, repr(min(float(rev), cap)), pre] for arm, rev, pre in rows[1:]]
+        path = upstream / data.name
+        path.write_text("\n".join(map(",".join, rows)), encoding="utf-8")
+        reference = _look(upstream, path, method)
+        assert json.loads(look.stdout)["comparisons"] == json.loads(reference.stdout)["comparisons"]
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_a_state_file_without_a_cap_keeps_each_looks_own_cap(
+    tmp_path: Path, looks: tuple[Path, Path], method: str
+) -> None:
+    assert _look(tmp_path, looks[0], method, *CAPPED).exit_code == 0
+    data = _state(tmp_path)
+    del data["winsorization"]["cap"]
+    (tmp_path / "w.state.json").write_text(json.dumps(data), encoding="utf-8")
+
+    block = _block(_look(tmp_path, looks[1], method, *CAPPED))
+
+    assert (block["cap_value"], block["cap_look"]) == (_quantile(looks[1], 0.99), None)
+    assert _state(tmp_path)["winsorization"] == {"quantile": 0.99, "covariates": False}
+
+
+def test_a_forced_look_at_another_quantile_uses_its_own_cap_and_leaves_look_1s(
+    tmp_path: Path, looks: tuple[Path, Path]
+) -> None:
+    w1, w2 = looks
+    assert _look(tmp_path, w1, "sequential", *CAPPED).exit_code == 0
+
+    forced = _block(_look(tmp_path, w2, "sequential", "--winsorize", "0.95", "--force"))
+    back = _block(_look(tmp_path, w2, "sequential", *CAPPED))
+
+    assert (forced["cap_value"], forced["cap_look"]) == (_quantile(w2, 0.95), None)
+    assert (back["cap_value"], back["cap_look"]) == (_quantile(w1, 0.99), 1)
+
+
+def test_bayesian_looks_keep_their_own_cap(tmp_path: Path, looks: tuple[Path, Path]) -> None:
+    blocks = [_block(_look(tmp_path, data, "bayesian", *CAPPED)) for data in looks]
+    assert [b["cap_value"] for b in blocks] == [_quantile(data, 0.99) for data in looks]
+    assert [b["cap_look"] for b in blocks] == [None, None]

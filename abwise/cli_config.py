@@ -806,8 +806,13 @@ def _load_analysis_payload(
     defaults: dict[str, Any],
     config_payload: dict[str, Any],
     config_source: str | None = None,
+    winsorize_cap: Callable[[str, float], tuple[float | None, int | None]] | None = None,
 ) -> tuple[dict[str, Any], TableSource | None]:
-    """The analysis payload, and for CSV/XLSX/stdin tables the rows it was built from."""
+    """The analysis payload, and for CSV/XLSX/stdin tables the rows it was built from.
+
+    ``winsorize_cap`` gives, for the method and ``--winsorize`` quantile, the cap to use and the
+    ``--state`` look it comes from (see ``LookHistory.winsorize_cap``).
+    """
     from .connectors import (
         ColumnMapping,
         UsageOptionError,
@@ -921,6 +926,8 @@ def _load_analysis_payload(
         ),
         defaults,
     )
+    if winsorize_cap is not None and merged_defaults.get("winsorize") is not None:
+        merged_defaults["_winsorize_cap"] = winsorize_cap(method, merged_defaults["winsorize"])
 
     def _scope_tabular_config_settings(payload: dict[str, Any]) -> dict[str, Any]:
         effective_metric = str(payload.get("primary_metric") or "conversion_rate")
