@@ -1510,11 +1510,11 @@ def _comparison_result_schema() -> dict[str, Any]:
             "relative_ci_low": {
                 "type": ["number", "null"],
                 "description": (
-                    "Interval for relative_lift at the level of ci_low/ci_high: Bayesian "
-                    "1 - alpha posterior quantiles; fixed and sequential (always-valid) Fieller "
-                    "interval at 1 - alpha_per_comparison (a fixed conversion_rate without CUPED "
-                    "uses the Koopman score interval for the rate ratio instead); null for "
-                    "group-sequential. Never below -1 for conversion_rate. Null when the "
+                    "Interval for relative_lift at ci_level: Bayesian posterior quantiles; fixed "
+                    "and sequential (always-valid) Fieller interval (a fixed conversion_rate "
+                    "without CUPED uses the Koopman score interval for the rate ratio instead); "
+                    "null for group-sequential, and null in stratified.overall unless Bayesian. "
+                    "Never below -1 for conversion_rate. Null when the "
                     "control mean is 0 or (Fieller) its own interval contains 0. "
                     "sparse_conversions can come from the pooled or the stratified tables; "
                     "under fixed, where test_statistic is null, significant follows Fisher's "
@@ -1525,11 +1525,11 @@ def _comparison_result_schema() -> dict[str, Any]:
             "relative_ci_high": {
                 "type": ["number", "null"],
                 "description": (
-                    "Interval for relative_lift at the level of ci_low/ci_high: Bayesian "
-                    "1 - alpha posterior quantiles; fixed and sequential (always-valid) Fieller "
-                    "interval at 1 - alpha_per_comparison (a fixed conversion_rate without CUPED "
-                    "uses the Koopman score interval for the rate ratio instead); null for "
-                    "group-sequential. Never below -1 for conversion_rate. Null when the "
+                    "Interval for relative_lift at ci_level: Bayesian posterior quantiles; fixed "
+                    "and sequential (always-valid) Fieller interval (a fixed conversion_rate "
+                    "without CUPED uses the Koopman score interval for the rate ratio instead); "
+                    "null for group-sequential, and null in stratified.overall unless Bayesian. "
+                    "Never below -1 for conversion_rate. Null when the "
                     "control mean is 0 or (Fieller) its own interval contains 0. "
                     "sparse_conversions can come from the pooled or the stratified tables; "
                     "under fixed, where test_statistic is null, significant follows Fisher's "
@@ -2526,7 +2526,9 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 "exclusiveMinimum": 0,
                                 "description": (
                                     "Per-comparison alpha of the confidence intervals: "
-                                    "alpha / n_comparisons, or alpha for correction 'none'."
+                                    "alpha / n_comparisons, or alpha for correction 'none'. "
+                                    "Guardrails and stratum interactions use another level: see "
+                                    "each ci_level."
                                 ),
                             },
                             "secondary_metrics": {
@@ -3029,7 +3031,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         },
                         "description": (
                             "How abwise read and prepared the input. A JSON input's own "
-                            "input_interpretation is copied here, so its fields can be partial or null."
+                            "input_interpretation is copied here, so its fields can be null or lack "
+                            "keys (but a blank_outcome_check that lacks keys fails this schema)."
                         ),
                     },
                     "input_hash": {
@@ -4093,7 +4096,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                         "description": (
                             "Per-stratum comparisons with a negative lift significant at "
                             "regression_test_level: adjusted p_value <= the level, or, in "
-                            "Bayesian mode, probability_beats_control <= half the level. "
+                            "Bayesian mode, probability_beats_control <= regression_test_level / "
+                            "(2 * number of treatments). "
                             "Non-empty exactly when risk_flags holds stratum_regression_detected."
                         ),
                         "items": {
