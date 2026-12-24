@@ -1116,7 +1116,30 @@ def _coverage_lines(result: AnalysisResult) -> list[str]:
         lines.append(f"- Columns not read: {names}" + (f" and {more:,} more" if more > 0 else ""))
     if result.not_checked:
         flags = ", ".join(f"`{flag}`" for flag in result.not_checked)
-        lines.append(f"- Not checked, for lack of input: {flags}")
+        lines.append(f"- Not checked, or only in part, for lack of input: {flags}")
+    return lines
+
+
+def _outcome_collapse_lines(check: dict[str, Any]) -> list[str]:
+    checked = check.get("cells_checked") or 0
+    total = checked + (check.get("cells_not_checked") or 0)
+    lines = [
+        f"- Outcome collapse by day (`{check.get('date_column')}`): {checked:,} of {total:,} "
+        "arm-days had enough outcomes to check"
+        + (f". {check['not_covered']}" if check.get("not_covered") else "")
+    ]
+    for c in check.get("collapses") or []:
+        first, last = c.get("first_day"), c.get("last_day")
+        when = f"on {first}" if first == last else f"from {first} to {last}"
+        where = "" if c.get("stratum") is None else f" in stratum `{c['stratum']}`"
+        lines.append(
+            f"- Outcomes nearly vanished (`one_arm_outcome_collapse`) for `{c.get('variant')}`"
+            f"{where} {when}: {_fmt_pct(c.get('rate'))} of {c.get('visitors') or 0:,} rows, "
+            f"against {_fmt_pct(c.get('other_arms_rate'))} of "
+            f"{c.get('other_arms_visitors') or 0:,} in the other arms and "
+            f"{_fmt_pct(c.get('other_days_rate'))} on its other days. Find the cause (broken "
+            "tracking, a real breakage, or later conversion in that arm) before trusting the lift."
+        )
     return lines
 
 
@@ -1931,6 +1954,9 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
     unit_checks = interp.get("unit_checks")
     if isinstance(unit_checks, dict):
         lines.append(_unit_checks_line(unit_checks))
+    collapse_check = interp.get("outcome_collapse_check")
+    if isinstance(collapse_check, dict):
+        lines += _outcome_collapse_lines(collapse_check)
     lines += _blank_lines(interp, "Blank outcome")
     for entry in interp.get("metric_columns") or []:
         kind = str(entry.get("kind")).replace("_", " ")

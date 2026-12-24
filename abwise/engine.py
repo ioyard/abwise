@@ -360,7 +360,7 @@ def _collect_data_risk_flags(
 def _checks_without_input(
     inp: AnalysisInput, interpretation: dict[str, Any], cuped_diag: dict[str, Any] | None
 ) -> list[str]:
-    """The gating flags that could not be raised, because the input lacks what they read."""
+    """The flags not raised whose check did not run, or ran only in part, for lack of input."""
     flags: list[str] = []
     if not isinstance(interpretation.get("unit_checks"), dict):
         flags += ["duplicate_units", "cross_arm_units"]
@@ -373,6 +373,9 @@ def _checks_without_input(
         and interpretation.get("blank_outcome_check") is None
     ):
         flags.append("blank_outcome_imbalance")
+    collapse_check = interpretation.get("outcome_collapse_check") or {"not_covered": "No dates."}
+    if collapse_check.get("not_covered") and not collapse_check.get("collapses"):
+        flags.append("one_arm_outcome_collapse")
     return flags
 
 
@@ -422,6 +425,7 @@ def _validate_analysis_input(
         "config_source": None,
         "srm": asdict(srm_result),
         **({} if srm_since_stop is None else {"srm_since_stop": asdict(srm_since_stop)}),
+        **{k: v for k, v in inp.input_interpretation.items() if k == "outcome_collapse_check"},
         "cuped": cuped_diag,
         "arpu_tail_diagnostics": tail_diag,
         "risk_flags": risk_flags,

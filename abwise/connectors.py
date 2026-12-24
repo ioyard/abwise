@@ -26,6 +26,7 @@ from .models import (
     RowRatioMomentsPayload,
     RowWinsorization,
 )
+from .outcome_collapse import outcome_collapse_check, read_days
 from .stats import (
     MAX_BOOTSTRAP_DRAWS,
     bootstrap_mean_diff_ci,
@@ -2241,7 +2242,15 @@ _RATIO_SUM_ROLES = (
 _AGGREGATED_ROLES = ("visitors", "conversions", "revenue_sum", "revenue_sum_squares")
 _AGGREGATED_ROLES += _RATIO_SUM_ROLES
 _ROW_LEVEL_ROLES = ("outcome", "numerator", "denominator", "covariate")
-COLUMN_ROLES = ("variant", *_AGGREGATED_ROLES, *_ROW_LEVEL_ROLES, "stratum", "is_control", "unit")
+_CHECK_ONLY_ROLES = ("unit", "exposed_at")
+COLUMN_ROLES = (
+    "variant",
+    *_AGGREGATED_ROLES,
+    *_ROW_LEVEL_ROLES,
+    "stratum",
+    "is_control",
+    *_CHECK_ONLY_ROLES,
+)
 
 _POSITIONAL_ROLE_ALIASES: dict[str, str] = {
     **{role: role for role in COLUMN_ROLES},
@@ -2452,6 +2461,10 @@ def resolve_column_mapping(
         raise UsageOptionError(
             "--columns unit= is for row-level data (one row per unit), not aggregated tables."
         )
+    if "exposed_at" in roles and not row_level:
+        raise UsageOptionError(
+            "--columns exposed_at= is for row-level data (one row per unit), not aggregated tables."
+        )
     metric = defaults.get("primary_metric")
     hint = ""
     if row_level:
@@ -2547,6 +2560,31 @@ def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
     }
 
 
+def _outcome_collapse_check(table: Table, roles: dict[str, str]) -> dict[str, Any]:
+    header = roles["exposed_at"]
+    outcome_cols = [roles[r] for r in ("outcome", "numerator", "denominator") if r in roles]
+    kept = np.flatnonzero(~table.blank_rows(outcome_cols))
+    days, day_codes = read_days(table.columns[header], header, table.row_numbers)
+    names, arms = table.variant_codes()
+    outcome = table.columns[outcome_cols[0]]
+    values = outcome.flags()[kept] if outcome.is_binary() else outcome.finite_floats(kept)
+    assert values is not None
+    strata = None
+    if "stratum" in roles:
+        stratum_names, stratum_codes = _column_codes(table, roles["stratum"])
+        strata = (stratum_names, stratum_codes[kept])
+    return outcome_collapse_check(
+        header=header,
+        names=names,
+        arms=arms[kept],
+        days=days,
+        day_codes=day_codes[kept],
+        hits=values != 0,
+        stratum_header=roles.get("stratum"),
+        strata=strata,
+    )
+
+
 def _build_payload_from_mapped(
     rows: Sequence[dict[str, Any]],
     mapping: ColumnMapping,
@@ -2578,17 +2616,21 @@ def _build_payload_from_mapped(
     }
     if mapping.shape == "row_level":
         unit_col = mapping.roles.get("unit")
-        if unit_col is None:
-            return _build_payload_from_row_level(table, defaults, tail_diagnostics=tail_diagnostics)
-        checks = _unit_checks(table, unit_col)
-        roles = {role: hdr for role, hdr in mapping.roles.items() if role != "unit"}
-        columns = {key: col for key, col in table.columns.items() if key != unit_col}
+        checks = None if unit_col is None else _unit_checks(table, unit_col)
+        roles = {r: hdr for r, hdr in mapping.roles.items() if r not in _CHECK_ONLY_ROLES}
+        columns = {hdr: table.columns[hdr] for hdr in roles.values()}
         payload = _build_payload_from_row_level(
             Table(columns, table.n_rows, roles, table.row_numbers),
             defaults,
             tail_diagnostics=tail_diagnostics,
         )
-        payload["input_interpretation"]["unit_checks"] = checks
+        if checks is not None:
+            payload["input_interpretation"]["unit_checks"] = checks
+        # --aa-resamples turns the diagnostics off: it rebuilds the payload for every resample.
+        if tail_diagnostics and "exposed_at" in mapping.roles:
+            payload["input_interpretation"]["outcome_collapse_check"] = _outcome_collapse_check(
+                table, mapping.roles
+            )
         return payload
     stratum_col = mapping.roles.get("stratum")
     _reject_trimmed_label_clashes(table, [mapping.roles["variant"], stratum_col])
@@ -2748,7 +2790,7 @@ def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> 
     if outcome is None:
         return ""
     mapping["outcome"] = outcome
-    for role in ("stratum", "covariate", "is_control"):
+    for role in ("stratum", "covariate", "is_control", "exposed_at"):
         if role in failed and (role, failed[role]) != ("is_control", mapping["variant"]):
             mapping[role] = failed[role]
     try:

@@ -21,6 +21,7 @@ UNIT = ["duplicate_units", "cross_arm_units"]
 STRATUM = ["stratum_srm_detected"]
 COVARIATE = ["covariate_imbalance"]
 BLANKS = ["blank_outcome_imbalance"]
+COLLAPSE = ["one_arm_outcome_collapse"]
 ANALYZE = ("analyze", "--method", "fixed")
 
 
@@ -47,19 +48,22 @@ def test_unread_columns_are_named_in_every_output(tmp_path, kind):
         assert result["risk_flags"] == []
         assert result["unmapped_columns"] == ["device", "prior"]
         assert result["unmapped_column_count"] == 2
-        assert result["not_checked"] == STRATUM + COVARIATE
+        assert result["not_checked"] == STRATUM + COVARIATE + COLLAPSE
     text = report.read_text()
     assert "no risk flags; 2 columns not read" in text
     assert "- Columns not read: `device`, `prior`" in text
-    assert "- Not checked, for lack of input: `stratum_srm_detected`, `covariate_imbalance`" in text
+    assert (
+        "- Not checked, or only in part, for lack of input: `stratum_srm_detected`, `covariate_imbalance`, "
+        "`one_arm_outcome_collapse`"
+    ) in text
 
 
 @pytest.mark.parametrize(
     ("config", "flags", "unmapped", "not_checked"),
     [
-        ("", ["--stratum-column", "device"], ["user_id", "prior"], UNIT + COVARIATE),
-        ("", ["--covariate-column", "prior"], ["user_id", "device"], UNIT + STRATUM),
-        ('covariate_column = "prior"', [], ["user_id", "device"], UNIT + STRATUM),
+        ("", ["--stratum-column", "device"], ["user_id", "prior"], UNIT + COVARIATE + COLLAPSE),
+        ("", ["--covariate-column", "prior"], ["user_id", "device"], UNIT + STRATUM + COLLAPSE),
+        ('covariate_column = "prior"', [], ["user_id", "device"], UNIT + STRATUM + COLLAPSE),
     ],
 )
 def test_a_column_read_through_any_role_is_not_listed(
@@ -88,7 +92,7 @@ def test_wide_exports_list_the_first_20_names_and_count_all():
     )
     assert out["unmapped_columns"] == extra[:20]
     assert out["unmapped_column_count"] == 50
-    assert out["not_checked"] == UNIT + STRATUM + COVARIATE + BLANKS
+    assert out["not_checked"] == UNIT + STRATUM + COVARIATE + BLANKS + COLLAPSE
 
 
 def test_positional_input_reads_every_column_and_json_has_none():

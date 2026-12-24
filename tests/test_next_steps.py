@@ -33,6 +33,7 @@ DIAGNOSTIC_FLAGS = {
     "guardrail_inconclusive",
     "heavy_tailed_revenue",
     "insufficient_arpu_variance",
+    "one_arm_outcome_collapse",
     "other_variant_guardrail_failure",
     "other_variant_significantly_worse",
     "past_planned_sample",
