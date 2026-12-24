@@ -339,6 +339,7 @@ _ASSIGNMENT_FLAG_CAUSES = {
     "covariate_leakage_suspected": "a CUPED covariate copies or nearly determines the outcome",
     "blank_outcome_imbalance": "the blank rate of an outcome or guardrail differs across arms",
     "state_mismatch": "a look was forced past a --state mismatch",
+    "expected_split_changed": "the expected split changed between looks",
     "control_inferred": "nothing names the control, so the first arm was taken as the control",
 }
 

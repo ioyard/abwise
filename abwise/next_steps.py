@@ -66,6 +66,14 @@ GATING_STEPS: dict[str, str] = {
         "new --state file and the old sequential_tau as --sequential-tau. Every later look in "
         "this state file stays flagged."
     ),
+    "expected_split_changed": (
+        "The pooled lift mixes the treatment effect with any drift between the phases before and "
+        "after the split changed, even when SRM passes. Compare the expected_split of each look "
+        f"in the state file with the rollout log. If the traffic split changed, {_RAMP_STEPS} If "
+        "it never changed and a look was given the wrong weights, replay every look in order, "
+        "with the right split and the same settings, into a new --state file. Every later look "
+        "in this state file stays flagged."
+    ),
     "control_inferred": (
         "Find out which arm is the control, then rerun with --control NAME, and with a new --state "
         "file if the recorded control is wrong. The first arm was only a guess, so do not name it "

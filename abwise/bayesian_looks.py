@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from .state import (
+    EXPECTED_SPLIT,
     PRIMARY_DIRECTION,
     STATE_SCHEMA_VERSION,
     LookHistory,
@@ -16,6 +17,7 @@ from .state import (
     _is_str_list,
     direction_mismatch,
     direction_problem,
+    expected_shares,
     name_hint,
     require_ledger,
     treatments_mismatch,
@@ -37,7 +39,7 @@ _LOOK_FIELDS = (
     "recommendation_action",
 )
 _FORCE_FIELDS = ("forced", "mismatches")
-_VERSION_FIELD = "abwise_version"
+_LATER_FIELDS = ("abwise_version", EXPECTED_SPLIT)
 
 
 class BayesianLookHistory(LookHistory):
@@ -185,6 +187,7 @@ class BayesianLookHistory(LookHistory):
                 "look_id": settings.look_id,
                 "input_hash": settings.input_hash,
                 "abwise_version": settings.abwise_version,
+                EXPECTED_SPLIT: expected_shares(inp),
                 "visitors": {v.name: int(v.visitors) for v in inp.variants},
                 "recommendation_action": (
                     result.recommendation.action if result.recommendation is not None else None
@@ -251,10 +254,10 @@ def _validate(data: Any, path: str) -> None:
 def _look_problem(look: Any, number: int) -> str | None:
     if not isinstance(look, dict):
         return " must be an object."
-    if set(look) - {_VERSION_FIELD} not in (set(_LOOK_FIELDS), {*_LOOK_FIELDS, *_FORCE_FIELDS}):
+    if set(look) - set(_LATER_FIELDS) not in (set(_LOOK_FIELDS), {*_LOOK_FIELDS, *_FORCE_FIELDS}):
         return (
             f" must have exactly the fields {', '.join(_LOOK_FIELDS)}, optionally with "
-            f"{' and '.join(_FORCE_FIELDS)} together, and {_VERSION_FIELD}."
+            f"{' and '.join(_FORCE_FIELDS)} together, and {' and '.join(_LATER_FIELDS)}."
         )
     if "forced" in look:
         if not isinstance(look["forced"], bool):

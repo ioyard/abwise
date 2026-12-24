@@ -93,7 +93,7 @@ def _steps(result: dict, flag: str) -> list[dict]:
 def test_every_flag_is_gating_with_a_next_step_or_known_to_be_diagnostic():
     """A new flag fails here until it is classed; ``conftest.invoke_ok`` checks the class."""
     assert set(ANALYZE_RISK_FLAGS) - set(GATING_STEPS) == DIAGNOSTIC_FLAGS
-    assert set(GATING_STEPS) == {*CASES, "state_mismatch"}
+    assert set(GATING_STEPS) == {*CASES, "state_mismatch", "expected_split_changed"}
 
 
 def test_the_skill_names_every_gating_flag_for_versions_without_next_steps():

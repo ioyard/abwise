@@ -452,6 +452,7 @@ class TestForce:
             "look_number": 2,
             "look_id": None,
             **varying,
+            "expected_split": {"control": 0.5, "treatment": 0.5},
             "visitors": {"control": 20000, "treatment": 20000},
             "recommendation_action": "ship_treatment",
             "forced": False,

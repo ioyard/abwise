@@ -799,7 +799,8 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     help=(
         "Traffic split --max-n-total was planned at, e.g. 'control=0.5,treatment=0.5'; pass it at "
         "look 1 of a test whose split will change, then it is saved in --state. It protects "
-        "alpha only: if the baseline also drifts, lifts pooled over a changed split stay biased. "
+        "alpha only: if the baseline also drifts, lifts pooled over a changed split stay biased, so "
+        "a changed --expected-split raises expected_split_changed. "
         "[default: the first look's split]"
     ),
 )

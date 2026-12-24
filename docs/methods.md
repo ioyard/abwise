@@ -43,7 +43,7 @@ Assign each unit a fixed outcome window and include it only after that window cl
 
 ### When traffic ramps during the test
 
-Never pool phases across a mid-test change in arm split (Kohavi, Tang & Xu 2020, chapters 3 and 15). Because most control units come from before the split change and most treatment units from after it, any time trend appears as treatment lift under every method, including `sequential`. Passing the blended split as `--expected-split` silences SRM without removing the bias.
+Never pool phases across a mid-test change in arm split (Kohavi, Tang & Xu 2020, chapters 3 and 15). Because most control units come from before the split change and most treatment units from after it, any time trend appears as treatment lift under every method, including `sequential`. Passing the blended split as `--expected-split` silences SRM without removing the bias. With `--state`, abwise raises the gating flag `expected_split_changed` when an earlier look expected another split. Shares within 0.5% of each other count as the same, so weights can be rounded.
 
 Ramp the share of total traffic entering the experiment while keeping the split between arms fixed. If the split must change, start a fresh `--state` file at the final split using only units first exposed after the change. To analyze a finished ramp test, run one `fixed` analysis stratified by phase, with each phase's own expected split (`strata[].expected_split`, or an `expected_share` column whose values add up to 1 or 100 in each phase), and read `stratified.overall`. The pooled estimates are then null, and `--recommend` decides on `stratified.overall`.
 
