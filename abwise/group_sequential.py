@@ -980,6 +980,16 @@ def _validate(data: Any, path: str) -> None:
     problem = stopped_arms_problem(data)
     if problem:
         raise fail(problem)
+    level = data["alpha"] / (1 if data["correction"] == "none" else len(data["treatments"]))
+    for i, look in enumerate(data["looks"]):
+        for name, comp in look["comparisons"].items():
+            critical = comp["critical_value"]
+            crossed = critical is not None and abs(comp["z"]) >= critical
+            if (comp["repeated_p_value"] <= level) != crossed:
+                raise fail(
+                    f"looks[{i}].comparisons.{name}.repeated_p_value must be at most {level!r} "
+                    "exactly when |z| reaches critical_value."
+                )
     for name in data["treatments"]:
         compared = looks[: last_look.get(name)]
         fractions = information_fractions(

@@ -954,7 +954,6 @@ class TestLoaderHardening:
         invoke_fails(run_look(tmp_path, LOOK_2), 1, "exp.state.json", "running_max_e_value")
         assert (tmp_path / "exp.state.json").read_bytes() == before
 
-
     def _edited(self, tmp_path: Path, edit: Callable[[list[dict]], object]) -> Result:
         ok(run_look(tmp_path, LOOK_2))
         ok(run_look(tmp_path, LOOK_3))
