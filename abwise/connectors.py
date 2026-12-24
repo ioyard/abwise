@@ -18,7 +18,6 @@ import numpy as np
 from .frequentist import SRM_THRESHOLD, interval_alpha
 from .jsonio import decode_utf8
 from .models import (
-    CONTROL_HINT,
     CrossFitCupedPayload,
     RowArpuMomentsPayload,
     RowBootstrapCI,
@@ -2229,6 +2228,12 @@ def _check_positional_arpu_headers(
         )
 
 
+_CONTROL_HINT = (
+    " The control is the arm named 'control', else the first arm. To choose another, map "
+    "is_control= to its own true/false column."
+)
+
+
 class RepeatedVariantRows(ValueError):
     """Raised when aggregated roles are mapped onto a table that repeats a variant."""
 
@@ -2282,7 +2287,7 @@ def parse_column_mapping(
             raise UsageOptionError(
                 f"Header {header!r} is mapped to more than one role in {source} "
                 f"({role_of[header]}, {role})."
-                + (f" {CONTROL_HINT}" if clash == {"variant", "is_control"} else "")
+                + (_CONTROL_HINT if clash == {"variant", "is_control"} else "")
             )
         mapping[role] = header
         role_of[header] = role

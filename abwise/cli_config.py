@@ -15,7 +15,7 @@ from typing import Any, NoReturn
 import click
 
 from .jsonio import WorkbookInputError, decode_utf8, loads_json
-from .models import BAYESIAN_POLICY_KEYS, CONTROL_HINT
+from .models import BAYESIAN_POLICY_KEYS
 
 Rows = Sequence[dict[str, Any]]
 TableSource = tuple[Rows, Callable[..., dict[str, Any]]]
@@ -65,9 +65,7 @@ _METRIC_FLAG_HINTS = {
 }
 
 
-def _flag_hint(command: str, flag: str) -> str | None:
-    if (command, flag) == ("analyze", "--control-variant"):
-        return f"No such option: {flag}. {CONTROL_HINT}"
+def _metric_flag_hint(command: str, flag: str) -> str | None:
     canonical = _METRIC_FLAG_HINTS.get((command, flag))
     if canonical is None:
         return None
@@ -79,13 +77,13 @@ def _flag_hint(command: str, flag: str) -> str | None:
 
 
 class HintedCommand(click.Command):
-    """A command that explains a wrong flag it recognises."""
+    """A command that points at the right metric flag when given another command's."""
 
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         try:
             return super().parse_args(ctx, args)
         except click.NoSuchOption as exc:
-            message = _flag_hint(self.name or "", exc.option_name)
+            message = _metric_flag_hint(self.name or "", exc.option_name)
             if message is None:
                 raise
             raise click.NoSuchOption(exc.option_name, message=message, ctx=ctx) from None

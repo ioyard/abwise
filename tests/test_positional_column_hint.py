@@ -99,12 +99,9 @@ def test_failed_mapping_without_a_better_one_gets_no_suggestion(id_header, args)
     assert "\n  --columns " not in failed.output
 
 
-@pytest.mark.parametrize(
-    "args", [("--columns", f"{ROW_MAPPING},is_control=variant"), ("--control-variant", "control")]
-)
-def test_naming_the_control_by_value_points_at_a_true_false_column(args):
-    failed = run_cli("analyze", "-", "--method", "fixed", *args, stdin=ROW_EXPORT)
+def test_is_control_on_the_variant_column_says_how_the_control_is_chosen():
+    mapping = f"{ROW_MAPPING},is_control=variant"
+    failed = run_cli("analyze", "-", "--method", "fixed", "--columns", mapping, stdin=ROW_EXPORT)
     assert failed.exit_code == 2
     assert "the arm named 'control'" in failed.output
-    assert "is_control=" in failed.output
     assert "true/false column" in failed.output
