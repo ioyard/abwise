@@ -9,8 +9,9 @@ from __future__ import annotations
 import itertools
 import json
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
+from fractions import Fraction
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Any, cast
 
@@ -485,6 +486,7 @@ GROUP_SEQUENTIAL = "group-sequential"
 DEFAULT_SPENDING = "obrien-fleming"
 CORRECTIONS = ("none", "bonferroni")
 MAX_LOOKS = 50
+PLANNED_SPLIT = "planned_split"
 
 _REQUIRED = (
     "state_schema_version",
@@ -514,28 +516,56 @@ _COMPARISON_FIELDS = {
 }
 
 
-def _information(visitors: dict[str, int], control: str, treatment: str) -> float:
+def _information(visitors: Mapping[str, float], control: str, treatment: str) -> float:
     """A comparison's information in visitors, ``1 / (1/n_c + 1/n_t)`` (0 with an empty arm)."""
     n_c, n_t = visitors[control], visitors[treatment]
     return 0.0 if n_c <= 0 or n_t <= 0 else 1.0 / (1.0 / n_c + 1.0 / n_t)
 
 
 def information_fractions(
-    looks: Sequence[dict[str, int]], control: str, treatment: str, max_n_total: int
+    looks: Sequence[dict[str, int]],
+    control: str,
+    treatment: str,
+    max_n_total: int,
+    planned_split: Mapping[str, float] | None = None,
 ) -> list[float]:
     """Each look's information fraction for one comparison, from its visitors per arm.
 
-    Information is ``1 / (1/n_c + 1/n_t)``, over what ``max_n_total`` visitors would give at the
-    first look's split.
+    Information is ``1 / (1/n_c + 1/n_t)``, over what ``max_n_total`` visitors would give at
+    ``planned_split`` (default: the first look's split).
     """
-    first = looks[0]
-    planned = _information(first, control, treatment) * max_n_total / sum(first.values())
+    if planned_split is None:
+        first = looks[0]
+        planned = _information(first, control, treatment) * max_n_total / sum(first.values())
+    else:
+        shares = _shares(planned_split)
+        visitors = {arm: float(share * max_n_total) for arm, share in shares.items()}
+        planned = _information(visitors, control, treatment)
     return [_information(arms, control, treatment) / planned for arms in looks]
 
 
-def planned_maximum(first: dict[str, int], arms: Iterable[str], max_n_total: int) -> int:
-    """The planned maximum visitors across ``arms``: their first-look share of ``max_n_total``."""
-    return -(-max_n_total * sum(first[arm] for arm in arms) // sum(first.values()))
+def planned_maximum(split: Mapping[str, float], arms: Iterable[str], max_n_total: int) -> int:
+    """The planned maximum visitors across ``arms``: their share of ``max_n_total`` at ``split``."""
+    shares = _shares(split)
+    return math.ceil(max_n_total * sum(shares[arm] for arm in arms))
+
+
+def _shares(split: Mapping[str, float]) -> dict[str, Fraction]:
+    """Each arm's exact share, reading 0.1 as 1/10 so that rounding never adds a visitor."""
+    weights = {arm: Fraction(str(weight)) for arm, weight in split.items()}
+    total = sum(weights.values())
+    return {arm: weight / total for arm, weight in weights.items()}
+
+
+def _planned_split_problem(split: Any, arms: Sequence[str], max_n_total: int) -> str | None:
+    """What is wrong with a planned split of ``max_n_total`` visitors over ``arms``, or None."""
+    if not isinstance(split, dict) or set(split) != set(arms):
+        return f"must give a weight to exactly {', '.join(arms)}"
+    if not all(_is_number(weight) and weight > 0 for weight in split.values()):
+        return "must have positive, finite weights"
+    if min(_shares(split).values()) * max_n_total < 1:
+        return f"must plan at least one of the {max_n_total} visitors for each arm"
+    return None
 
 
 def alpha_spent_early_look(fractions: Sequence[float], *, final: bool) -> int | None:
@@ -554,6 +584,7 @@ class GroupSequentialHistory(LookHistory):
         self.forced = False
         self.spending: str = DEFAULT_SPENDING if data is None else data["spending"]
         self.max_n_total: int | None = None if data is None else data["max_n_total"]
+        self.planned_split: dict[str, float] | None = (data or {}).get(PLANNED_SPLIT)
         self.n_total = 0
         self.final = False
         self.alpha_level = 0.0
@@ -574,7 +605,12 @@ class GroupSequentialHistory(LookHistory):
 
     @classmethod
     def open(
-        cls, path: str, *, max_n_total: int | None, spending: str | None
+        cls,
+        path: str,
+        *,
+        max_n_total: int | None,
+        spending: str | None,
+        planned_split: dict[str, float] | None = None,
     ) -> GroupSequentialHistory:
         """Read ``path``, or start the first look, which needs ``max_n_total``."""
         history = cls.load(path)
@@ -596,6 +632,7 @@ class GroupSequentialHistory(LookHistory):
                 )
             history.max_n_total = max_n_total
             history.spending = spending or DEFAULT_SPENDING
+            history.planned_split = planned_split
             return history
         for flag, given, recorded in (
             ("--max-n-total", max_n_total, history.max_n_total),
@@ -607,6 +644,20 @@ class GroupSequentialHistory(LookHistory):
                     "first look: the plan of a group-sequential test is fixed when it starts. "
                     f"Drop {flag}, or start a new state file for a new test."
                 )
+        recorded_split = history.planned_split
+        if planned_split is not None and (
+            recorded_split is None or _shares(planned_split) != _shares(recorded_split)
+        ):
+            recorded = (
+                "first look's own split, which is the plan"
+                if recorded_split is None
+                else f"{format_split(recorded_split)} recorded"
+            )
+            raise StateError(
+                f"--planned-split {format_split(planned_split)} does not match the {recorded} in "
+                f"{path}: the plan of a group-sequential test is fixed when it starts. Drop "
+                "--planned-split, or start a new state file for a new test."
+            )
         return history
 
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
@@ -666,6 +717,12 @@ class GroupSequentialHistory(LookHistory):
                 )
         control = next(v.name for v in inp.variants if v.is_control)
         treatments = [v.name for v in inp.variants if not v.is_control]
+        if self._data is None and self.planned_split is not None:
+            problem = _planned_split_problem(
+                self.planned_split, [control, *treatments], self.max_n_total
+            )
+            if problem:
+                raise StateError(f"--planned-split {problem}.")
         visitors = [
             *(
                 {arm: counts["visitors"] for arm, counts in look["arms"].items()}
@@ -674,13 +731,17 @@ class GroupSequentialHistory(LookHistory):
             {v.name: v.visitors for v in inp.variants},
         ]
         self.n_total = sum(visitors[-1].values())
-        self._maximum = planned_maximum(visitors[0], visitors[-1], self.max_n_total)
+        self._maximum = planned_maximum(
+            self.planned_split or visitors[0], visitors[-1], self.max_n_total
+        )
         self.final = self.n_total >= self._maximum
         # A stopped arm keeps its share of alpha: the others test at the level they started at.
         family = len(treatments) + len(self.stopped)
         self.alpha_level = inp.alpha if correction == "none" else inp.alpha / family
         for name in treatments:
-            fractions = information_fractions(visitors, control, name, self.max_n_total)
+            fractions = information_fractions(
+                visitors, control, name, self.max_n_total, self.planned_split
+            )
             if fractions[0] <= 0.0:
                 raise StateError(
                     f"The first look of {self.path} has no visitors in {control} or {name}, so "
@@ -798,6 +859,7 @@ class GroupSequentialHistory(LookHistory):
         return {
             "spending": self.spending,
             "max_n_total": self.max_n_total,
+            **({PLANNED_SPLIT: self.planned_split} if self.planned_split else {}),
             **({"max_n_total_remaining": self._maximum} if self.stopped else {}),
             "look_number": self.look_number,
             "n_total": self.n_total,
@@ -845,6 +907,8 @@ class GroupSequentialHistory(LookHistory):
                 "created_at": stamp,
                 "looks": [],
             }
+            if self.planned_split is not None:
+                data[PLANNED_SPLIT] = self.planned_split
             cuped = _cuped_settings(inp)
             if cuped is not None:
                 data["cuped_settings"] = cuped
@@ -888,6 +952,10 @@ class GroupSequentialHistory(LookHistory):
         return json.dumps(data, indent=2) + "\n"
 
 
+def format_split(split: Mapping[str, float]) -> str:
+    return ",".join(f"{arm}={weight:.15g}" for arm, weight in split.items())
+
+
 def _finite(value: float) -> float | None:
     return value if math.isfinite(value) else None
 
@@ -920,7 +988,7 @@ def _validate(data: Any, path: str) -> None:
     missing = [k for k in _REQUIRED if k not in data]
     if missing:
         raise fail(f"missing field(s) {', '.join(missing)}.")
-    extra = sorted(set(data) - set(_REQUIRED) - set(_OPTIONAL))
+    extra = sorted(set(data) - set(_REQUIRED) - set(_OPTIONAL) - {PLANNED_SPLIT})
     if extra:
         raise fail(f"unknown field(s) {', '.join(extra)}.")
     for key in ("experiment_name", "control_variant", "created_at"):
@@ -951,6 +1019,13 @@ def _validate(data: Any, path: str) -> None:
         raise fail(f"spending must be one of {', '.join(SPENDING_FUNCTIONS)}.")
     if not _is_int(data["max_n_total"]) or data["max_n_total"] < 2:
         raise fail("max_n_total must be a whole number >= 2.")
+    planned_split = data.get(PLANNED_SPLIT)
+    if PLANNED_SPLIT in data:
+        problem = _planned_split_problem(
+            planned_split, [data["control_variant"], *data["treatments"]], data["max_n_total"]
+        )
+        if problem:
+            raise fail(f"{PLANNED_SPLIT} {problem}.")
     looks: Any = data["looks"]
     if not isinstance(looks, list) or not looks:
         raise fail("looks must be a non-empty list.")
@@ -969,7 +1044,7 @@ def _validate(data: Any, path: str) -> None:
         if look["n_total"] != sum(counts["visitors"] for counts in look["arms"].values()):
             raise fail(f"looks[{i}].n_total must be the visitors of its arms.")
         first = {arm: counts["visitors"] for arm, counts in looks[0]["arms"].items()}
-        maximum = planned_maximum(first, arms, data["max_n_total"])
+        maximum = planned_maximum(planned_split or first, arms, data["max_n_total"])
         if look["final_look"] != (look["n_total"] >= maximum):
             raise fail(
                 f"looks[{i}].final_look must say whether n_total reached max_n_total (its share "
@@ -987,12 +1062,13 @@ def _validate(data: Any, path: str) -> None:
             data["control_variant"],
             name,
             data["max_n_total"],
+            planned_split,
         )
         recorded = [look["comparisons"][name]["information_fraction"] for look in compared]
         if recorded != fractions:
             raise fail(
-                f"the information_fraction of {name} must follow from the arms' visitors and "
-                "max_n_total."
+                f"the information_fraction of {name} must follow from the arms' visitors, "
+                "max_n_total and any planned_split."
             )
         try:
             _check_fractions(fractions)
