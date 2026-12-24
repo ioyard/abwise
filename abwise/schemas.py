@@ -137,9 +137,10 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
     ),
     "one_arm_outcome_collapse": (
         "On some days one arm's outcomes nearly vanish while the other arms' do not "
-        "(input_interpretation.outcome_collapse_check.collapses). Broken tracking makes a false "
-        "lift this way, and so does a real breakage in that arm. abwise cannot tell which, so "
-        "find the cause before trusting the lift."
+        "(input_interpretation.outcome_collapse_check.collapses). Broken tracking does this, "
+        "and so does a real breakage in that arm. On the most recent days, so does an arm that "
+        "converts later, such as after a free trial. abwise cannot tell which, so find the cause "
+        "before trusting the lift."
     ),
     "blank_outcomes": "Rows with a blank outcome were skipped.",
     "blank_unit_ids": "Rows with a blank unit= id were left out of the unit checks.",

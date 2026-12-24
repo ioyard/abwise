@@ -1137,8 +1137,8 @@ def _outcome_collapse_lines(check: dict[str, Any]) -> list[str]:
             f"{where} {when}: {_fmt_pct(c.get('rate'))} of {c.get('visitors') or 0:,} rows, "
             f"against {_fmt_pct(c.get('other_arms_rate'))} of "
             f"{c.get('other_arms_visitors') or 0:,} in the other arms and "
-            f"{_fmt_pct(c.get('other_days_rate'))} on its other days. Find the cause before "
-            "trusting the lift."
+            f"{_fmt_pct(c.get('other_days_rate'))} on its other days. Find the cause (broken "
+            "tracking, a real breakage, or later conversion in that arm) before trusting the lift."
         )
     return lines
 
