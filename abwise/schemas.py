@@ -9,6 +9,7 @@ from .did_schema import (
     build_did_validate_output_schema,
     risk_flags_schema,
 )
+from .inspection_schema import build_inspect_output_schema
 from .models import MAX_UNMAPPED_COLUMNS, SCHEMA_VERSION
 from .next_steps import GATING_STEPS
 from .state import STATE_SCHEMA_VERSION
@@ -19,6 +20,7 @@ SCHEMA_NAMES: tuple[str, ...] = (
     "analyze-input",
     "analyze-output",
     "validate-output",
+    "inspect-output",
     "duration-input",
     "duration-output",
     "power-output",
@@ -5863,6 +5865,7 @@ _SCHEMA_BUILDERS = {
     "analyze-input": build_analyze_input_schema,
     "analyze-output": build_analyze_output_schema,
     "validate-output": build_validate_output_schema,
+    "inspect-output": build_inspect_output_schema,
     "duration-input": build_duration_input_schema,
     "duration-output": build_duration_output_schema,
     "power-output": build_power_output_schema,

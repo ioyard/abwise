@@ -2720,6 +2720,24 @@ _SUGGESTED_ROLES: dict[str, str] = {
     "revenuesumsquares": "revenue_sum_squares",
     "iscontrol": "is_control",
 }
+_DATE_ROLES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            *("exposedat", "exposureat", "exposuredate", "exposuretime", "exposurets"),
+            *("firstexposed", "firstexposedat", "firstexposure", "firstexposureat"),
+            *("firstexposuredate", "firstseen", "firstseenat"),
+            *("assignedat", "assignmentdate", "assignmenttime", "enrolledat"),
+        ),
+        "exposed_at",
+    ),
+    **dict.fromkeys(
+        (
+            *("eventat", "eventdate", "eventtime", "eventts", "eventtimestamp", "timestamp", "ts"),
+            *("orderedat", "orderdate", "orderts", "ordertime", "purchasedat", "convertedat"),
+        ),
+        "event_at",
+    ),
+}
 _OPTIONAL_LAYOUT_ROLES = {"is_control"}
 _ROW_LEVEL_LAYOUTS = ({"variant", "outcome"}, {"unit", "variant", "outcome"})
 _AGGREGATED_LAYOUTS = (
@@ -2742,6 +2760,25 @@ def _suggested_mapping(headers: Sequence[str]) -> dict[str, str] | None:
     if set(mapping) - _OPTIONAL_LAYOUT_ROLES not in (*_ROW_LEVEL_LAYOUTS, *_AGGREGATED_LAYOUTS):
         return None
     return mapping
+
+
+def suggested_export_columns(headers: Sequence[str]) -> dict[str, str]:
+    """The ``abwise inspect`` role of each header that is the only one to look like that role."""
+    found: dict[str, list[str]] = {}
+    for header in headers:
+        key = re.sub(r"[\s_\-]+", "", header.lower())
+        # In a raw export a name may be an event's, and a session is rarely the randomized unit.
+        ambiguous = key in ("name", "sessionid")
+        role = _DATE_ROLES.get(key) or (None if ambiguous else _suggested_role(header))
+        if role in ("unit", "variant", "outcome", "exposed_at", "event_at"):
+            found.setdefault(role, []).append(header)
+    return {role: named[0] for role, named in found.items() if len(named) == 1}
+
+
+def looks_aggregated(headers: Sequence[str]) -> bool:
+    """Whether the headers name totals per arm, such as visitors, and no unit id."""
+    roles = set(map(_suggested_role, headers))
+    return "visitors" in roles and "unit" not in roles
 
 
 def _columns_value(mapping: dict[str, str]) -> str:

@@ -20,13 +20,14 @@ Other agents and contributors work here at the same time. If the issue has an as
 
 ## Project map
 
-- `abwise/cli.py` — Click CLI entry point: the `abwise` group, `analyze`, `srm`, `did`, `doctor`, `schema`, `example-input`, and the atomic `--output`/`--report` writes every command uses
+- `abwise/cli.py` — Click CLI entry point: the `abwise` group, `analyze`, `srm`, `inspect`, `did`, `doctor`, `schema`, `example-input`, and the atomic `--output`/`--report` writes every command uses
 - `abwise/cli_config.py`, `abwise/cli_planning.py` — CLI help sections, option parsers, `[tool.abwise]` config loading from `pyproject.toml`, and payload loading; the `duration` and `power` commands. Keep everything `abwise/cli*.py` imports at module level free of numpy, openpyxl, and the engine (`tests/test_cli_startup.py`)
 - `abwise/engine.py` — Analysis orchestration (`analyze`, `validate_analysis_input`, CUPED, settings); re-exports the public names of the modules below
 - `abwise/parsing.py` — Payload parsing and input validation (`parse_payload`, `validate_input`, `compute_input_hash`, `effective_correction`)
 - `abwise/comparison.py`, `abwise/frequentist.py`, `abwise/bayesian.py` — Shared comparison-row helpers (relative lift, zero control); sequential mSPRT, fixed-horizon, SRM, and corrections; Bayesian posteriors and draw summaries
 - `abwise/group_sequential.py` — Lan-DeMets alpha-spending group-sequential boundaries, repeated p-values, and `--state` look history
 - `abwise/stratified.py`, `abwise/decision.py`, `abwise/aa_resampling.py` — Stratified subgroup analysis and interaction tests; metric comparisons, guardrails, secondary metrics, A/A checks, opt-in recommendations, and `--aa-resamples` calibration
+- `abwise/inspection.py`, `abwise/outcome_collapse.py`, `abwise/inspection_schema.py` — `abwise inspect`: checks on a raw export, with no method and no inference
 - `abwise/planning.py`, `abwise/power.py` — Sample size, duration, achieved power, and minimum detectable effect planning
 - `abwise/stats.py`, `abwise/models.py` — Statistical primitives, multiple-comparison corrections, and typed data models
 - `abwise/state.py` — Sequential `--state` look tracking, monotonicity/config checks, and running confidence intervals

@@ -132,6 +132,7 @@ Runtime stays lean (`click` + `numpy`), while CI cross-checks estimators against
 | `abwise analyze` | Analyze JSON, CSV, XLSX, or stdin |
 | `abwise duration` | Estimate sample size and whole-week runtime |
 | `abwise power` | Compute power or minimum detectable effect |
+| `abwise inspect` | Check a raw row-level or event export for data problems before any analysis |
 | `abwise did` | Balanced-panel DiD for geo and switchback designs |
 | `abwise srm` | Check visitor counts for SRM |
 | `abwise schema` | Print Draft 2020-12 JSON Schemas |
@@ -149,7 +150,7 @@ Runtime stays lean (`click` + `numpy`), while CI cross-checks estimators against
 
 ## Limitations
 
-- `abwise analyze` takes snapshots without a time dimension; use `--state` for repeated looks or `abwise did` for a time panel.
+- `abwise analyze` takes snapshots without a time dimension; use `--state` for repeated looks, `abwise did` for a time panel or `abwise inspect` to check an export day by day.
 - `abwise did` requires a balanced panel with at least 2 treated and 2 untreated units (no synthetic control or carryover). Staggered rollouts need `--comparison-group` and at least 2 units per launch date.
 - CUPED supports `conversion_rate` and `arpu` primary metrics (not `ratio` or `quantile`).
 - Quantile metrics run under `--method fixed` only and require one value per randomization unit.

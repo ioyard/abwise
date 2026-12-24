@@ -497,6 +497,9 @@ def load_srm_json(input_path: str) -> Any:
         raise ValueError(_srm_reads_json(got)) from exc
 
 
+INSPECT_HINT = "\nTo check what the file holds first, run 'abwise inspect FILE'."
+
+
 def _validate_sheet_option(
     input_path: str | None, input_format: str | None, sheet: str | None
 ) -> None:
@@ -748,7 +751,8 @@ def _resolve_input(input_arg: str | None, input_opt: str | None) -> str | None:
 MISSING_METHOD_ERROR = (
     "analyze needs a method: pass --method bayesian, sequential, group-sequential or fixed, "
     'or set "method" in the input JSON or method in [tool.abwise] (pyproject.toml). When '
-    "unsure, use sequential, which stays valid at any look cadence."
+    "unsure, use sequential, which stays valid at any look cadence. 'abwise inspect' checks a raw "
+    "export without a method."
 )
 
 
@@ -1038,7 +1042,7 @@ def _load_analysis_payload(
     try:
         mapping = column_mapping()
     except UsageOptionError as exc:
-        raise UsageOptionError(f"{exc}{mapping_hint()}") from exc
+        raise UsageOptionError(f"{exc}{mapping_hint()}{INSPECT_HINT}") from exc
     if mapping is not None and "expected_share" in mapping.roles:
         if defaults.get("expected_split") is not None:
             raise UsageOptionError(
@@ -1071,7 +1075,8 @@ def _load_analysis_payload(
         return tabular(rows, mapping, default_name)
     except HeadersNotFound as exc:
         in_columns = primary_mapping is None or exc.header_by_role.keys() & primary_mapping.roles
-        raise UsageOptionError(f"{exc}{mapping_hint() if in_columns else ''}") from exc
+        hint = f"{mapping_hint()}{INSPECT_HINT}" if in_columns else ""
+        raise UsageOptionError(f"{exc}{hint}") from exc
     except RepeatedVariantRows as exc:
         raise ValueError(f"{exc}{mapping_hint()}") from exc
 

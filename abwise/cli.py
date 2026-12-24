@@ -596,7 +596,10 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     "--validate-only",
     "validate_only",
     is_flag=True,
-    help="Run input validation and data-quality checks only (no inference; does not write --state).",
+    help=(
+        "Run input validation and data-quality checks only (no inference; does not write --state). "
+        "For a raw export with dates or several rows per unit, run 'abwise inspect' first."
+    ),
 )
 @_option(
     METHOD,
@@ -1616,6 +1619,105 @@ def srm(
     versions = {"schema_version": SCHEMA_VERSION, "abwise_version": __version__}
     rendered = json.dumps({**versions, **asdict(result)}, indent=2)
     _write_text(output_path or "-", rendered + "\n")
+
+
+INSPECT_EPILOG = """\b
+Examples:
+  abwise inspect rows.csv
+  abwise inspect events.csv --columns unit=user_id,variant=arm,exposed_at=first_seen,event_at=order_ts,outcome=revenue,stratum=platform
+  abwise inspect export.xlsx --sheet Rows --output checks.json
+  cat rows.csv | abwise inspect -
+"""
+
+
+@cli.command("inspect", epilog=INSPECT_EPILOG)
+@click.argument(
+    "input_arg",
+    metavar="[INPUT]",
+    required=False,
+    type=click.Path(exists=True, dir_okay=False, allow_dash=True),
+)
+@click.option(
+    "--input",
+    "input_opt",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, allow_dash=True),
+    help="CSV/XLSX file, or '-' for CSV on stdin (alias for INPUT).",
+)
+@click.option(
+    "--columns",
+    default=None,
+    help=(
+        "Map headers to roles as role=header,... unit: the randomized unit's id. variant: the arm. "
+        "exposed_at: when the unit was first exposed. event_at: when the row's event happened. "
+        "outcome: the metric's value. stratum: a segment such as platform. Dates are 2026-03-01, a "
+        "timestamp that starts with one, or a day number. A check whose role is not mapped is "
+        "not_checked. [default: headers with a well-known name, listed under 'columns']"
+    ),
+)
+@click.option(
+    "--sheet", default=None, help="Excel sheet name; required when more than one sheet has data."
+)
+@click.option(
+    "--output",
+    "output_path",
+    type=click.Path(allow_dash=True),
+    default=None,
+    help="Path to output JSON. If omitted or '-', writes to stdout.",
+)
+def inspect_command(
+    input_arg: str | None,
+    input_opt: str | None,
+    columns: str | None,
+    sheet: str | None,
+    output_path: str | None,
+) -> None:
+    """Check a raw export for data problems before any analysis.
+
+    Reads one row per unit, per unit and day, or per event, and needs no method. Each check is
+    pass, warn, fail or not_checked, with evidence and a fix. The exit code is 0 whatever they
+    find. 'abwise schema inspect-output' describes them.
+    """
+    from .connectors import (
+        looks_aggregated,
+        parse_column_mapping,
+        read_csv_text,
+        read_table,
+        suggested_export_columns,
+    )
+    from .inspection import ROLES, inspect_export
+    from .table import Table, UsageOptionError
+
+    input_path = _require_input(input_arg, input_opt, "cat rows.csv | abwise inspect -")
+    _reject_path_clashes([("INPUT", input_path), ("--output", output_path)], reads_config=False)
+    _validate_sheet_option(input_path, None, sheet)
+    try:
+        roles = None if columns is None else parse_column_mapping(columns, valid_roles=tuple(ROLES))
+        rows = read_csv_text(_read_stdin()) if input_path == "-" else read_table(input_path, sheet)
+        if roles is None:
+            headers = [h.strip() for h in rows.columns] if isinstance(rows, Table) else []
+            if looks_aggregated(headers):
+                raise ValueError(
+                    "the headers name totals per arm, not rows per unit or event. Run abwise "
+                    "analyze on totals, or map a row-level file with --columns."
+                )
+            roles = suggested_export_columns(headers)
+            if headers and not roles:
+                raise UsageOptionError(
+                    "No header was recognised. Map them with --columns role=header,... Roles: "
+                    f"{', '.join(ROLES)}. Headers: {', '.join(headers)}."
+                )
+        result = inspect_export(rows, roles)
+    except UsageOptionError as exc:
+        raise click.UsageError(str(exc)) from exc
+    except (OSError, ValueError) as exc:
+        source = "stdin" if input_path == "-" else input_path
+        raise click.ClickException(f"Could not inspect {source}: {exc}") from exc
+    except MemoryError as exc:
+        raise click.ClickException(
+            "Ran out of memory. Pass a file with fewer rows, such as a sample of units."
+        ) from exc
+    _write_text(output_path or "-", json.dumps(result, indent=2, allow_nan=False) + "\n")
 
 
 DID_EPILOG = """\b

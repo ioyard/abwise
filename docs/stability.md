@@ -6,7 +6,7 @@ From 1.0, abwise uses [semantic versioning](https://semver.org/): a patch releas
 
 Every JSON result carries `"schema_version": "1"` through 1.x.
 
-- A minor release can add output fields, optional input fields, `risk_flags` values and schemas to `abwise schema`. Read the fields you use and ignore the rest. A new gating `risk_flags` value can change `recommendation` or `--aa` on data that fails the new check. A minor release can also make an existing diagnostic flag gate, as it did for `control_inferred`, when the changelog says so.
+- A minor release can add output fields, optional input fields, `risk_flags` values, `abwise inspect` checks and schemas to `abwise schema`. Read the fields you use and ignore the rest. A new gating `risk_flags` value can change `recommendation` or `--aa` on data that fails the new check. A minor release can also make an existing diagnostic flag gate, as it did for `control_inferred`, when the changelog says so.
 - Removing or renaming a field or a `risk_flags` value, or changing a field's type or meaning, is breaking.
 - `abwise schema` describes the release you run, and its schemas reject fields they do not list. If you validate output against a saved schema, regenerate it when you upgrade.
 - JSON input that works in one 1.x release works in every later one and keeps its `input_hash`, and a later release continues a `--state` file that an earlier one wrote. Input that uses a newer field fails on an older release.
@@ -19,7 +19,7 @@ Every command, flag, accepted value and `[tool.abwise]` key keeps working, with 
 
 | Code | Meaning |
 |---|---|
-| `0` | Success, whatever the result: a failed SRM or A/A check, any `risk_flags` value and any `recommendation` still exit `0`. Read the JSON. |
+| `0` | Success, whatever the result: a failed SRM or A/A check, any `risk_flags` value, any `abwise inspect` status and any `recommendation` still exit `0`. Read the JSON. |
 | `1` | Invalid input, settings or `--state` file, or an output that cannot be written. `doctor --strict` also exits `1` when a check fails. |
 | `2` | An invalid invocation, such as an unknown option, a missing input path, no method for `analyze`, flags that conflict or do not apply, or `--columns` that do not fit the file. |
 
@@ -37,4 +37,5 @@ The same input and settings give the same numbers in every 1.x release, apart fr
 ## Not covered
 
 - The Python API: `abwise.analyze`, `abwise.parse_payload` and every other name in the package can change in any release. For a stable interface, run the CLI and read its JSON.
-- Text for people: the Markdown report (`--report`, `--text`), `--help`, the wording of `Error:` messages, and the sentences in `reason`, `rationale`, `null_reason`, `next_best_action` and `next_steps` (`do` and `command`).
+- Text for people: the Markdown report (`--report`, `--text`), `--help`, the wording of `Error:` messages, and the sentences in `reason`, `rationale`, `null_reason`, `next_best_action` and `next_steps` (`do` and `command`), and in the `summary`, `fix` and `not_covered` of `abwise inspect`.
+- Which headers `abwise inspect` recognises without `--columns`. Pass `--columns` for a stable mapping.
