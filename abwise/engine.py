@@ -639,6 +639,7 @@ def _analyze(
             cuped=cuped_diag,
             state_compromised=history is not None and history.compromised,
             bayesian_draws=bayesian_draws,
+            group_sequential=group_sequential_state,
         )
     )
 

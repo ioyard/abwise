@@ -3837,10 +3837,13 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "'investigate_data_quality': a flag that breaks validity is raised (see the "
                             "top-level risk_flags); it comes before every other action. "
                             "'ship_<variant>': the best treatment that meets the method's rule and "
-                            "passes its guardrails. 'stop_and_rollback' (sequential only): every "
+                            "passes its guardrails (group-sequential tests none, so check them in a "
+                            "sequential run first). 'stop_and_rollback' (sequential and "
+                            "group-sequential): every "
                             "eligible treatment is significantly worse. 'do_not_ship': guardrails or "
                             "must_not_break_strata rule out every treatment, or the data does (fixed "
-                            "also when nothing is significant at its one look). "
+                            "also when nothing is significant at its one look, and group-sequential "
+                            "when nothing can ship at the final look or once alpha is spent). "
                             "'continue_collecting_data': not decided yet."
                         ),
                     },
