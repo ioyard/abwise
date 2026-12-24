@@ -1594,6 +1594,20 @@ def chi2_contingency_2xk(row_a: Sequence[int], row_b: Sequence[int]) -> tuple[fl
     return chi2, chi2_survival(chi2, k - 1)
 
 
+def chi2_independence(counts: np.ndarray) -> tuple[float, int, float, np.ndarray]:
+    """Pearson chi-square test of independence on an R x C table with no empty row or column.
+
+    ``(chi2, degrees of freedom, p_value, each column's contribution to chi2)``.
+    """
+    observed = counts.astype(float)
+    rows, cols = observed.sum(axis=1), observed.sum(axis=0)
+    expected = np.outer(rows, cols / observed.sum())
+    contributions = ((observed - expected) ** 2 / expected).sum(axis=0)
+    chi2 = float(contributions.sum())
+    df = (len(rows) - 1) * (len(cols) - 1)
+    return chi2, df, chi2_survival(chi2, df), contributions
+
+
 def _betacf(x: float, a: float, b: float) -> float:
     """Continued fraction for the regularized incomplete beta function (Lentz's method)."""
     max_iter = 200

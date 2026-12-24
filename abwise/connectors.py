@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 
 import numpy as np
 
+from .balance import balance_check
 from .frequentist import SRM_THRESHOLD, interval_alpha
 from .jsonio import decode_utf8
 from .models import (
@@ -2196,10 +2197,19 @@ _RATIO_SUM_ROLES = (
 _AGGREGATED_ROLES = ("visitors", "conversions", "revenue_sum", "revenue_sum_squares")
 _AGGREGATED_ROLES += _RATIO_SUM_ROLES
 _ROW_LEVEL_ROLES = ("outcome", "numerator", "denominator", "covariate")
-COLUMN_ROLES = ("variant", *_AGGREGATED_ROLES, *_ROW_LEVEL_ROLES, "stratum", "is_control", "unit")
+COLUMN_ROLES = (
+    "variant",
+    *_AGGREGATED_ROLES,
+    *_ROW_LEVEL_ROLES,
+    "stratum",
+    "is_control",
+    "unit",
+    "balance",
+)
 
 _POSITIONAL_ROLE_ALIASES: dict[str, str] = {
-    **{role: role for role in COLUMN_ROLES},
+    # A positional column headed "balance" is as likely to hold money.
+    **{role: role for role in COLUMN_ROLES if role != "balance"},
     "name": "variant",
     "visitor": "visitors",
     "conversion": "conversions",
@@ -2407,6 +2417,10 @@ def resolve_column_mapping(
         raise UsageOptionError(
             "--columns unit= is for row-level data (one row per unit), not aggregated tables."
         )
+    if "balance" in roles and not row_level:
+        raise UsageOptionError(
+            "--columns balance= is for row-level data (one row per unit), not aggregated tables."
+        )
     metric = defaults.get("primary_metric")
     hint = ""
     if row_level:
@@ -2502,6 +2516,13 @@ def _unit_checks(table: Table, unit_col: str) -> dict[str, Any]:
     }
 
 
+def _balance_check(table: Table, column: str, outcome_cols: Sequence[str]) -> dict[str, Any]:
+    arms, arm_codes = table.variant_codes()
+    levels, level_codes = _column_codes(table, column)
+    kept = (arm_codes < len(arms)) & ~table.blank_rows(outcome_cols)
+    return balance_check(column, levels, level_codes[kept], arms, arm_codes[kept])
+
+
 def _build_payload_from_mapped(
     rows: Sequence[dict[str, Any]],
     mapping: ColumnMapping,
@@ -2532,18 +2553,24 @@ def _build_payload_from_mapped(
         "stratum_column": mapping.roles.get("stratum"),
     }
     if mapping.shape == "row_level":
-        unit_col = mapping.roles.get("unit")
-        if unit_col is None:
+        unit_col, balance_col = mapping.roles.get("unit"), mapping.roles.get("balance")
+        if unit_col is None and balance_col is None:
             return _build_payload_from_row_level(table, defaults, tail_diagnostics=tail_diagnostics)
-        checks = _unit_checks(table, unit_col)
-        roles = {role: hdr for role, hdr in mapping.roles.items() if role != "unit"}
-        columns = {key: col for key, col in table.columns.items() if key != unit_col}
+        roles = {r: hdr for r, hdr in mapping.roles.items() if r not in ("unit", "balance")}
+        columns = {
+            key: col for key, col in table.columns.items() if key not in (unit_col, balance_col)
+        }
         payload = _build_payload_from_row_level(
             Table(columns, table.n_rows, roles, table.row_numbers),
             defaults,
             tail_diagnostics=tail_diagnostics,
         )
-        payload["input_interpretation"]["unit_checks"] = checks
+        interpretation = payload["input_interpretation"]
+        if unit_col is not None:
+            interpretation["unit_checks"] = _unit_checks(table, unit_col)
+        if balance_col is not None and len(payload["variants"]) >= 2:
+            outcomes = [roles[r] for r in ("outcome", "numerator", "denominator") if r in roles]
+            interpretation["balance_check"] = _balance_check(table, balance_col, outcomes)
         return payload
     stratum_col = mapping.roles.get("stratum")
     _reject_trimmed_label_clashes(table, [mapping.roles["variant"], stratum_col])
@@ -2703,7 +2730,7 @@ def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> 
     if outcome is None:
         return ""
     mapping["outcome"] = outcome
-    for role in ("stratum", "covariate", "is_control"):
+    for role in ("stratum", "covariate", "balance", "is_control"):
         if role in failed and (role, failed[role]) != ("is_control", mapping["variant"]):
             mapping[role] = failed[role]
     try:

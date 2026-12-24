@@ -9,7 +9,12 @@ from .did_schema import (
     build_did_validate_output_schema,
     risk_flags_schema,
 )
-from .models import MAX_UNMAPPED_COLUMNS, SCHEMA_VERSION
+from .models import (
+    BALANCE_MIN_EXPECTED,
+    MAX_BALANCE_LEVELS,
+    MAX_UNMAPPED_COLUMNS,
+    SCHEMA_VERSION,
+)
 from .state import STATE_SCHEMA_VERSION
 
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
@@ -47,6 +52,10 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
     ),
     "blank_outcome_imbalance": (
         "The share of rows with a blank outcome differs across arms (p < 0.001)."
+    ),
+    "attribute_imbalance": (
+        "The arms hold different mixes of the balance= column (p < 0.001). Either assignment is "
+        "broken, or the treatment changed the column and it should not be mapped as balance=."
     ),
     "state_mismatch": (
         "--force recorded a look past a --state mismatch. Sequential: the error bound no "
@@ -160,6 +169,7 @@ _NOT_CHECKED_FLAGS = (
     "stratum_srm_detected",
     "covariate_imbalance",
     "blank_outcome_imbalance",
+    "attribute_imbalance",
 )
 _COVERAGE_PROPERTIES: dict[str, Any] = {
     "not_checked": {
@@ -167,7 +177,7 @@ _COVERAGE_PROPERTIES: dict[str, Any] = {
         "items": {"type": "string", "enum": list(_NOT_CHECKED_FLAGS)},
         "description": (
             "Gating risk_flags that could not be raised because the input lacks what they read: "
-            "unit ids, strata, a covariate or row-level outcomes. Their absence from risk_flags "
+            "unit ids, strata, a covariate, row-level outcomes or a testable balance= column. Their absence from risk_flags "
             "is not a pass. Changes no verdict."
         ),
     },
@@ -178,7 +188,10 @@ _COVERAGE_PROPERTIES: dict[str, Any] = {
         "description": (
             f"Headers in the file that were not read, in file order: the first "
             f"{MAX_UNMAPPED_COLUMNS}. Nothing in this result covers them. Empty when every column "
-            "was read; null for JSON input, which has no columns. Changes no verdict."
+            "was read; null for JSON input, which has no columns. In row-level data, a column "
+            "whose value each user would have had in either arm (device or country at first "
+            "exposure, not behaviour during the test) can be checked with balance=. Changes no "
+            "verdict."
         ),
     },
     "unmapped_column_count": {
@@ -202,6 +215,102 @@ COMPARISON_TESTS: tuple[str, ...] = (
     "stratified_delta_z",
     "stratified_msprt",
 )
+
+
+def _balance_check_schema() -> dict[str, Any]:
+    shares = {
+        "type": "object",
+        "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1},
+        "description": "The share of each arm's analyzed rows, per arm.",
+    }
+    count = {"type": "integer", "minimum": 0}
+    properties: dict[str, Any] = {
+        "column": {"type": "string", "description": "The column mapped as balance=."},
+        "passed": {
+            "type": ["boolean", "null"],
+            "description": (
+                "Whether p_value is at or above threshold. False raises attribute_imbalance; null "
+                "when not tested, which puts attribute_imbalance in not_checked."
+            ),
+        },
+        "p_value": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The chi-square test's p-value; null when not tested.",
+        },
+        "null_reason": {"type": ["string", "null"], "description": "Why it was not tested."},
+        "chi2_statistic": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "description": "The Pearson chi-square statistic.",
+        },
+        "degrees_of_freedom": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "(arms - 1) x (tested values - 1), counting the pooled group as one.",
+        },
+        "threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1,
+            "description": "The p-value below which the check fails (0.001, as for SRM).",
+        },
+        "level_count": {**count, "description": "Distinct values, counting blank as one."},
+        "levels": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "level": {
+                        "type": ["string", "null"],
+                        "description": "The value; null for blank cells.",
+                    },
+                    "shares": shares,
+                },
+                "required": ["level", "shares"],
+                "additionalProperties": False,
+            },
+            "maxItems": MAX_BALANCE_LEVELS,
+            "description": (
+                f"Up to {MAX_BALANCE_LEVELS} tested values, the largest contributions to "
+                "chi2_statistic first. Empty when not tested."
+            ),
+        },
+        "pooled": {
+            "type": "object",
+            "properties": {
+                "levels": {**count, "description": "Values too rare to test alone."},
+                "rows": {**count, "description": "Their rows."},
+                "tested": {
+                    "type": "boolean",
+                    "description": (
+                        "Whether they were tested as one group; otherwise they were left out."
+                    ),
+                },
+                "shares": shares,
+            },
+            "required": ["levels", "rows", "tested", "shares"],
+            "additionalProperties": False,
+            "description": (
+                f"Values expected in fewer than {BALANCE_MIN_EXPECTED} rows of the smallest arm."
+            ),
+        },
+    }
+    return {
+        "type": ["object", "null"],
+        "description": (
+            "Present when --columns maps a balance= column: a Pearson chi-square test of whether "
+            "the arms hold the same mix of its values, over the rows with an outcome. Map only a "
+            "value each user would have had in either arm: device, country or plan at first "
+            "exposure, not used_search or sessions during the test. abwise cannot tell these apart. "
+            "Rows must be the randomized units: where accounts or regions were randomized, a test "
+            "on their users fails too often."
+        ),
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
 
 
 def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
@@ -2435,6 +2544,7 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "Optional metadata describing how tabular inputs were parsed. "
                     "bootstrap_ci is computed by --bootstrap-samples and cannot be supplied. "
                     "The fields analyze reads (such as blank_outcomes, blank_outcome_check, "
+                    "balance_check, "
                     "winsorization and cuped) must have the shape a table run writes."
                 ),
             },
@@ -3303,11 +3413,13 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                 ],
                                 "additionalProperties": False,
                             },
+                            "balance_check": _balance_check_schema(),
                         },
                         "description": (
                             "How abwise read and prepared the input. A JSON input's own "
                             "input_interpretation is copied here, so its fields can be null or lack "
-                            "keys (but a blank_outcome_check that lacks keys fails this schema)."
+                            "keys (but a blank_outcome_check or balance_check that lacks keys fails "
+                            "this schema)."
                         ),
                     },
                     "input_hash": {
@@ -3791,8 +3903,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "passed": {
                         "type": "boolean",
                         "description": (
-                            "Whether every check passed: these fields, covariate_leakage_suspected "
-                            "and blank_outcome_imbalance. It does not include resampling, which "
+                            "Whether every check passed: these fields, covariate_leakage_suspected, "
+                            "blank_outcome_imbalance and attribute_imbalance. It does not include resampling, which "
                             "has its own 'passed'."
                         ),
                     },
@@ -4493,7 +4605,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "What to check before trusting the result (always present, possibly empty, even "
                     "when recommendation is null). 'srm_detected', 'stratum_srm_detected', "
                     "'duplicate_units', 'cross_arm_units', 'covariate_imbalance', "
-                    "'covariate_leakage_suspected', 'blank_outcome_imbalance' and 'state_mismatch' "
+                    "'covariate_leakage_suspected', 'blank_outcome_imbalance', "
+                    "'attribute_imbalance' and 'state_mismatch' "
                     "mean the assignment, data or validity is broken: do not act on the lifts. They "
                     "make an opted-in recommendation 'investigate_data_quality' and, except "
                     "'state_mismatch' (--state cannot combine with --aa), fail --aa. The other flags "

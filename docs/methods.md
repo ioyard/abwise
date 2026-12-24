@@ -282,6 +282,14 @@ The sample ratio mismatch (SRM) check compares observed visitor counts against e
 
 **A failed SRM check invalidates every lift estimate.** Missing users often differ systematically from observed users, so reweighting counts preserves the bias. Diagnose and fix the root cause (split changes, re-bucketing, arm crashes, asymmetric bot filtering, or post-assignment filters; Fabijan et al. 2019), then re-check SRM.
 
+## Balance check (`balance=`)
+
+On row-level data, `--columns balance=` tests one declared column with a Pearson chi-square test of independence between arm and value, and raises `attribute_imbalance` at `p < 0.001`, the SRM threshold.
+
+- **Rare values.** A value expected in fewer than 5 rows of the smallest arm is pooled with the other rare ones. The pool is left out if it is itself that rare. The rule reads only totals over all arms, so it cannot favour a result. Blank cells count as one value.
+- **False alarms.** About 0.1% of sound tests fail, and up to about 0.3% when a small arm (1% of traffic) expects just over 5 rows of a value; repeated looks add to it (0.35% over 5 looks, 0.94% over 30).
+- **Rows must match the randomization unit.** Users in one account share a country, so testing users when accounts were randomized fails far too often. Aggregate to [one row per cluster](#cluster-randomized-tests) first.
+
 ## A/A validation (`--aa`)
 
 `--aa` verifies randomization on pre-period or true A/A traffic by checking SRM, unit integrity, covariate balance, and metric differences across arms.

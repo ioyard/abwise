@@ -440,6 +440,8 @@ class StratifiedResult:
 
 SCHEMA_VERSION = "1"
 MAX_UNMAPPED_COLUMNS = 20
+MAX_BALANCE_LEVELS = 20
+BALANCE_MIN_EXPECTED = 5
 
 
 @dataclass

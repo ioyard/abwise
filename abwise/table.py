@@ -6,6 +6,7 @@ import csv
 import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from typing import Any, overload
@@ -138,7 +139,7 @@ def _name_key(name: str) -> str:
 
 
 def _check_distinct_names(names: Sequence[str], *, kind: str, unit: str) -> None:
-    duplicates = sorted({n for n in names if names.count(n) > 1})
+    duplicates = sorted(n for n, count in Counter(names).items() if count > 1)
     if duplicates:
         raise ValueError(
             f"Duplicate {kind.lower()} name(s): {', '.join(map(repr, duplicates))}. "
@@ -165,6 +166,11 @@ def check_distinct_arms(names: Sequence[str]) -> None:
 def check_distinct_strata(names: Sequence[str]) -> None:
     """Reject stratum names that repeat, or differ only by case, Unicode form, or Cf characters."""
     _check_distinct_names(names, kind="Stratum", unit="stratum")
+
+
+def check_distinct_balance_levels(names: Sequence[str]) -> None:
+    """Reject ``balance=`` values that differ only by case, Unicode form, or Cf characters."""
+    _check_distinct_names(names, kind="Balance value", unit="value")
 
 
 def strip_name_keys(mapping: Mapping[Any, Any]) -> dict[str, Any]:

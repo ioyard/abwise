@@ -492,7 +492,13 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     "--columns",
     "columns",
     default=None,
-    help="Map CSV/XLSX headers as role=header,... (e.g. 'variant=arm,outcome=revenue').",
+    help=(
+        "Map CSV/XLSX headers as role=header,... (e.g. 'variant=arm,outcome=revenue'). On "
+        "row-level data, balance= checks that the arms hold the same mix of a categorical column, "
+        "and a failure blocks a ship. Map only a value each user would have had in either arm "
+        "(device, country or plan at first exposure), never one the treatment can change "
+        "(used_search, sessions during the test)."
+    ),
 )
 @_option(
     IO,
