@@ -225,6 +225,30 @@ def test_sequential_calls_its_repeated_look_error_approximate() -> None:
     assert "only approximately alpha" in result.to_dict()["comparisons"][0]["null_reason"]
 
 
+@pytest.mark.parametrize("recommend", [True, False])
+@pytest.mark.parametrize(
+    ("conversions", "outcome"),
+    [
+        (2650, "has not reached the significance boundary"),
+        (3200, "crossed the significance boundary for"),
+        (1900, "crossed the significance boundary against"),
+    ],
+)
+def test_sequential_report_qualifies_its_evidence(
+    conversions: int, outcome: str, recommend: bool
+) -> None:
+    phases = copy.deepcopy(RAMP)
+    phases["p2"][1]["treatment"] = (50000, conversions)
+    policy = {"enabled": recommend}
+    report = build_markdown_report(
+        _run(_payload(phases, method="sequential", decision_policy=policy))
+    )
+    evidence = next(line for line in report.splitlines() if line.startswith("- **Evidence**"))
+    assert outcome in evidence
+    assert "Its error rate over repeated looks is only approximately alpha" in evidence
+    assert "peeking remains statistically valid" not in report
+
+
 def test_a_phase_that_misses_its_own_split_still_blocks() -> None:
     phases = copy.deepcopy(RAMP)
     phases["p2"][1]["treatment"] = (48000, 2544)
