@@ -1412,6 +1412,54 @@ def _validate(data: Any, path: str) -> None:
                     f"not forced and {name}'s tau is pinned at {pinned!r}, which "
                     f"looks[{matching[-1]}] last ran with."
                 )
+    evidence = _evidence_problem(data)
+    if evidence:
+        raise fail(evidence)
+
+
+def _evidence_problem(data: dict[str, Any]) -> str | None:
+    recomputable = data["primary_metric"] == "conversion_rate" and not data["cuped"]
+    winsorization = data.get("winsorization") or {}
+    first_counted = (winsorization["cap_look"] or math.inf) if "cap" in winsorization else 1
+    highest: dict[tuple[str, float], tuple[float, int]] = {}
+    for i, look in enumerate(data["looks"]):
+        if look["forced"]:
+            continue
+        for name, comp in look["comparisons"].items():
+            if recomputable and not _e_value_follows(look, name):
+                return (
+                    f"looks[{i}].comparisons.{name}.e_value must follow from the arms' counts "
+                    "and sequential_tau."
+                )
+            test = (name, comp["sequential_tau"])
+            earlier, at = highest.get(test, (0.0, 0))
+            if comp["running_max_e_value"] < earlier:
+                return (
+                    f"looks[{i}].comparisons.{name}.running_max_e_value is "
+                    f"{comp['running_max_e_value']!r}, below the e_value {earlier!r} of looks[{at}]."
+                )
+            counted = i + 1 >= first_counted and not _srm_failed(look)
+            if counted and comp["e_value"] > earlier:
+                highest[test] = comp["e_value"], i
+    return None
+
+
+def _e_value_follows(look: dict[str, Any], treatment: str) -> bool:
+    from .frequentist import msprt_statistic, sequential_conversion_se
+
+    comp = look["comparisons"][treatment]
+    [control] = set(look["arms"]) - set(look["comparisons"])
+    c, t = look["arms"][control], look["arms"][treatment]
+    try:
+        se = sequential_conversion_se(
+            c["conversions"], c["visitors"], t["conversions"], t["visitors"]
+        )
+        diff = t["conversions"] / t["visitors"] - c["conversions"] / c["visitors"]
+        expected = msprt_statistic(diff, se, comp["sequential_tau"])
+    except (KeyError, ValueError, ArithmeticError):
+        return False
+    # exp turns a rounding error in an exponent of up to 700 into a far larger relative one.
+    return math.isclose(comp["e_value"], expected, rel_tol=1e-6)
 
 
 def _guardrails_problem(guardrails: Any) -> str | None:
@@ -1560,6 +1608,8 @@ def _look_problem(look: Any, number: int) -> str | None:
         return ".forced must be true or false."
     if not _is_str_list(look["mismatches"]):
         return ".mismatches must be a list of strings."
+    if look["forced"] != bool(look["mismatches"]):
+        return ".forced must be true exactly when mismatches is non-empty."
     problem = _srm_fields_problem(look) or _identity_problem(look) or _look_guardrails_problem(look)
     if problem:
         return problem

@@ -769,6 +769,20 @@ def test_a_tampered_state_file_is_rejected(tmp_path: Path) -> None:
     invoke_fails(run_look(tmp_path, DAYS[1]), 1, "must follow from the arms' visitors")
 
 
+@pytest.mark.parametrize(("look", "p"), [(0, 1e-6), (1, 0.9)])
+def test_a_repeated_p_value_on_the_wrong_side_of_the_boundary_is_rejected(
+    tmp_path: Path, look: int, p: float
+) -> None:
+    run_look_ok(tmp_path, DAYS[0], "--max-n-total", "72000")
+    run_look_ok(tmp_path, DAYS[1])
+    path = tmp_path / "gs.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["looks"][look]["comparisons"]["new_checkout"]["repeated_p_value"] = p
+    path.write_text(json.dumps(state), encoding="utf-8")
+    field = f"looks[{look}].comparisons.new_checkout.repeated_p_value"
+    invoke_fails(run_look(tmp_path, DAYS[2]), 1, field, "critical_value")
+
+
 def test_a_look_past_the_look_cap_points_to_sequential(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

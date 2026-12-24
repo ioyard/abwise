@@ -9,6 +9,7 @@ first look and every look after it, rejects looks that break those assumptions (
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -952,6 +953,62 @@ class TestLoaderHardening:
         before = (tmp_path / "exp.state.json").read_bytes()
         invoke_fails(run_look(tmp_path, LOOK_2), 1, "exp.state.json", "running_max_e_value")
         assert (tmp_path / "exp.state.json").read_bytes() == before
+
+    def _edited(self, tmp_path: Path, edit: Callable[[list[dict]], object]) -> Result:
+        ok(run_look(tmp_path, LOOK_2))
+        ok(run_look(tmp_path, LOOK_3))
+        state = read_state(tmp_path)
+        edit(state["looks"])
+        path = tmp_path / "exp.state.json"
+        path.write_text(json.dumps(state), encoding="utf-8")
+        before = path.read_bytes()
+        result = run_look(tmp_path, {"control": (40000, 1600), "B": (40000, 1690)})
+        assert path.read_bytes() == before
+        return result
+
+    @pytest.mark.parametrize(
+        ("look", "field", "value"),
+        [
+            (0, "e_value", 500.0),
+            (1, "e_value", 0.1),
+            (0, "sequential_tau", 0.01),
+        ],
+    )
+    def test_an_e_value_that_the_counts_and_tau_do_not_give_is_rejected(
+        self, tmp_path, look, field, value
+    ):
+        def edit(looks: list[dict]) -> None:
+            comp = looks[look]["comparisons"]["B"]
+            comp[field] = value
+            comp["running_max_e_value"] = max(comp["running_max_e_value"], comp["e_value"])
+
+        result = self._edited(tmp_path, edit)
+        invoke_fails(result, 1, "exp.state.json", f"looks[{look}].comparisons.B.e_value")
+
+    @pytest.mark.parametrize("counts", [{"visitors": 20000, "conversions": 30000}, {"visitors": 1}])
+    def test_counts_that_no_test_accepts_are_rejected(self, tmp_path, counts):
+        result = self._edited(tmp_path, lambda looks: looks[0]["arms"].update(B=counts))
+        invoke_fails(result, 1, "looks[0].comparisons.B.e_value")
+
+    def test_forced_must_agree_with_mismatches(self, tmp_path):
+        result = self._edited(tmp_path, lambda looks: looks[0].update(forced=True))
+        invoke_fails(result, 1, "looks[0].forced", "mismatches")
+
+    def test_a_running_max_below_an_earlier_e_value_is_rejected(self, tmp_path):
+        state = tmp_path / "rev.state.json"
+
+        def look(n: int, revenue: float) -> Result:
+            arms = {"control": (n, 2.0 * n, 8.0 * n), "B": (n, revenue, 8.0 * n)}
+            data = arpu_input(tmp_path / "rev.json", arms)
+            return run_cli("analyze", data, "--no-config", "--state", state)
+
+        ok(look(1000, 2100.0))
+        ok(look(2000, 4100.0))
+        data = json.loads(state.read_text(encoding="utf-8"))
+        first = data["looks"][0]["comparisons"]["B"]
+        first["e_value"] = first["running_max_e_value"] = 500.0
+        state.write_text(json.dumps(data), encoding="utf-8")
+        invoke_fails(look(3000, 6100.0), 1, "looks[1].comparisons.B.running_max_e_value")
 
 
 def with_covariate(arms: dict[str, tuple[int, int]]) -> list[dict]:
