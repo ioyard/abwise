@@ -33,7 +33,7 @@ from .frequentist import (
     interval_alpha,
     student_t_ppf,
 )
-from .group_sequential import at_look_that_spent_alpha, first_crossing, look_that_spent_alpha
+from .group_sequential import at_look_that_spent_alpha, deciding_crossing, look_that_spent_alpha
 from .models import (
     DEFAULT_MAX_EXPECTED_LOSS,
     DEFAULT_MAX_RELATIVE_EXPECTED_LOSS,
@@ -1971,14 +1971,18 @@ def _recommend(
     p_kind = _frequentist_evidence_kind(inp.method)
     crossings = {}
     if gs is not None:
-        crossings = {c.treatment: x for c in eligible if (x := first_crossing(gs, c)) is not None}
+        decided = {
+            c.treatment: deciding_crossing(gs, c, lower_is_better=inp.lower_is_better)
+            for c in eligible
+        }
+        crossings = {name: crossing for name, crossing in decided.items() if crossing is not None}
         eligible = [
             at_look_that_spent_alpha(gs, c, inp.rope, lower_is_better=inp.lower_is_better)[0]
             for c in eligible
         ]
 
     def decided_gain(c: ComparisonResult) -> float:
-        """The sign of the verdict: the z that crossed first, which later looks do not undo."""
+        """The verdict's direction: the z of the crossing that decided it, else this look's lift."""
         crossing = crossings.get(c.treatment)
         if crossing is None:
             return gain(c)
@@ -2090,7 +2094,7 @@ def _recommend(
             + (
                 ""
                 if gs is None
-                else " Guardrails were not tested: group-sequential covers the primary metric only."
+                else " Statistical guardrails were not tested: group-sequential covers the primary metric only."
             )
         )
         rec = Recommendation(
@@ -2201,12 +2205,24 @@ def _recommend(
             )
         if stat_winners:
             names = ", ".join(c.treatment for c in stat_winners)
-            against_rope = (
-                f"but there is no interval to compare with {_rope_label()}"
-                if gs is not None and all(c.rope_status == "undefined" for c in stat_winners)
-                else f"but the estimated lift did not clear the {side.bound} bound of "
-                f"{_rope_label()} while the confidence interval still extends {side.beyond} it"
-            )
+            reaching = [c for c in not_losing if c.rope_status in {"inconclusive", side.cleared}]
+            unread = [c.treatment for c in not_losing if c.rope_status == "undefined"]
+            if all(c in reaching for c in stat_winners):
+                against_rope = (
+                    f"but the estimated lift did not clear the {side.bound} bound of "
+                    f"{_rope_label()} while the confidence interval still extends {side.beyond} it"
+                )
+            elif reaching:
+                against_rope = (
+                    f"but the confidence interval still extends {side.beyond} the {side.bound} "
+                    f"bound of {_rope_label()} only for "
+                    f"{', '.join(c.treatment for c in reaching)}"
+                )
+            else:
+                against_rope = (
+                    f"but there is no interval to compare with {_rope_label()} for "
+                    f"{', '.join(unread)}"
+                )
             return Recommendation(
                 action="do_not_ship" if over else "continue_collecting_data",
                 rationale=(
@@ -2246,15 +2262,18 @@ def _recommend(
             else "No treatment crossed a group-sequential boundary as an improvement "
             f"(min adjusted p={best_p:.6g} > alpha={inp.alpha:g})."
         )
-        uncrossed = {t: look for t, look in spent.items() if t not in crossings}
-        if uncrossed:
-            listed = ", ".join(f"{t} (look {look})" for t, look in uncrossed.items())
+        uncrossed = [c.treatment for c in not_losing if c.treatment not in crossings]
+        if reversed_ and uncrossed:
+            why += f" No boundary was crossed by {', '.join(uncrossed)}."
+        listed = ", ".join(f"{t} (look {look})" for t, look in spent.items() if t in uncrossed)
+        if listed:
             why += (
                 f" All alpha was spent before the planned maximum for {listed}, so no later look "
                 "can reject there."
             )
-        if over and not reversed_:
-            why += f" Report this as inconclusive, not as no effect.{could_not_tell}"
+        if over and uncrossed:
+            what = ", ".join(uncrossed) if len(comparisons) > 1 else "this"
+            why += f" Report {what} as inconclusive, not as no effect.{could_not_tell}"
         return Recommendation(
             action="do_not_ship" if over else "continue_collecting_data",
             rationale=why + excluded_note,

@@ -379,16 +379,18 @@ def test_significantly_worse_flags_name_the_methods_that_raise_them(tmp_path: Pa
             ),
             encoding="utf-8",
         )
-        for method in ("fixed", "sequential", "bayesian"):
+        for method in ("fixed", "sequential", "group-sequential", "bayesian"):
+            state = ["--state", str(tmp_path / f"{a_conversions}.gs"), "--max-n-total", "120000"]
             run = CliRunner().invoke(
                 cli,
-                ["analyze", str(payload), "--method", method, "--recommend", "--no-config"],
+                ["analyze", str(payload), "--method", method, "--recommend", "--no-config"]
+                + (state if method == "group-sequential" else []),
                 catch_exceptions=False,
             )
             assert run.exit_code == 0, run.output
             for flag in set(json.loads(run.stdout)["risk_flags"]) & raised.keys():
                 raised[flag].add(method)
-    assert raised == dict.fromkeys(raised, {"fixed", "sequential"})
+    assert raised == dict.fromkeys(raised, {"fixed", "sequential", "group-sequential"})
 
 
 def _exit_codes_listed(path: Path) -> set[int]:

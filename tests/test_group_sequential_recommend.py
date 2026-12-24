@@ -53,7 +53,7 @@ def test_a_crossing_ships_and_says_guardrails_were_not_tested(tmp_path: Path) ->
         "value": outputs[1]["comparisons"][0]["p_value"],
     }
     for rec in (crossed, carried):
-        assert "Guardrails were not tested" in rec["rationale"]
+        assert "Statistical guardrails were not tested" in rec["rationale"]
         assert "every guardrail passes in a --method sequential run" in rec["next_best_action"]
         assert "at look 2" in rec["rationale"]
 
@@ -99,6 +99,65 @@ def test_the_first_crossing_sets_the_direction(
     outputs = recommend(tmp_path, looks, max_n_total)
     assert outputs[1]["comparisons"][0]["significant"] is True
     assert actions(outputs) == expected
+
+
+# Look 1 crosses as a gain. Look 2 crosses as a loss, and look 3's estimate is flat again.
+GAIN_THEN_LOSS: list[Arms] = [
+    {"control": (5000, 500), "B": (5000, 700)},
+    {"control": (20000, 2400), "B": (20000, 1900)},
+    {"control": (25000, 2900), "B": (25000, 2895)},
+]
+
+
+@pytest.mark.parametrize("direction", ["increase", "decrease"])
+def test_a_loss_proven_after_a_gain_is_rolled_back(tmp_path: Path, direction: str) -> None:
+    looks = GAIN_THEN_LOSS
+    if direction == "decrease":
+        looks = [{arm: (n, n - x) for arm, (n, x) in look.items()} for look in looks]
+    outputs = recommend(tmp_path, looks, 60_000, "--primary-direction", direction)
+    assert actions(outputs) == ["ship_B", "stop_and_rollback", "stop_and_rollback"]
+    assert "at look 2" in outputs[2]["recommendation"]["rationale"]
+    report = run_look(
+        tmp_path, tmp_path / "3.json", "--recommend", "--primary-direction", direction, "--text"
+    ).output
+    assert "Stop and roll back — `B`" in report
+    assert "at look 2 for `B`" in report
+
+
+def test_a_loss_proven_when_alpha_runs_out_stands_at_later_looks(tmp_path: Path) -> None:
+    looks: list[Arms] = [
+        {"control": (9000, 900), "t": (1000, 200)},
+        {"control": (24000, 2400), "t": (16000, 1300)},
+        {"control": (34000, 3400), "t": (26000, 2400)},
+    ]
+    outputs = recommend(tmp_path, looks, 100_000)
+    assert outputs[2]["comparisons"][0]["ci_low"] is None
+    assert actions(outputs) == ["ship_t", "stop_and_rollback", "stop_and_rollback"]
+
+
+@pytest.mark.parametrize(
+    ("d", "expected"), [((20000, 2410), KEEP_GOING), ((20000, 1900), "stop_and_rollback")]
+)
+def test_a_reversed_arm_is_rolled_back_only_with_the_others(
+    tmp_path: Path, d: tuple[int, int], expected: str
+) -> None:
+    looks: list[Arms] = [
+        {"control": (5000, 500), "B": (5000, 750), "D": (5000, 505)},
+        {"control": (20000, 2400), "B": (20000, 1900), "D": d},
+    ]
+    outputs = recommend(tmp_path, looks, 90_000)
+    assert actions(outputs) == ["ship_B", expected]
+
+
+def test_the_final_look_reports_each_arm(tmp_path: Path) -> None:
+    looks: list[Arms] = [
+        {"control": (5000, 500), "B": (5000, 750), "D": (5000, 505)},
+        {"control": (20000, 2400), "B": (20000, 2390), "D": (20000, 2410)},
+    ]
+    last = recommend(tmp_path, looks, 60_000)[1]["recommendation"]
+    assert last["action"] == KEEP_CONTROL
+    assert "B crossed a boundary as an improvement" in last["rationale"]
+    assert "Report D as inconclusive, not as no effect." in last["rationale"]
 
 
 def test_alpha_spent_early_ends_the_test_unless_the_split_was_planned(tmp_path: Path) -> None:
@@ -294,6 +353,74 @@ def test_the_report_headline_agrees(
         report = run_look(tmp_path, data, *plan, *rope, "--recommend", "--text").output
     assert f"- **Decision**: {decision}" in report
     assert "abwise duration" not in report
+
+
+@pytest.mark.parametrize("srm_failed", [False, True])
+def test_the_report_reads_a_held_crossing_after_alpha_is_spent(
+    tmp_path: Path, srm_failed: bool
+) -> None:
+    looks: list[Arms] = [
+        {"control": (9000, 900), "t": (1000, 103)},
+        {"control": (24000, 2400), "t": (16000, 1800)},
+        {"control": (34000, 3400), "t": (26000, 2900)},
+    ]
+    if srm_failed:  # look 1 crosses, and look 2 spends the last of alpha without counting
+        looks[0]["t"] = (1000, 400)
+    for number, arms in enumerate(looks, 1):
+        split = [1, 1] if srm_failed and number == 2 else [n for n, _ in arms.values()]
+        data = write_arms(tmp_path / f"{number}.json", arms, expected_split=split)
+        args = ("--max-n-total", "100000", "--rope", "0.02", "--recommend", "--text")
+        report = run_look(tmp_path, data, *args).output
+    why = (
+        "no interval is left to compare with the ROPE"
+        if srm_failed
+        else "its lift did not clear the upper bound of the ROPE"
+    )
+    assert f"Do not ship — `t` is significantly better than `control`, but {why}." in report
+
+
+@pytest.mark.parametrize(
+    ("looks", "rope", "decision"),
+    [
+        (
+            [
+                {"control": (4000, 400), "t": (4000, 800)},
+                {"control": (8000, 1000), "t": (8000, 990)},
+            ],
+            (),
+            "`t` crossed a boundary earlier, but is no better than `control` at this look.",
+        ),
+        (
+            [{"control": (8000, 800), "t": (8000, 1000)}],
+            ("--rope", "0.03"),
+            "a lift above +3 pp is not ruled out yet.",
+        ),
+    ],
+)
+def test_a_report_that_keeps_running_does_not_say_the_test_can_stop(
+    tmp_path: Path, looks: list[Arms], rope: tuple[str, ...], decision: str
+) -> None:
+    for number, arms in enumerate(looks, 1):
+        data = write_arms(tmp_path / f"{number}.json", arms)
+        args = ("--max-n-total", "20000", *rope, "--recommend", "--text")
+        report = run_look(tmp_path, data, *args).output
+    assert f"- **Decision**: Keep running — {decision}" in report
+    assert "crossed the" in report
+    assert "the test can stop" not in report
+
+
+def test_the_rope_rationale_names_the_arm_that_is_still_open(tmp_path: Path) -> None:
+    # B beat the control by less than 3 pp for certain. C may still be above it.
+    arms: Arms = {"control": (40000, 4000), "B": (40000, 4500), "C": (2000, 220)}
+    [out] = recommend(tmp_path, [arms], 160_000, "--rope", "0.03")
+    b, c = out["comparisons"]
+    assert (b["significant"], b["rope_status"]) == (True, "equivalent")
+    assert (c["significant"], c["rope_status"]) == (False, "inconclusive")
+    assert out["recommendation"]["action"] == KEEP_GOING
+    assert (
+        "still extends above the upper bound of ROPE [-0.03, 0.03] only for C."
+        in (out["recommendation"]["rationale"])
+    )
 
 
 def test_a_recommendation_in_the_project_config_applies(tmp_path: Path) -> None:

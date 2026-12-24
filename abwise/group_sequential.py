@@ -583,15 +583,28 @@ class Crossing(NamedTuple):
     critical_value: float
 
 
-def first_crossing(gs: dict[str, Any], comp: ComparisonResult) -> Crossing | None:
-    """The look that decided ``comp``, from this look's ``analysis_settings.group_sequential``."""
-    look = gs["first_crossing_look"][comp.treatment] if comp.significant else None
-    if look is None:
+def deciding_crossing(
+    gs: dict[str, Any], comp: ComparisonResult, *, lower_is_better: bool
+) -> Crossing | None:
+    """The first crossing as a loss, else the first crossing, among the looks that count.
+
+    A look crosses as a loss exactly when its repeated interval lies wholly on the harmful side.
+    ``gs`` is this look's ``analysis_settings.group_sequential``.
+    """
+    first = gs["first_crossing_look"][comp.treatment] if comp.significant else None
+    if first is None:
         return None
-    if look == gs["look_number"]:
-        return Crossing(look, comp.test_statistic or 0.0, gs["critical_values"][comp.treatment])
-    row = gs["previous_looks"][look - 1]["comparisons"][comp.treatment]
-    return Crossing(look, row["z"], row["critical_value"])
+    looks = [
+        Crossing(look["look_number"], row["z"], row["critical_value"])
+        for look in gs["previous_looks"][first - 1 :]
+        if look["look_number"] not in gs["srm_failed_looks"]
+        for row in [look["comparisons"][comp.treatment]]
+    ]
+    critical = gs["critical_values"][comp.treatment]
+    looks.append(Crossing(gs["look_number"], comp.test_statistic or 0.0, critical))
+    crossed = [x for x in looks if x.critical_value is not None and abs(x.z) >= x.critical_value]
+    losses = (x for x in crossed if (x.z > 0) == lower_is_better)
+    return next(losses, crossed[0])
 
 
 def look_that_spent_alpha(gs: dict[str, Any], treatment: str) -> int | None:
