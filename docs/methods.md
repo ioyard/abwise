@@ -45,7 +45,7 @@ Assign each unit a fixed outcome window and include it only after that window cl
 
 Never pool phases across a mid-test change in arm split (Kohavi, Tang & Xu 2020, chapters 3 and 15). Because most control units come from before the split change and most treatment units from after it, any time trend appears as treatment lift under every method, including `sequential`. Passing the blended split as `--expected-split` silences SRM without removing the bias.
 
-Ramp the share of total traffic entering the experiment while keeping the split between arms fixed. If the split must change, start a fresh `--state` file at the final split using only units first exposed after the change. To analyze a finished ramp test, run one `fixed` analysis stratified by phase, with each phase's own expected split (`strata[].expected_split`, or an `expected_share` column), and read `stratified.overall`. The pooled estimates are then null, and `--recommend` decides on `stratified.overall`.
+Ramp the share of total traffic entering the experiment while keeping the split between arms fixed. If the split must change, start a fresh `--state` file at the final split using only units first exposed after the change. To analyze a finished ramp test, run one `fixed` analysis stratified by phase, with each phase's own expected split (`strata[].expected_split`, or an `expected_share` column whose values add up to 1 or 100 in each phase), and read `stratified.overall`. The pooled estimates are then null, and `--recommend` decides on `stratified.overall`.
 
 ### The estimate at an early stop
 

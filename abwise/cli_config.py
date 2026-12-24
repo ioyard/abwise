@@ -529,6 +529,8 @@ def _merge_json_payload(
 ) -> dict[str, Any]:
     if not isinstance(input_payload, dict):
         raise ValueError("JSON input must be an object with a 'variants' or 'strata' list.")
+    from .connectors import UsageOptionError
+
     input_variants = input_payload.get("variants")
     input_strata = input_payload.get("strata")
     input_has_shares = (
@@ -562,6 +564,13 @@ def _merge_json_payload(
 
     payload = _deep_merge(effective_config, _deep_merge(input_payload, defaults))
     if defaults.get("expected_split") is not None:
+        if isinstance(input_strata, list) and any(
+            isinstance(st, dict) and st.get("expected_split") is not None for st in input_strata
+        ):
+            raise UsageOptionError(
+                "--expected-split cannot be combined with strata[].expected_split, which gives "
+                "each stratum its own split. Pass only one of them."
+            )
         if isinstance(payload.get("variants"), list):
             payload["variants"] = [
                 {k: v for k, v in row.items() if k != "expected_share"}
@@ -572,7 +581,7 @@ def _merge_json_payload(
         if isinstance(payload.get("strata"), list):
             payload["strata"] = [
                 {
-                    **{k: v for k, v in st.items() if k != "expected_split"},
+                    **st,
                     "variants": [
                         {k: v for k, v in row.items() if k != "expected_share"}
                         if isinstance(row, dict)

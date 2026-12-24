@@ -462,12 +462,62 @@ def test_the_input_s_splits_win_over_the_config_split(tmp_path, source: str) -> 
     assert json.loads(result.stdout)["risk_flags"] == []
 
 
-def test_expected_split_flag_overrides_json_strata(tmp_path) -> None:
+def test_expected_split_flag_cannot_replace_json_strata_splits(tmp_path) -> None:
     path = tmp_path / "ramp.json"
     path.write_text(json.dumps(_payload()))
     result = run_cli("analyze", path, "--method", "fixed", "--no-config", "--expected-split", "1,1")
-    assert result.exit_code == 0, result.output
-    assert "stratum_srm_detected" in json.loads(result.stdout)["risk_flags"]
+    invoke_fails(result, 2, "--expected-split cannot be combined with strata[].expected_split")
+
+
+def _share_csv(tmp_path, shares: list[float]) -> tuple[object, ...]:
+    """The analyze arguments for two phases that both hold ``shares``, one arm each."""
+    path = tmp_path / "shares.csv"
+    rows = [f"{p},arm{i},1000,100,{s}\n" for p in ("p1", "p2") for i, s in enumerate(shares)]
+    path.write_text("phase,arm,users,orders,share\n" + "".join(rows))
+    return "analyze", path, "--method", "fixed", "--no-config", "--columns", COLUMNS
+
+
+@pytest.mark.parametrize(
+    "shares",
+    [
+        [0.9, 0.1],
+        [90, 10],
+        [99.5, 0.5],
+        [0.33] * 3,
+        [0.333] * 3,
+        [33.3] * 3,
+        [33] * 3,
+        [0.17] * 6,
+        [0.14] * 7,
+    ],
+)
+def test_expected_shares_may_be_rounded(tmp_path, shares: list[float]) -> None:
+    invoke_ok(*_share_csv(tmp_path, shares))
+
+
+@pytest.mark.parametrize(
+    ("shares", "total"),
+    [
+        ([0.1, 0.1], "0.2"),
+        ([0.9, 0.9], "1.8"),
+        ([10, 10], "20"),
+        ([0.52, 0.52], "1.04"),
+        ([1, 1], "2"),
+        ([0.8, 0.1, 0.05], "0.95"),
+        ([0.9, 10], "10.9"),
+    ],
+)
+def test_expected_shares_must_add_up(tmp_path, shares: list[float], total: str) -> None:
+    result = run_cli(*_share_csv(tmp_path, shares))
+    message = f"Stratum 'p1': the expected_share= column 'share' adds up to {total}, not 1 or 100."
+    invoke_fails(result, 1, message, "not the treatment share on every row")
+
+
+def test_a_missing_arm_is_not_reported_as_a_bad_share_sum(tmp_path) -> None:
+    path = tmp_path / "ramp.csv"
+    path.write_text(CSV.replace("p2,treatment,50000,2650,0.5\n", ""))
+    result = run_cli("analyze", path, "--method", "fixed", "--no-config", "--columns", COLUMNS)
+    invoke_fails(result, 1, "Stratum 'p2' is missing variant(s): treatment")
 
 
 AGGREGATED = "variant=arm,visitors=users,conversions=orders,expected_share=share"
