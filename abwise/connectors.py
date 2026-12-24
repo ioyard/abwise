@@ -2658,6 +2658,21 @@ def read_headers(path: str, text: str | None = None, sheet: str | None = None) -
     return ["" if name is None else str(name).strip() for name in header]
 
 
+def _outcome_for_metric(
+    failed: dict[str, str], headers: Sequence[str], metric: str | None
+) -> str | None:
+    """The outcome column the caller meant, or None when the metric does not settle it."""
+    metric = metric or ("arpu" if "revenue_sum" in failed else "conversion_rate")
+    role = "conversions" if metric == "conversion_rate" else "revenue_sum"
+    mapped = failed.get("outcome", failed.get(role))
+    if mapped in headers:
+        return mapped
+    if {"conversions", "revenue_sum"} & set(failed) - {role}:
+        return None
+    candidates = [header for header in headers if _suggested_role(header) == "outcome"]
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> str:
     """The row-level mapping to use instead of the failed ``defaults['columns']``, if one is clear.
 
@@ -2673,9 +2688,12 @@ def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> 
     if not isinstance(raw, dict):
         return ""
     failed = {str(role).strip(): str(header).strip() for role, header in raw.items()}
-    chosen = {"outcome": failed.get("conversions") or failed.get("revenue_sum")}
-    chosen |= {role: failed[role] for role in ("variant", "unit", "outcome") if role in failed}
+    chosen = {role: failed[role] for role in ("variant", "unit") if role in failed}
     mapping = suggested | {role: header for role, header in chosen.items() if header in headers}
+    outcome = _outcome_for_metric(failed, headers, defaults.get("primary_metric"))
+    if outcome is None:
+        return ""
+    mapping["outcome"] = outcome
     for role in ("stratum", "covariate", "is_control"):
         if role in failed and (role, failed[role]) != ("is_control", mapping["variant"]):
             mapping[role] = failed[role]

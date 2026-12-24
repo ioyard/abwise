@@ -85,11 +85,24 @@ def test_failed_aggregated_mapping_of_a_row_export_suggests_one_that_runs(mappin
 
 
 @pytest.mark.parametrize(
+    ("metric", "outcome"),
+    [((), "revenue"), (("arpu",), "revenue"), (("conversion_rate",), "purchased")],
+)
+def test_suggested_outcome_matches_the_requested_metric(metric, outcome):
+    mapping = f"{AS_VISITORS},revenue_sum=revenue,revenue_sum_squares=device"
+    args = ["--columns", mapping, *(f"--primary-metric={m}" for m in metric)]
+    failed = run_cli("analyze", "-", "--method", "fixed", *args, stdin=ROW_EXPORT)
+    want = f"unit=user_id,variant=variant,outcome={outcome}"
+    assert suggested_columns(failed.output) == want
+
+
+@pytest.mark.parametrize(
     ("id_header", "args"),
     [
         ("exposures", [AS_VISITORS.replace("user_id", "exposures")]),
         ("user_id", [f"{ROW_MAPPING},stratum=device,covariate=revenue"]),
         ("user_id", ["variant=variant,outcome=purchased", "--stratum-column", "country"]),
+        ("user_id", [AS_VISITORS, "--primary-metric", "arpu"]),
     ],
 )
 def test_failed_mapping_without_a_better_one_gets_no_suggestion(id_header, args):
