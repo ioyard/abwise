@@ -6,6 +6,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 <!-- towncrier release notes start -->
 
+## [1.6.0] - 2026-12-24
+
+This release covers three things:
+
+- **Output that says what is missing:** `unmapped_columns` and `not_checked` list what was not read or checked, and `next_steps` says what to do about each flag that blocks a recommendation.
+- **Staggered rollouts and a named control:** `did --comparison-group` estimates rollouts that launch at different times, and `analyze --control` names the control arm.
+- **More of a test in one run:** a test that changed its traffic split can be analyzed with a split per stratum, `--planned-split` keeps alpha for the final look of a `group-sequential` test whose split will change, `group-sequential` returns a recommendation at each look, and `--metrics` reads guardrails and secondary metrics from extra columns.
+
+Before you upgrade:
+
+- **Name the control if you use `--recommend`:** CSV, XLSX or stdin input with no `is_control` and no arm named `control`, such as arms `blue` and `green`, now gets `investigate_data_quality` in place of any recommendation, including `continue_collecting_data` and `do_not_ship`. To fix it, pass `--control blue`, or set `control` in `[tool.abwise]`. Estimates do not change. `control_inferred` existed in 1.5 but did not block a recommendation; `docs/stability.md` now says that a minor release can make an existing flag do so when the changelog says so.
+- **`group-sequential` can now recommend:** with recommendations turned on in `[tool.abwise.decision_policy]` or the JSON `decision_policy`, a run that exited `1` now exits `0` with a recommendation, for the primary metric only. `--recommend` exited `2` and now works. Pass `--no-recommend` to run without one.
+- **Newly rejected inputs (exit `1`):**
+  - `--state` files for `sequential` and `group-sequential` that contradict themselves, for example `"forced": true` with no `mismatches` after a hand edit. Restore the file from a backup. Files that abwise wrote and nobody edited continue as before.
+  - a four-column revenue table read by position whose third or fourth header is `expected_share`. 1.5 read that column as a revenue total. Map the columns with `--columns`.
+- **Regenerate saved schemas:** schemas saved from 1.5 reject the output of 1.6 for `analyze`, `did` and `--validate-only` on both, because it has new fields such as `next_steps` and `cohorts`. Refresh saved copies with `abwise schema`.
+- **Check any code that matches on `next_best_action`:** when a flag blocks the recommendation, it now says "Do what next_steps says before acting on any lift." in place of advice such as "Audit randomization, traffic filters, and event logging before shipping." Read `risk_flags` and `next_steps` instead.
+- **Upgrade every machine that shares a `--state` file before you use `--planned-split`:** 1.5 cannot read a file that has a planned split.
+
+### Added
+
+- `analyze --method group-sequential` now accepts `--recommend` (or an enabled `decision_policy`) and returns a recommendation at each look: ship, roll back, keep collecting, or do not ship. Before, it exited with an error. A ship covers the primary metric only, so check guardrails in a separate `sequential` run before rolling out. ([#299](https://github.com/ioyard/abwise/issues/299))
+- `analyze --control NAME`, or `control` in `[tool.abwise]`, names the control arm when the input has no `is_control`. It works for JSON, CSV, XLSX and stdin. It exits `1` when no variant has that name, and `2` when the input's `is_control` disagrees. ([#475](https://github.com/ioyard/abwise/issues/475))
+- `abwise analyze --metrics FILE` and `[tool.abwise]` now read guardrails and secondary metrics from extra columns of a row-level CSV or XLSX. Give an entry a `column` (or `numerator_column` and `denominator_column`) in place of `variants`, and map the primary metric with `--columns`. Regenerate saved output schemas. ([#486](https://github.com/ioyard/abwise/issues/486))
+- A test that changed its traffic split, such as a ramp, can now be analyzed over all its phases. Set `strata[].expected_split`, or map `expected_share=` (adding up to 1 or 100) in `--columns` for an aggregated table. When splits differ, `comparisons` holds nulls with a `null_reason`, `--recommend` decides on `stratified.overall`, and guardrails and secondary metrics are rejected. ([#487](https://github.com/ioyard/abwise/issues/487))
+- `analyze --method group-sequential` accepts `--planned-split control=0.5,treatment=0.5` at the first look. Pass it when the traffic split will change during the test, so that alpha is kept for the planned final look. It protects alpha only: if the baseline also drifts, lifts pooled over a changed split stay biased, and `--recommend` can ship an arm with no effect. Results without the flag do not change. 1.5 cannot read a state file that has a planned split. ([#558](https://github.com/ioyard/abwise/issues/558))
+- `abwise did --comparison-group never-treated|not-yet-treated` analyzes staggered rollouts, which were rejected before. It gives an estimate per launch cohort (`cohorts`) and one combined effect. You must choose the group, because the estimate assumes that units would have moved in parallel with it. Cohorts of one unit are rejected. Every `did` output gains `comparison_group`, and `cohorts` without `--validate-only`, so regenerate saved `did` schemas. ([#635](https://github.com/ioyard/abwise/issues/635))
+- `abwise analyze` (also `--validate-only`) now returns `next_steps`, which says what to do about each raised flag that blocks a recommendation, with or without `--recommend`. For such a flag, `next_best_action` now points to it and the report prints its text. Verdicts do not change. Regenerate saved output schemas. ([#691](https://github.com/ioyard/abwise/issues/691))
+- `abwise analyze` (also `--validate-only` and the report) now lists file headers it did not read in `unmapped_columns`, with the total in `unmapped_column_count`, and the data-quality flags it could not check in `not_checked`. An empty `risk_flags` does not cover either. Verdicts do not change. Regenerate saved output schemas. ([#855](https://github.com/ioyard/abwise/issues/855))
+
+### Changed
+
+- `--recommend` now returns `investigate_data_quality` whenever the control was guessed from the first arm (`control_inferred`). This replaces any recommendation, also `continue_collecting_data` and `do_not_ship`, because the comparison could be the wrong way round. Pass `--control NAME` to get a decision. Estimates do not change. ([#475](https://github.com/ioyard/abwise/issues/475))
+
+### Fixed
+
+- When `primary_direction` in `[tool.abwise]` differs from the one in a `--state` file, the error no longer suggests `--no-config`, which could ship a worse arm. If you followed that advice, check the test's direction. With `--recommend`, the `fixed` report's decision no longer says that no treatment reached significance when one is significantly worse than the control. ([#299](https://github.com/ioyard/abwise/issues/299))
+- `analyze --state` now exits `1` and names the field when a state file has an e-value that does not follow from the arms' counts (conversion rates without CUPED), a running maximum below an earlier e-value, a repeated p-value that disagrees with the boundary, or a `forced` flag that disagrees with `mismatches`. Before, such an edit could change the verdict. Other edits can still go unnoticed. If you see the error, restore the file from a backup. ([#584](https://github.com/ioyard/abwise/issues/584))
+- When a `--columns` mapping fails on a row-level export, the error can suggest a row-level mapping to paste, when it recognizes the headers. Mapping `is_control=` to the variant column now explains how the control is chosen. ([#857](https://github.com/ioyard/abwise/issues/857))
+
+### Documentation
+
+- The agent skill now checks for a planned allocation ramp when SRM fails, and analyzes users first exposed after the change instead of rejecting the experiment. ([#858](https://github.com/ioyard/abwise/issues/858))
+- Moved the input, SQL, and duration guides to [ioyard/docs](https://github.com/ioyard/docs), trimmed `docs/methods.md` and `skills/abwise/` (dropping `flag-combinations.md` and `inputs.md`), updated the repeated-rows error URL to `ioyard/docs`, and added `--metric` help text to `abwise power --help`.
+
+
 ## [1.5.0] - 2026-12-23
 
 This release covers three things:
