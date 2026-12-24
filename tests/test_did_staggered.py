@@ -290,6 +290,15 @@ def test_treatment_that_stops_is_rejected():
         analyze_panel(panel, comparison_group=NEVER)
 
 
+def test_a_staggered_rollback_is_told_at_once_that_it_is_not_supported():
+    panel = _noisy(LAUNCHES)
+    panel.treated[:] = ~panel.treated
+    with pytest.raises(
+        ValueError, match="different dates are not supported.*one switch-off cohort"
+    ):
+        analyze_panel(panel, comparison_group=NOT_YET)
+
+
 def _csv(panel: Panel) -> str:
     rows = [
         f"{unit},{period},{panel.outcome[i, t]},{int(panel.treated[i, t])}"
