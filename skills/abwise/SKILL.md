@@ -16,7 +16,7 @@ Verify randomization health before reading any lift estimate.
 - Pre-period A/A check: run `abwise analyze <pre-period file> --method <method> --aa` only on pre-launch or true A/A data. Never run `--aa` on experiment results, where a real lift fails it.
 - Full analysis: inspect `srm.passed` and top-level `risk_flags` first.
 - `risk_flags: []` covers only the mapped columns. Before recommending ship, read `unmapped_columns` and `not_checked`, and compare outcome rates by day and by segment.
-- **Hard gate:** if `srm.passed` is `false`, or `risk_flags` contains any gating flag (`srm_detected`, `stratum_srm_detected`, `covariate_imbalance`, `covariate_leakage_suspected`, `duplicate_units`, `cross_arm_units`, `blank_outcome_imbalance`, `state_mismatch`), stop lift interpretation and investigate data quality first.
+- **Hard gate:** if `srm.passed` is `false`, or `risk_flags` contains any gating flag (`srm_detected`, `stratum_srm_detected`, `covariate_imbalance`, `covariate_leakage_suspected`, `duplicate_units`, `cross_arm_units`, `blank_outcome_imbalance`, `attribute_imbalance`, `state_mismatch`), stop lift interpretation and investigate data quality first.
 - On a failed SRM check, first compute treatment share by exposure day. A clean step between two steady shares suggests an allocation ramp, but an unexplained step may be a bucketing bug, so ask for confirmation that it was planned. Once confirmed, analyze only users first exposed after the change, against the post-ramp split. The allocation change defines this window, not outcomes, so it is not post-hoc. If it still fails SRM, stop as above. Never pass a blended `--expected-split` to silence the flag.
 - For any other SRM failure, size and localise the shortfall before reporting ([`references/srm-and-data-quality.md`](references/srm-and-data-quality.md)). Never reweight counts to make SRM pass.
 
@@ -45,6 +45,7 @@ For sizing (`abwise duration`) or power and MDE (`abwise power`), match `--metho
   abwise analyze export.csv --method sequential \
     --columns variant=variant_name,visitors=exposed_users,conversions=converters,is_control=is_control
   ```
+- On row-level exports, also map one `balance=` column to check that the arms hold the same kinds of users. Pick it before reading the lift, from `unmapped_columns` or by asking the data owner, with one test: would each user have had the same value in the other arm? Device, country, or plan at first exposure pass. `used_search` or sessions during the test fail, because the treatment can move them and a real win would then be blocked. If `attribute_imbalance` fires, never drop the column just to clear the flag.
 - Never fabricate missing sufficient statistics (`revenue_sum_squares`, ratio sums, or aggregated CUPED moments). Ask for row-level data or a warehouse re-query instead.
 - Never sum per-day rows into one row per variant. Returning users would be counted twice. Query cumulative distinct users per variant instead.
 - Never pass session, visit, or impression counts as `conversion_rate` `visitors` when users were randomized. Correlated sessions inflate false positives well above `alpha`. Aggregate to one row per user and analyze as `ratio`.

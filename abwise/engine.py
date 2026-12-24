@@ -367,6 +367,8 @@ def _checks_without_input(
         flags.append("stratum_srm_detected")
     if cuped_diag is None:
         flags.append("covariate_imbalance")
+    if (interpretation.get("balance_check") or {}).get("p_value") is None:
+        flags.append("attribute_imbalance")
     if (
         interpretation.get("source_type") != "row_level"
         and interpretation.get("blank_outcome_check") is None

@@ -167,6 +167,11 @@ def check_distinct_strata(names: Sequence[str]) -> None:
     _check_distinct_names(names, kind="Stratum", unit="stratum")
 
 
+def check_distinct_balance_levels(names: Sequence[str]) -> None:
+    """Reject ``balance=`` values that differ only by case, Unicode form, or Cf characters."""
+    _check_distinct_names(names, kind="Balance value", unit="value")
+
+
 def strip_name_keys(mapping: Mapping[Any, Any]) -> dict[str, Any]:
     """A mapping keyed by variant name, with each key read as ``variant_name`` reads it."""
     names = [variant_name(key) for key in mapping]

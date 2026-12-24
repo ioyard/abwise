@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .balance import BALANCE_AUDIT, widest_gap
 from .bayesian import (
     _draw_bayesian_samples,
     _subset_multi_arm_expected_loss,
@@ -51,6 +52,7 @@ from .models import (
     VariantInput,
 )
 from .parsing import (
+    _attribute_imbalance,
     _blank_outcome_imbalance,
     _has_cuped,
     _resolve_submetric_variants,
@@ -190,6 +192,7 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
     unit_flags = _unit_risk_flags(inp.input_interpretation)
     unit_checks_passed: bool | None = (not unit_flags) if isinstance(unit_checks, dict) else None
     blank_imbalance = _blank_outcome_imbalance(inp.input_interpretation)
+    attribute_imbalance = _attribute_imbalance(inp.input_interpretation)
     null_preserved = len(flagged_variants) == 0
     srm_failed_strata = _srm_failed_strata(result.stratified)
     covariate_leakage = isinstance(cuped, dict) and bool(cuped.get("covariate_leakage_suspected"))
@@ -202,6 +205,7 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
         and not covariate_leakage
         and (unit_checks_passed is not False)
         and blank_imbalance is None
+        and attribute_imbalance is None
         and not flagged_metrics
     )
     if passed:
@@ -242,6 +246,8 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
             p = blank_imbalance.get("p_value")
             p_note = f" (p={p:.6g})" if isinstance(p, (int, float)) else ""
             failures.append(f"differential blank outcomes across arms detected{p_note}")
+        if attribute_imbalance is not None:
+            failures.append(_describe_attribute_imbalance(attribute_imbalance))
         if not null_preserved:
             failures.append(
                 f"false-positive difference detected for variant(s): {', '.join(flagged_variants)}"
@@ -249,6 +255,9 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
         if flagged_metrics:
             failures.append(metrics_failure)
         reason = f"A/A validation failed: {'; '.join(failures)}."
+    balance = inp.input_interpretation.get("balance_check") or {}
+    if balance.get("null_reason"):
+        metrics_note += f" balance= was not tested. {balance['null_reason']}"
     check: dict[str, Any] = {
         "srm_passed": srm_passed,
         "srm_failed_strata": srm_failed_strata,
@@ -1004,6 +1013,15 @@ def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult
     return results
 
 
+def _describe_attribute_imbalance(check: dict[str, Any]) -> str:
+    p, gap = check.get("p_value"), widest_gap(check)
+    evidence = [f"p={p:.6g}"] if isinstance(p, (int, float)) else []
+    evidence += [gap] if gap else []
+    return f"the mix of '{check.get('column')}' differs across arms" + (
+        f" ({'; '.join(evidence)})" if evidence else ""
+    )
+
+
 def _assignment_imbalance(
     stratified: StratifiedResult | None,
     cuped: dict[str, Any] | None,
@@ -1040,6 +1058,15 @@ def _assignment_imbalance(
         audits.append("audit outcome logging and differential missingness across arms")
         if isinstance(p, (int, float)):
             p_values.append(float(p))
+    attribute = _attribute_imbalance(interpretation or {})
+    if attribute is not None:
+        flags.append("attribute_imbalance")
+        text = _describe_attribute_imbalance(attribute)
+        reasons.append(
+            f"{text[0].upper()}{text[1:]}, and balance= declares it a value the treatment could "
+            "not have changed"
+        )
+        audits.append(BALANCE_AUDIT)
     if not flags:
         return None
     return Recommendation(

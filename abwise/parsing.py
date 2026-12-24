@@ -965,6 +965,13 @@ def _blank_outcome_imbalance(interpretation: dict[str, Any]) -> dict[str, Any] |
     return None
 
 
+def _attribute_imbalance(interpretation: dict[str, Any]) -> dict[str, Any] | None:
+    check = interpretation.get("balance_check")
+    if isinstance(check, dict) and check.get("passed") is False:
+        return check
+    return None
+
+
 def _input_risk_flags(interpretation: dict[str, Any]) -> list[str]:
     flags = _unit_risk_flags(interpretation)
     checks = interpretation.get("unit_checks")
@@ -974,6 +981,8 @@ def _input_risk_flags(interpretation: dict[str, Any]) -> list[str]:
         flags.append("blank_outcomes")
     if _blank_outcome_imbalance(interpretation) is not None:
         flags.append("blank_outcome_imbalance")
+    if _attribute_imbalance(interpretation) is not None:
+        flags.append("attribute_imbalance")
     if interpretation.get("control_source") == "first_variant":
         flags.append("control_inferred")
     return flags
@@ -1057,6 +1066,21 @@ _INTERPRETATION_SHAPES: dict[str, _Shape] = {
             "p_value": _number(),
             "threshold": _number(nullable=False),
             "blank_rates": _map_of(_number(nullable=False)),
+        }
+    ),
+    "balance_check": _object(
+        {
+            "column": _text(),
+            "p_value": _number(),
+            "null_reason": _text(nullable=True),
+            "threshold": _number(nullable=False),
+            "level_count": _count,
+            "levels": _list_of(
+                _object({"level": _text(nullable=True), "shares": _map_of(_number(nullable=False))})
+            ),
+            "pooled": _object(
+                {"levels": _count, "rows": _count, "shares": _map_of(_number(nullable=False))}
+            ),
         }
     ),
     "winsorization": _object(

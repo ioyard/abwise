@@ -4,6 +4,7 @@ import math
 from dataclasses import replace
 from typing import Any, NamedTuple
 
+from .balance import BALANCE_AUDIT, widest_gap
 from .comparison import RopeSide, classify_rope_status, rope_side
 from .did import _and_list
 from .group_sequential import alpha_spent_early_look
@@ -363,6 +364,7 @@ _ASSIGNMENT_FLAG_CAUSES = {
     "covariate_imbalance": "the pre-experiment covariate differs between arms",
     "covariate_leakage_suspected": "a CUPED covariate copies or nearly determines the outcome",
     "blank_outcome_imbalance": "the blank outcome rate differs across arms",
+    "attribute_imbalance": "the arms hold different mixes of the `balance=` column",
     "state_mismatch": "a look was forced past a --state mismatch",
 }
 
@@ -391,6 +393,8 @@ def _data_quality_next_step(flags: list[str], method: str) -> str | None:
         actions.append("confirm every CUPED covariate was measured before assignment (or drop it)")
     if "blank_outcome_imbalance" in flags:
         actions.append("audit outcome logging and differential missingness across arms")
+    if "attribute_imbalance" in flags:
+        actions.append(BALANCE_AUDIT)
     if "state_mismatch" in flags and method == "bayesian":
         actions.append(
             "confirm a restatement (deduplication, bot filtering) explains the forced look"
@@ -1145,10 +1149,37 @@ def _coverage_lines(result: AnalysisResult) -> list[str]:
         names = ", ".join(f"`{' '.join(name.split())}`" for name in result.unmapped_columns)
         more = (result.unmapped_column_count or 0) - len(result.unmapped_columns)
         lines.append(f"- Columns not read: {names}" + (f" and {more:,} more" if more > 0 else ""))
+        interpretation = result.analysis_settings.input_interpretation
+        if interpretation.get("source_type") == "row_level" and not interpretation.get(
+            "balance_check"
+        ):
+            lines.append(
+                "  - If one holds a value each user would have had in either arm (device or country "
+                "at first exposure, not behaviour during the test), map it as `balance=` to check "
+                "that the arms match on it."
+            )
     if result.not_checked:
         flags = ", ".join(f"`{flag}`" for flag in result.not_checked)
         lines.append(f"- Not checked, for lack of input: {flags}")
     return lines
+
+
+def _balance_line(check: dict[str, Any]) -> str:
+    lead = f"- Balance of `{check.get('column')}`:"
+    if check.get("p_value") is None:
+        return f"{lead} not tested. {check.get('null_reason') or ''}".rstrip()
+    p_text = f"p={_fmt_float(check['p_value'], 6)}"
+    gap = widest_gap(check)
+    detail = f"; widest gap: {gap}" if gap else ""
+    pooled = check.get("pooled") or {}
+    if pooled.get("levels"):
+        detail += f"; {pooled['levels']:,} rare values ({pooled.get('rows', 0):,} rows) " + (
+            "pooled" if pooled.get("tested") else "left out"
+        )
+    if check.get("passed") is False:
+        threshold = float(check.get("threshold", 0.001))
+        return f"{lead} failed (`attribute_imbalance`, {p_text} < {threshold:g}{detail})"
+    return f"{lead} passed ({p_text}{detail})"
 
 
 def _unit_checks_line(checks: dict[str, Any]) -> str:
@@ -1951,6 +1982,9 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
             )
         else:
             lines.append(f"- Blank outcome balance: passed (p={p_text}; rates: {rate_summary})")
+    balance = interp.get("balance_check")
+    if isinstance(balance, dict):
+        lines.append(_balance_line(balance))
     winsor = interp.get("winsorization")
     if isinstance(winsor, dict):
         cap_look = winsor.get("cap_look")
