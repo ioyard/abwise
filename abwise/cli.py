@@ -1480,7 +1480,9 @@ def analyze(
     except UsageOptionError as exc:
         raise click.UsageError(blame(str(exc), merged_input=input_payload) or str(exc)) from exc
     except ValueError as exc:
-        raise click.ClickException(blame(str(exc), merged_input=input_payload) or str(exc)) from exc
+        advise = not getattr(exc, "names_its_own_fix", False)
+        blamed = blame(str(exc), merged_input=input_payload, advise=advise)
+        raise click.ClickException(blamed or str(exc)) from exc
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 

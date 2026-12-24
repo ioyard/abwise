@@ -170,6 +170,12 @@ class StateError(ValueError):
     """A state file that cannot be used, or a look that breaks it (exit code 1)."""
 
 
+class DirectionMismatchError(StateError):
+    """A look whose primary direction is not the recorded one, which may be the wrong one."""
+
+    names_its_own_fix = True
+
+
 def name_hint(recorded: str) -> str:
     return (
         "CSV and XLSX inputs are named after the file; "
@@ -513,10 +519,11 @@ class LookHistory:
             return
         listed = "\n".join(f"  - {m}" for m in mismatches)
         before = self._data.get(PRIMARY_DIRECTION, UNRECORDED_DIRECTION)
-        raise StateError(
+        raise DirectionMismatchError(
             f"This look does not continue the {test} in {self.path}:\n{listed}\n"
             "A state file keeps the primary direction of its first look, and --force cannot "
-            f"change it. To continue this file, use --primary-direction {before}. {route}"
+            f"change it. If {before} is right, continue this file with --primary-direction {before}. "
+            f"{route}"
         )
 
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:

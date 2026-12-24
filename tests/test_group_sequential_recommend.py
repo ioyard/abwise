@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import invoke_ok, run_cli
+from conftest import invoke_fails, invoke_ok, run_cli
 from test_group_sequential import DAYS, RAMP, run_look, run_look_ok, write_arms
 from test_schema import validate_json_schema
 
@@ -124,6 +124,78 @@ def test_a_loss_proven_after_a_gain_is_rolled_back(tmp_path: Path, direction: st
     assert "at look 2 for `B`" in report
 
 
+@pytest.mark.parametrize(
+    ("looks", "deciding"),
+    [
+        # The gain at look 1 has the smaller p-value, then the gain at look 2 does.
+        (
+            [
+                {"control": (5000, 500), "B": (5000, 800)},
+                {"control": (20000, 2400), "B": (20000, 2220)},
+            ],
+            1,
+        ),
+        (
+            [
+                {"control": (5000, 700), "B": (5000, 500)},
+                {"control": (20000, 1900), "B": (20000, 2400)},
+            ],
+            0,
+        ),
+    ],
+)
+def test_a_rollback_quotes_the_p_value_of_the_loss(
+    tmp_path: Path, looks: list[Arms], deciding: int
+) -> None:
+    outputs = recommend(tmp_path, looks, 60_000)
+    own = [
+        out["analysis_settings"]["group_sequential"]["repeated_p_values"]["B"] for out in outputs
+    ]
+    assert own[deciding] > own[1 - deciding]
+    rec = outputs[1]["recommendation"]
+    assert rec["action"] == "stop_and_rollback"
+    assert rec["evidence"] == {"kind": "repeated_p_value", "value": own[deciding]}
+    note = "B crossed as an improvement at look 1, but its later loss overrides that."
+    assert (note in rec["rationale"]) == (deciding == 1)
+    report = run_look(tmp_path, tmp_path / "2.json", "--recommend", "--text").output
+    [evidence] = [x for x in report.splitlines() if x.startswith("- **Evidence**")]
+    assert f"repeated p = {own[deciding]:.4f}" in evidence
+
+
+@pytest.mark.parametrize("flags", [(), ("--recommend",)])
+def test_a_look_with_a_broken_split_does_not_override_a_gain_in_the_report(
+    tmp_path: Path, flags: tuple[str, ...]
+) -> None:
+    looks: list[Arms] = [
+        {"control": (5000, 500), "B": (5000, 700)},
+        {"control": (12000, 1700), "B": (9000, 900)},
+    ]
+    for number, arms in enumerate(looks, 1):
+        data = write_arms(tmp_path / f"{number}.json", arms)
+        report = run_look(tmp_path, data, "--max-n-total", "60000", *flags, "--text").output
+    [evidence] = [x for x in report.splitlines() if x.startswith("- **Evidence**")]
+    assert "crossed the upper boundary at look 1" in evidence
+    assert "significant positive lift" in evidence
+
+
+def test_a_crossing_at_a_look_with_a_broken_split_does_not_end_the_test(tmp_path: Path) -> None:
+    data = write_arms(tmp_path / "1.json", {"control": (12000, 1200), "B": (9000, 1400)})
+    report = run_look(tmp_path, data, "--max-n-total", "60000", "--recommend", "--text").output
+    assert "investigate data quality first" in report
+    assert "crossed the boundary at look 1" in report
+    assert "the test can stop" not in report
+
+
+def test_the_replay_advice_repeats_the_plan(tmp_path: Path) -> None:
+    plan = ("--spending", "pocock", "--planned-split", "control=1,t=1")
+    first = write_arms(tmp_path / "1.json", {"control": (5000, 500), "t": (5000, 520)})
+    run_look_ok(tmp_path, first, "--max-n-total", "60000", *plan)
+    later = write_arms(tmp_path / "2.json", {"control": (20000, 1900), "t": (20000, 2400)})
+    turned = run_look(tmp_path, later, "--primary-direction", "decrease")
+    advice = "--max-n-total 60000 --spending pocock --planned-split control=1,t=1."
+    invoke_fails(turned, 1, f"--primary-direction decrease {advice}")
+
+
 def test_a_loss_proven_when_alpha_runs_out_stands_at_later_looks(tmp_path: Path) -> None:
     looks: list[Arms] = [
         {"control": (9000, 900), "t": (1000, 200)},
@@ -147,6 +219,8 @@ def test_a_reversed_arm_is_rolled_back_only_with_the_others(
     ]
     outputs = recommend(tmp_path, looks, 90_000)
     assert actions(outputs) == ["ship_B", expected]
+    # B crossed as an improvement at look 1, so "No treatment crossed" would be false.
+    assert "No treatment crossed" not in outputs[1]["recommendation"]["rationale"]
 
 
 def test_the_final_look_reports_each_arm(tmp_path: Path) -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import shlex
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -581,6 +582,8 @@ class Crossing(NamedTuple):
     look: int
     z: float
     critical_value: float
+    repeated_p_value: float  # the smallest on this crossing's side, unadjusted
+    overridden_look: int | None = None  # where an earlier gain crossed
 
 
 def deciding_crossing(
@@ -595,16 +598,20 @@ def deciding_crossing(
     if first is None:
         return None
     looks = [
-        Crossing(look["look_number"], row["z"], row["critical_value"])
+        Crossing(look["look_number"], row["z"], row["critical_value"], row["repeated_p_value"])
         for look in gs["previous_looks"][first - 1 :]
-        if look["look_number"] not in gs["srm_failed_looks"]
         for row in [look["comparisons"][comp.treatment]]
     ]
-    critical = gs["critical_values"][comp.treatment]
-    looks.append(Crossing(gs["look_number"], comp.test_statistic or 0.0, critical))
+    critical, own_p = (gs[key][comp.treatment] for key in ("critical_values", "repeated_p_values"))
+    looks.append(Crossing(gs["look_number"], comp.test_statistic or 0.0, critical, own_p))
+    # When this look is the only crossing, it is reported even if its SRM check failed.
+    looks = [x for x in looks if x.look not in gs["srm_failed_looks"]] or looks
     crossed = [x for x in looks if x.critical_value is not None and abs(x.z) >= x.critical_value]
-    losses = (x for x in crossed if (x.z > 0) == lower_is_better)
-    return next(losses, crossed[0])
+    decided = next((x for x in crossed if (x.z > 0) == lower_is_better), crossed[0])
+    return decided._replace(
+        repeated_p_value=min(x.repeated_p_value for x in crossed if (x.z > 0) == (decided.z > 0)),
+        overridden_look=None if decided is crossed[0] else crossed[0].look,
+    )
 
 
 def look_that_spent_alpha(gs: dict[str, Any], treatment: str) -> int | None:
@@ -753,11 +760,16 @@ class GroupSequentialHistory(LookHistory):
         self._rewind_if_replay(inp, find_mismatches)
         if self._data is not None:
             mismatches = find_mismatches()
+            plan = f"--max-n-total {self.max_n_total} --spending {self.spending}"
+            if self.planned_split:
+                plan += f" --planned-split {shlex.quote(format_split(self.planned_split))}"
             self._reject_turned_direction(
                 inp,
                 mismatches,
                 test="group-sequential test",
-                route="Only the wording of the report depends on it here.",
+                route="The recommendation and the report depend on it. If "
+                f"{inp.primary_direction} is right, replay every look in order into a new state "
+                f"file with --primary-direction {inp.primary_direction} {plan}.",
             )
             if mismatches:
                 fell = self._count_mismatches(inp, self.looks[-1:])
