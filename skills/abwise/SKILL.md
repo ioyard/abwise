@@ -12,7 +12,7 @@ description: Analyze A/B or A/B/n experiments and geo or switchback panels (diff
 Verify randomization health before reading any lift estimate.
 
 - Visitor counts only: run `abwise srm --visitors 50000,48500` (or named splits like `--visitors control=50000,v1=48500 --expected-split control=0.9,v1=0.1`).
-- Raw export (rows per event or per day, or any dates): run `abwise inspect <file>` first, and act on every `warn` and `fail`. `not_checked` is not a pass: map the column its `fix` names and rerun.
+- Raw export (rows per event or per day, or any dates): run `abwise inspect <file>` first, and act on every `warn` and `fail`. `not_checked` is not a pass: map the column its `fix` names and rerun. `one_arm_outcome_collapse` is not a segment effect or a caveat: do not recommend ship until its cause is known.
 - Pre-flight dry run: run `abwise analyze <file> --method <method> --validate-only` to check `risk_flags` without running inference or mutating `--state`.
 - Pre-period A/A check: run `abwise analyze <pre-period file> --method <method> --aa` only on pre-launch or true A/A data. Never run `--aa` on experiment results, where a real lift fails it.
 - Full analysis: inspect `srm.passed` and top-level `risk_flags` first.

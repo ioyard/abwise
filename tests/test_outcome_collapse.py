@@ -52,7 +52,13 @@ def _run(columns, stdin):
 def test_an_outage_in_one_segment_is_located():
     check = _run(MAP + ",stratum=device", _csv(_android_outage))
     assert check["status"] == "warn"
-    assert "control in stratum android from 5 to 8, 0.30% of 4,000 units" in check["summary"]
+    assert (
+        "arm control in stratum android from 5 to 8, 0.30% of 4,000 units had an outcome, against "
+        "10.00% in the other arms on those days and 10.00% in control on its other days"
+    ) in check["summary"]
+    assert "Broken tracking in one arm does this" in check["summary"]
+    assert "A real breakage in that arm looks the same" in check["summary"]
+    assert "before you ship" in check["fix"]
     assert "converts later" in check["fix"]
     assert check["evidence"]["collapses"] == [
         {
@@ -74,6 +80,8 @@ def test_without_a_stratum_an_unseen_outage_is_not_a_pass():
     check = _run(MAP, _csv(_android_outage))
     assert check["status"] == "not_checked"
     assert "Map stratum=" in check["evidence"]["not_covered"]
+    assert "not mapped ('device'), and an outage in one segment would not show" in check["summary"]
+    assert check["fix"].endswith(f"--columns {MAP},stratum=device")
 
 
 def test_strata_too_small_to_check_are_not_a_pass():
@@ -97,7 +105,9 @@ def test_strata_too_small_to_check_are_not_a_pass():
 
 def test_a_collapse_found_without_a_stratum_is_a_warning():
     csv = _csv(lambda arm, day, device: 0.0 if arm == "control" and day == 6 else 0.1)
-    assert _run(MAP, csv)["status"] == "warn"
+    check = _run(MAP, csv)
+    assert check["status"] == "warn"
+    assert "('device'), and an outage in one segment would not show" in check["summary"]
 
 
 def test_an_outage_over_all_rows_is_listed_once():

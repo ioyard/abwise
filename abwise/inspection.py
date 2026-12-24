@@ -13,10 +13,10 @@ from typing import Any
 
 import numpy as np
 
-from .connectors import suggested_export_columns
+from .connectors import columns_value, suggested_export_columns
 from .frequentist import _falling_tail_sum, _log_binom_pmf, fisher_exact_p_value
 from .models import MAX_UNMAPPED_COLUMNS, SCHEMA_VERSION
-from .outcome_collapse import outcome_collapse_check, read_days
+from .outcome_collapse import _ISO_DAY, outcome_collapse_check, read_days
 from .table import NULL_TEXT, Column, Factor, Table, parse_number, select_headers, variant_name
 
 ROLES = {
@@ -741,6 +741,53 @@ def _unit_strata(export: Export) -> tuple[list[str], np.ndarray]:
     return [*names, "(blank)"] if unnamed.any() else names, strata
 
 
+def _segment_headers(export: Export) -> list[str]:
+    """Unmapped text columns with a few values, the same on every row of a unit."""
+    found = []
+    known = export.units >= 0
+    for header, column in export.table.columns.items():
+        if header.strip() not in export.unmapped or not isinstance(column, Factor):
+            continue
+        if len(column.distinct) > MAX_STRATA:
+            continue
+        names, codes = _codes(column)
+        if len(names) < 2 or any(parse_number(n) is not None or _ISO_DAY.match(n) for n in names):
+            continue
+        rows = known & (codes >= 0)
+        lowest, highest = export.per_unit_min(codes, rows), -export.per_unit_min(-codes, rows)
+        seen = lowest != np.iinfo(codes.dtype).max
+        if (lowest[seen] == highest[seen]).all():
+            found.append(header.strip())
+    return found
+
+
+def _unmapped_segments(export: Export) -> tuple[str, str]:
+    """What an unmapped segment column hides, and how to map it; both empty with stratum=."""
+    if "stratum" in export.roles:
+        return "", ""
+    headers = _segment_headers(export)
+    if not headers:
+        return "", " Map stratum= to a segment such as platform."
+    names = ", ".join(map(repr, headers[:3]))
+    columns = columns_value({**export.roles, "stratum": headers[0]})
+    return (
+        f" The file has segment-like columns that are not mapped ({names}), and an outage in one "
+        "segment would not show.",
+        f" To check segments, run again with --columns {columns}",
+    )
+
+
+def _collapse_text(c: dict[str, Any]) -> str:
+    where = "" if c["stratum"] is None else f" in stratum {c['stratum']}"
+    own = c["other_days_rate"]
+    return (
+        f"arm {c['variant']}{where} {_days_text(c['first_day'], c['last_day'])}, {c['rate']:.2%} "
+        f"of {c['visitors']:,} units had an outcome, against {c['other_arms_rate']:.2%} in the "
+        "other arms on those days"
+        + ("" if own is None else f" and {own:.2%} in {c['variant']} on its other days")
+    )
+
+
 def check_one_arm_outcome_collapse(export: Export) -> Finding:
     export.need("unit", "variant", "exposed_at", "outcome")
     nonzero = _nonzero_outcomes(export) & (export.units >= 0)
@@ -766,29 +813,26 @@ def check_one_arm_outcome_collapse(export: Export) -> Finding:
     fields = ("cells_checked", "cells_not_checked", "not_covered", "collapses")
     evidence = {key: check[key] for key in fields}
     collapses = check["collapses"]
+    unseen, stratum_fix = _unmapped_segments(export)
     if collapses:
-        found = "; ".join(
-            f"{c['variant']}"
-            + ("" if c["stratum"] is None else f" in stratum {c['stratum']}")
-            + f" {_days_text(c['first_day'], c['last_day'])}, {c['rate']:.2%} of "
-            f"{c['visitors']:,} units against {c['other_arms_rate']:.2%} in the other arms"
-            for c in collapses[:3]
-        )
+        found = "; ".join(map(_collapse_text, collapses[:3]))
         more = f"; and {len(collapses) - 3:,} more" if len(collapses) > 3 else ""
         return Finding(
             "warn",
-            f"Outcomes nearly vanish in one arm, by day of first exposure: {found}{more}.",
+            f"One arm's outcomes nearly vanish, by day of first exposure: {found}{more}. Broken "
+            "tracking in one arm does this and can create a false lift or loss. A real breakage in "
+            f"that arm looks the same. This is not a segment that did well or badly.{unseen}",
             evidence,
-            "Find the cause before you trust any lift. If tracking broke, leave out those days (in "
-            "that stratum) from every arm. If the product broke, keep them. If the days are the "
-            "most recent and one arm simply converts later, analyze only units with a full "
-            "conversion window, in every arm.",
+            "Find the cause before you ship or trust any lift. If tracking broke, leave out those "
+            "days (in that stratum) from every arm. If the product broke, keep them. If the days "
+            "are the most recent and one arm simply converts later, analyze only units with a full "
+            f"conversion window, in every arm.{stratum_fix}",
         )
     if check["not_covered"]:
-        fix = "Map stratum= to a segment such as platform."
+        fix = stratum_fix.strip()
         if strata is not None or not check["cells_checked"]:
             fix = "Compare outcome rates by day and arm by hand, or use segments with more units."
-        raise NotChecked(check["not_covered"], fix, evidence)
+        raise NotChecked(f"{check['not_covered']}{unseen}", fix, evidence)
     return Finding(
         "pass",
         f"No arm's outcomes vanish on a day of first exposure, over all units or within a stratum. "

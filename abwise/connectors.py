@@ -997,7 +997,7 @@ def _reject_misread_aggregated_export(table: Table, variant_col: str) -> None:
         f"read as the variant name, and its value(s) {', '.join(_repeated_names(table))} "
         f"repeat across rows. The headers name an aggregated table with the arms in column "
         f"{headers.index(mapping['variant']) + 1} ('{mapping['variant']}'); map the columns "
-        f"by header instead:\n  --columns {_columns_value(mapping)}"
+        f"by header instead:\n  --columns {columns_value(mapping)}"
     )
 
 
@@ -2781,13 +2781,13 @@ def looks_aggregated(headers: Sequence[str]) -> bool:
     return "visitors" in roles and "unit" not in roles
 
 
-def _columns_value(mapping: dict[str, str]) -> str:
+def columns_value(mapping: dict[str, str]) -> str:
     return shlex.quote(",".join(f"{role}={header}" for role, header in mapping.items()))
 
 
 def _suggested_columns(headers: Sequence[str]) -> str | None:
     mapping = _suggested_mapping(headers)
-    return None if mapping is None else _columns_value(mapping)
+    return None if mapping is None else columns_value(mapping)
 
 
 def read_headers(path: str, text: str | None = None, sheet: str | None = None) -> list[str]:
@@ -2847,7 +2847,7 @@ def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> 
         return ""
     return (
         " The headers look like a row-level export, so map them as:\n"
-        f"  --columns {_columns_value(mapping)}"
+        f"  --columns {columns_value(mapping)}"
     )
 
 

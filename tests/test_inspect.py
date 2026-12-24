@@ -194,6 +194,16 @@ def test_a_missing_role_names_a_likely_header():
     assert "(perhaps 'first_seen')" in checks["split_by_day"]["fix"]
 
 
+def test_only_a_text_column_that_is_fixed_per_unit_is_named_as_a_segment():
+    rows = [
+        (*row, "ios" if i % 6 < 3 else "web", "view" if i % 3 else "buy", i % 2, "2026-01-01")
+        for i, row in enumerate(_events(_users()))
+    ]
+    _, checks = _inspect(rows, head=HEAD + ",os,event_name,flag,signup")
+    check = checks["one_arm_outcome_collapse"]
+    assert "not mapped ('os')" in check["summary"]
+
+
 def test_units_in_two_arms_and_undated_units_are_left_out_and_counted():
     rows = [*_users(), ("u0-0", "control", START), ("lost", "control", "")]
     out, checks = _inspect(rows, head="user_id,variant,first_seen")
