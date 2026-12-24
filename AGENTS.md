@@ -27,6 +27,7 @@ Other agents and contributors work here at the same time. If the issue has an as
 - `abwise/comparison.py`, `abwise/frequentist.py`, `abwise/bayesian.py` — Shared comparison-row helpers (relative lift, zero control); sequential mSPRT, fixed-horizon, SRM, and corrections; Bayesian posteriors and draw summaries
 - `abwise/group_sequential.py` — Lan-DeMets alpha-spending group-sequential boundaries, repeated p-values, and `--state` look history
 - `abwise/stratified.py`, `abwise/decision.py`, `abwise/aa_resampling.py` — Stratified subgroup analysis and interaction tests; metric comparisons, guardrails, secondary metrics, A/A checks, opt-in recommendations, and `--aa-resamples` calibration
+- `abwise/outcome_collapse.py` — The `exposed_at=` check for days on which one arm's outcomes nearly vanish
 - `abwise/planning.py`, `abwise/power.py` — Sample size, duration, achieved power, and minimum detectable effect planning
 - `abwise/stats.py`, `abwise/models.py` — Statistical primitives, multiple-comparison corrections, and typed data models
 - `abwise/state.py` — Sequential `--state` look tracking, monotonicity/config checks, and running confidence intervals

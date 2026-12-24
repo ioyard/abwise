@@ -360,7 +360,7 @@ def _collect_data_risk_flags(
 def _checks_without_input(
     inp: AnalysisInput, interpretation: dict[str, Any], cuped_diag: dict[str, Any] | None
 ) -> list[str]:
-    """The gating flags that could not be raised, because the input lacks what they read."""
+    """The flags that could not be raised, because the input lacks what they read."""
     flags: list[str] = []
     if not isinstance(interpretation.get("unit_checks"), dict):
         flags += ["duplicate_units", "cross_arm_units"]
@@ -373,6 +373,8 @@ def _checks_without_input(
         and interpretation.get("blank_outcome_check") is None
     ):
         flags.append("blank_outcome_imbalance")
+    if not (interpretation.get("outcome_collapse_check") or {}).get("cells_checked"):
+        flags.append("one_arm_outcome_collapse")
     return flags
 
 

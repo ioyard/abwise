@@ -1025,6 +1025,9 @@ def _input_risk_flags(interpretation: dict[str, Any]) -> list[str]:
         flags.append("blank_outcomes")
     if _blank_outcome_imbalances(interpretation):
         flags.append("blank_outcome_imbalance")
+    collapse_check = interpretation.get("outcome_collapse_check")
+    if isinstance(collapse_check, dict) and collapse_check.get("collapses"):
+        flags.append("one_arm_outcome_collapse")
     if _control_is_inferred(interpretation):
         flags.append("control_inferred")
     return flags
@@ -1125,6 +1128,31 @@ _BLANK_SHAPES: dict[str, _Shape] = {
 _INTERPRETATION_SHAPES: dict[str, _Shape] = {
     **_BLANK_SHAPES,
     "metric_columns": _list_of(_object({"kind": _text(), "name": _text(), **_BLANK_SHAPES})),
+    "outcome_collapse_check": _object(
+        {
+            "cells_checked": _number(),
+            "cells_not_checked": _number(),
+            "collapses": _list_of(
+                _object(
+                    {
+                        **dict.fromkeys(
+                            ("variant", "stratum", "first_day", "last_day"), _text(nullable=True)
+                        ),
+                        **dict.fromkeys(
+                            (
+                                "visitors",
+                                "rate",
+                                "other_arms_visitors",
+                                "other_arms_rate",
+                                "other_days_rate",
+                            ),
+                            _number(),
+                        ),
+                    }
+                )
+            ),
+        }
+    ),
     "winsorization": _object(
         {
             "quantile": _number(),

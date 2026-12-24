@@ -135,6 +135,12 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
         "because the lift changed between looks. Quote this look's interval; the verdict "
         "stands."
     ),
+    "one_arm_outcome_collapse": (
+        "On some days one arm's outcomes nearly vanish while the other arms' do not "
+        "(input_interpretation.outcome_collapse_check.collapses). Broken tracking makes a false "
+        "lift this way, and so does a real breakage in that arm. abwise cannot tell which, so "
+        "find the cause before trusting the lift."
+    ),
     "blank_outcomes": "Rows with a blank outcome were skipped.",
     "blank_unit_ids": "Rows with a blank unit= id were left out of the unit checks.",
     "control_inferred": (
@@ -199,15 +205,17 @@ _NOT_CHECKED_FLAGS = (
     "stratum_srm_detected",
     "covariate_imbalance",
     "blank_outcome_imbalance",
+    "one_arm_outcome_collapse",
 )
 _COVERAGE_PROPERTIES: dict[str, Any] = {
     "not_checked": {
         "type": "array",
         "items": {"type": "string", "enum": list(_NOT_CHECKED_FLAGS)},
         "description": (
-            "Gating risk_flags that could not be raised because the input lacks what they read: "
-            "unit ids, strata, a covariate or row-level outcomes. Their absence from risk_flags "
-            "is not a pass. Changes no verdict."
+            "Data-quality risk_flags that could not be raised because the input lacks what they "
+            "read: unit ids, strata, a covariate, row-level outcomes, or an exposed_at= date with "
+            "enough outcomes per day. Their absence from risk_flags is not a pass. Changes no "
+            "verdict."
         ),
     },
     "unmapped_columns": {
@@ -2652,6 +2660,68 @@ def _names(description: str) -> dict[str, Any]:
     return _reported("array", description, items={"type": "string"})
 
 
+def _outcome_collapse_check_schema() -> dict[str, Any]:
+    rate = "Share of those rows with a nonzero outcome (for ratio, a nonzero numerator)."
+    days = "{} day of the collapse: a date, or the day number given."
+    return _reported(
+        "object",
+        "Present when --columns maps an exposed_at= column. Looks for days on which one arm's "
+        "outcomes nearly vanish while the other arms' do not, over all rows and, with strata, "
+        "within each stratum. Diagnostic: it never changes a recommendation.",
+        properties={
+            "date_column": _reported("string", "The column mapped as exposed_at=."),
+            "stratum_column": _reported(
+                "string",
+                "The column mapped as stratum=. Null means only all rows together were checked, so "
+                "a collapse confined to one segment, such as one platform, can go unflagged.",
+            ),
+            "cells_checked": _reported(
+                "integer",
+                "Arm-days (and arm-days within a stratum) with enough outcomes for a total "
+                "collapse to be flagged. 0 lists one_arm_outcome_collapse in not_checked.",
+            ),
+            "cells_not_checked": _reported(
+                "integer", "Arm-days with too few outcomes to check. Not a pass."
+            ),
+            "undated_rows": _reported("integer", "Rows with a blank date, left out of the check."),
+            "max_rate_ratio": _reported(
+                "number",
+                "A flagged arm-day keeps at most this share of the rate that the arm's other days "
+                "and the other arms' same day predict.",
+            ),
+            "p_value_threshold": _reported(
+                "number",
+                "0.001 over the number of arm-days. A flagged arm-day is below it on both tests: "
+                "against the arm's other days, and against the other arms on the same day.",
+            ),
+            "collapses": _reported(
+                "array",
+                "One entry per run of flagged days. A collapse over all rows is not repeated for "
+                "each stratum.",
+                items={
+                    "type": "object",
+                    "properties": {
+                        "variant": _reported("string", "The arm whose outcomes collapsed."),
+                        "stratum": _reported("string", "The stratum; null means over all rows."),
+                        "first_day": _reported("string", days.format("First")),
+                        "last_day": _reported("string", days.format("Last")),
+                        "visitors": _reported("integer", "The arm's rows on those days."),
+                        "rate": _reported("number", rate),
+                        "other_arms_visitors": _reported(
+                            "integer", "The other arms' rows on the same days."
+                        ),
+                        "other_arms_rate": _reported("number", rate),
+                        "other_days_visitors": _reported(
+                            "integer", "The arm's rows on the days not flagged."
+                        ),
+                        "other_days_rate": _reported("number", rate),
+                    },
+                },
+            ),
+        },
+    )
+
+
 def _cuped_diagnostics_schema() -> dict[str, Any]:
     return _reported(
         "object",
@@ -3331,6 +3401,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                                     },
                                 },
                             },
+                            "outcome_collapse_check": _outcome_collapse_check_schema(),
                             "blank_outcomes": {
                                 "type": ["object", "null"],
                                 "description": (

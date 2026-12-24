@@ -273,6 +273,16 @@ All other cases are `inconclusive`. Signs reverse for `direction: "increase"`.
 - **Sequential error.** Under known normal variance, each one-sided error across all looks is at most $\alpha/(1-\alpha)$ (0.053 at `alpha` 0.05). Extreme rates, uneven splits, or hundreds of looks can exceed it.
 - **No multiplicity correction.** Missing a real harm is the costly guardrail error, and multiplicity correction reduces sensitivity (Schultzberg, Ankargren & Frånberg 2024). With $m$ treatments, the chance of at least one false guardrail failure rises toward $m\alpha$.
 
+## One-arm outcome collapse (`exposed_at=`)
+
+Flags days on which one arm's share of rows with a nonzero outcome nearly vanishes while the other arms' does not. An arm-day is flagged when all of these hold, with $m$ the number of arm-days tested, over all rows and within each stratum:
+
+- **Against its own other days.** One-sided Fisher exact $p \le 0.001/m$.
+- **Against the other arms that day.** One-sided binomial $p \le 0.001/m$ for the arm's share of the day's $T$ nonzero outcomes, $X \mid T \sim \mathrm{Bin}\left(T, \frac{n_a r_a}{n_a r_a + n_o r_o}\right)$, where $n$ counts that day's rows and $r_a$, $r_o$ are the rates of the arm and of the other arms on all other days. A weekday that moves every arm alike, or a lasting lift, does not raise the flag.
+- **Size.** The rate is at most 20% of what either comparison predicts.
+
+An arm-day where zero outcomes would not pass both tests is not checked. Partial drops, collapses in every arm at once, and an arm broken for the whole test are out of reach.
+
 ## Standalone SRM check
 
 The sample ratio mismatch (SRM) check compares observed visitor counts against expected allocation weights. It fails at `p < 0.001` overall, or `p < 0.001 / S` within each of $S$ strata.

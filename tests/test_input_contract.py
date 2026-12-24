@@ -498,6 +498,7 @@ def test_null_means_omitted_through_the_python_api():
 _MALFORMED_INTERPRETATION: list[tuple[dict[str, Any], str]] = [
     ({"blank_outcomes": 1}, "input_interpretation.blank_outcomes"),
     ({"blank_outcome_check": {"blank_rates": 1}}, "input_interpretation.blank_outcome_check"),
+    ({"outcome_collapse_check": {"collapses": [{"rate": "x"}]}}, "collapses[0].rate"),
     ({"winsorization": {"cap_value": [1]}}, "input_interpretation.winsorization.cap_value"),
     ({"winsorization": {"quantile": "x"}}, "input_interpretation.winsorization.quantile"),
     ({"arpu_tail_diagnostics": {"heavy_tailed": True, "max_cv": "x"}}, "max_cv"),
