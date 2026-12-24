@@ -1,0 +1,92 @@
+"""What to do about each gating risk flag: ``next_steps`` in the ``analyze`` result."""
+
+from __future__ import annotations
+
+import shlex
+from collections.abc import Collection, Sequence
+from typing import Any
+
+from .models import AnalysisInput
+
+GATING_STEPS: dict[str, str] = {
+    "srm_detected": (
+        "Compare each arm's share of newly exposed users by day. If the shares move in one or more "
+        "clean steps between steady levels, ask the owner whether every step was planned. If so, "
+        "analyze only users first exposed after the last step, against the split live then, with "
+        "a new --state file if you use one. The split change sets that window, not the outcomes, "
+        "so it is not post hoc. In every other case, run abwise srm on one day or segment at a time to "
+        "find where the shares go wrong, and fix the cause. Do not reweight the counts or pass a "
+        "blended --expected-split."
+    ),
+    "stratum_srm_detected": (
+        "Find the failed strata in stratified.strata[].srm (--validate-only leaves it out) and "
+        "audit assignment and logging there. If the strata are periods and the split was changed "
+        "on purpose between them, analyze only users first exposed after the last "
+        "change, against the split live then. Do not drop a stratum to clear the flag."
+    ),
+    "duplicate_units": (
+        "Check that unit= is the id that was randomized. If a unit has several real rows, such as "
+        "the members of an account or the sessions of a user, aggregate to one row per unit "
+        "(numerator= and denominator= for a per-row rate). If the rows are copies made by a join "
+        "or an export, remove the copies."
+    ),
+    "cross_arm_units": (
+        "Find out how units got into more than one arm: assignment that changed between visits, "
+        "ids that people share, or a wrong join. Fix the cause and export again. Drop these units "
+        "only if the treatment cannot have caused the switch."
+    ),
+    "covariate_imbalance": (
+        "Check when the covariate was measured. If it was before assignment, the arms held "
+        "different users from the start, so audit randomization and keep the covariate. If it was "
+        "after, the treatment may have changed it, so drop it and rerun."
+    ),
+    "covariate_leakage_suspected": (
+        "Check that every CUPED covariate was measured before assignment. Drop any that was not, "
+        "or that is the outcome itself, and rerun."
+    ),
+    "blank_outcome_imbalance": (
+        "Find out why one arm has more blank outcomes, such as a logging gap, crashes or a late "
+        "join, then fix it and export again. Fill blanks with 0 only if a blank means zero. Do "
+        "not drop the blank rows to clear the flag."
+    ),
+    "state_mismatch": (
+        "Find out why the look needed --force. Then rerun the corrected cumulative totals with a "
+        "new --state file and the old sequential_tau as --sequential-tau. Every later look in "
+        "this state file stays flagged."
+    ),
+    "control_inferred": (
+        "Find out which arm is the control, then rerun with --control NAME. The first arm was only "
+        "a guess, so do not name it without confirming it."
+    ),
+}
+
+_BAYESIAN_STATE_MISMATCH = (
+    "Confirm that a restatement, such as deduplication or bot filtering, explains the lower "
+    "counts. If it does not, fix the export and rerun. The next look is compared with this "
+    "look's counts."
+)
+
+
+def _srm_command(arms: Sequence[str]) -> str:
+    users, weights = (
+        shlex.quote(",".join(f"<{arm} {noun}>" for arm in arms)) for noun in ("users", "weight")
+    )
+    return f"abwise srm --visitors {users} --expected-split {weights}"
+
+
+def next_steps(risk_flags: Collection[str], inp: AnalysisInput) -> list[dict[str, Any]]:
+    """One entry per gating flag in ``risk_flags``, in ``GATING_STEPS`` order."""
+    return [
+        {
+            "for": flag,
+            "kind": "gating",
+            "do": _BAYESIAN_STATE_MISMATCH
+            if flag == "state_mismatch" and inp.method == "bayesian"
+            else do,
+            "command": _srm_command([v.name for v in inp.variants])
+            if flag in {"srm_detected", "stratum_srm_detected"}
+            else None,
+        }
+        for flag, do in GATING_STEPS.items()
+        if flag in risk_flags
+    ]

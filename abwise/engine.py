@@ -55,6 +55,7 @@ from .models import (
     DecisionPolicy,
     SrmResult,
 )
+from .next_steps import next_steps
 from .parsing import DEFAULT_RANDOM_SEED as DEFAULT_RANDOM_SEED
 from .parsing import DEFAULT_SAMPLES as DEFAULT_SAMPLES
 from .parsing import MAX_POSTERIOR_DRAWS as MAX_POSTERIOR_DRAWS
@@ -424,6 +425,7 @@ def _validate_analysis_input(
         "cuped": cuped_diag,
         "arpu_tail_diagnostics": tail_diag,
         "risk_flags": risk_flags,
+        "next_steps": next_steps(risk_flags, inp),
         "not_checked": _checks_without_input(inp, inp.input_interpretation, cuped_diag),
         "unmapped_columns": None,
         "unmapped_column_count": None,
@@ -693,6 +695,7 @@ def _analyze(
         bayesian_arms=bayesian_arms,
         secondary_metrics=secondary_results,
         risk_flags=top_risk_flags,
+        next_steps=next_steps(top_risk_flags, inp),
         not_checked=_checks_without_input(inp, input_interpretation, cuped_diag),
         stratified=stratified_result,
         stopped_arms=history.stopped_results() if inp.stopped_arms and history else None,

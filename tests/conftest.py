@@ -52,7 +52,11 @@ def invoke_ok(
     """Invoke the CLI, assert exit 0, and return parsed JSON stdout."""
     result = run_cli(*args, stdin=stdin, cwd=cwd)
     assert result.exit_code == 0, result.output
-    return json.loads(result.stdout)
+    out = json.loads(result.stdout)
+    if out.get("recommendation") and "next_steps" in out:
+        held = out["recommendation"]["action"] == "investigate_data_quality"
+        assert held == bool(out["next_steps"]), "GATING_STEPS must list exactly the gating flags"
+    return out
 
 
 def invoke_fails(result: Result, code: int = 1, *needles: str, stderr_only: bool = False) -> Result:

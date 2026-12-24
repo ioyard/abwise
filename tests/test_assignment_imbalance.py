@@ -166,5 +166,5 @@ def test_covariate_imbalance_report_without_recommend_warns_on_data_quality(tmp_
     next_step = next(line for line in res.output.splitlines() if line.startswith("- **Next step**"))
     assert "Data quality warning" in status
     assert "`covariate_imbalance`" in status
-    assert "predates assignment" in next_step
+    assert "`covariate_imbalance`" in next_step
     assert "Review the detailed metrics" not in next_step
