@@ -3,6 +3,11 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+CONTROL_HINT = (
+    "The control is the arm named 'control', else the first arm. To choose another, map "
+    "is_control= in --columns to its own true/false column."
+)
+
 
 @dataclass
 class VariantInput:
