@@ -1933,7 +1933,8 @@ def _build_payload_from_aggregated(
         if stratum_column is None
         else _resolve_stratum_column(cols, stratum_column, mapped_roles=table.roles)
     )
-    other_cols = [c for c in cols if c != stratum_col]
+    share_col = None if table.roles is None else table.roles.get("expected_share")
+    other_cols = [c for c in cols if c not in (stratum_col, share_col)]
     if table.roles is None:
         while (
             other_cols
@@ -2078,6 +2079,7 @@ def _build_payload_from_aggregated(
         _reject_unassigned_variant_cells(table, variant_col)
         strata_order: list[str] = []
         strata_rows: dict[str, list[dict[str, Any]]] = {}
+        strata_splits: dict[str, dict[str, float]] = {}
         seen_pairs: set[tuple[str, str]] = set()
         variant_order: list[str] = []
         for number, row in zip(table.row_numbers.tolist(), rows, strict=True):
@@ -2101,11 +2103,21 @@ def _build_payload_from_aggregated(
                 variant_order.append(name)
             is_ctrl = to_bool(row.get(control_col)) if control_col else False
             strata_rows[s_name].append(_parse_variant_row(row, number, name, is_ctrl))
+            if share_col is not None:
+                share = to_finite_float(row.get(share_col), share_col, number)
+                strata_splits.setdefault(s_name, {})[name] = share
         check_distinct_arms(variant_order)
         check_distinct_strata(strata_order)
         for stratum_variants in strata_rows.values():
             _mark_control(stratum_variants, variant_order, control_col, defaults.get("control"))
-        strata_payload = [{"name": s, "variants": strata_rows[s]} for s in strata_order]
+        strata_payload = [
+            {
+                "name": s,
+                "variants": strata_rows[s],
+                **({"expected_split": strata_splits[s]} if share_col is not None else {}),
+            }
+            for s in strata_order
+        ]
         variants = _pool_aggregated_strata_variants(
             strata_payload,
             variant_order,
@@ -2128,6 +2140,8 @@ def _build_payload_from_aggregated(
         column_roles["numerator_denominator_sum"] = ratio_cols[4]
     if stratum_col:
         column_roles["stratum"] = stratum_col
+    if share_col:
+        column_roles["expected_share"] = share_col
     if control_col:
         column_roles["is_control"] = control_col
 
@@ -2241,7 +2255,15 @@ _RATIO_SUM_ROLES = (
 _AGGREGATED_ROLES = ("visitors", "conversions", "revenue_sum", "revenue_sum_squares")
 _AGGREGATED_ROLES += _RATIO_SUM_ROLES
 _ROW_LEVEL_ROLES = ("outcome", "numerator", "denominator", "covariate")
-COLUMN_ROLES = ("variant", *_AGGREGATED_ROLES, *_ROW_LEVEL_ROLES, "stratum", "is_control", "unit")
+COLUMN_ROLES = (
+    "variant",
+    *_AGGREGATED_ROLES,
+    *_ROW_LEVEL_ROLES,
+    "stratum",
+    "expected_share",
+    "is_control",
+    "unit",
+)
 
 _POSITIONAL_ROLE_ALIASES: dict[str, str] = {
     **{role: role for role in COLUMN_ROLES},
@@ -2451,6 +2473,16 @@ def resolve_column_mapping(
     if "unit" in roles and not row_level:
         raise UsageOptionError(
             "--columns unit= is for row-level data (one row per unit), not aggregated tables."
+        )
+    if "expected_share" in roles and row_level:
+        raise UsageOptionError(
+            "--columns expected_share= is for aggregated tables, one row per stratum and variant. "
+            "Aggregate the rows first and map visitors= and the metric sums."
+        )
+    if "expected_share" in roles and "stratum" not in roles:
+        raise UsageOptionError(
+            "--columns expected_share= holds a split per stratum, so it needs stratum= too. For "
+            "one split over the whole table pass --expected-split."
         )
     metric = defaults.get("primary_metric")
     hint = ""

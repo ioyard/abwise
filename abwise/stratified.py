@@ -48,7 +48,12 @@ from .models import (
     StratumResult,
     VariantInput,
 )
-from .parsing import _ordered_stratum_variants, _split_arms, effective_correction
+from .parsing import (
+    _ordered_stratum_variants,
+    _split_arms,
+    effective_correction,
+    stratum_expected_split,
+)
 from .stats import (
     adjust_p_values,
     arpu_mean_and_var,
@@ -223,8 +228,10 @@ def stratum_data_risk_flags(inp: AnalysisInput) -> list[str]:
     if metric == "arpu" and any(v.visitors < 2 for s_vars in strata for v in s_vars):
         flags.append("insufficient_arpu_variance")
     if any(
-        not evaluate_srm(s_vars, expected_split=inp.expected_split, n_strata=len(strata)).passed
-        for s_vars in strata
+        not evaluate_srm(
+            s_vars, expected_split=stratum_expected_split(inp, stratum), n_strata=len(strata)
+        ).passed
+        for stratum, s_vars in zip(inp.strata, strata, strict=True)
     ):
         flags.append("stratum_srm_detected")
     if metric == "ratio" and any(has_few_clusters(s_vars) for s_vars in strata):
@@ -247,7 +254,9 @@ def stratum_data_risk_flags(inp: AnalysisInput) -> list[str]:
     return flags
 
 
-def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
+def evaluate_stratified(
+    inp: AnalysisInput, *, overall_draws_out: dict[str, np.ndarray] | None = None
+) -> StratifiedResult:
     """Evaluate per-stratum inference, stratum-weighted overall effects, and interaction tests."""
     control, treatments = _split_arms(inp.variants)
     metric = inp.primary_metric
@@ -291,7 +300,8 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
         s_control, s_treatments = _split_arms(s_vars)
         stratum_controls.append(s_control)
         stratum_treatments_list.append(s_treatments)
-        s_srm = evaluate_srm(s_vars, expected_split=inp.expected_split, n_strata=n_strata)
+        s_split = stratum_expected_split(inp, stratum)
+        s_srm = evaluate_srm(s_vars, expected_split=s_split, n_strata=n_strata)
 
         s_inp = AnalysisInput(
             experiment_name=f"{inp.experiment_name}:{stratum.name}",
@@ -304,7 +314,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             decision_policy=DecisionPolicy(enabled=False, thresholds=None, source="none"),
             random_seed=inp.random_seed,
             samples=inp.samples,
-            expected_split=inp.expected_split,
+            expected_split=s_split,
             priors=inp.priors,
             rope=inp.rope,
             relative_rope=inp.relative_rope,
@@ -437,6 +447,7 @@ def evaluate_stratified(inp: AnalysisInput) -> StratifiedResult:
             relative_rope=inp.relative_rope,
             use_rates_for_relative=True,
             control_is_zero=strat_ctrl_zero,
+            snapped_draws_out=overall_draws_out,
             undefined_mean=overall_undefined_mean,
             lower_is_better=inp.lower_is_better,
         )

@@ -45,7 +45,7 @@ Assign each unit a fixed outcome window and include it only after that window cl
 
 Never pool phases across a mid-test change in arm split (Kohavi, Tang & Xu 2020, chapters 3 and 15). Because most control units come from before the split change and most treatment units from after it, any time trend appears as treatment lift under every method, including `sequential`. Passing the blended split as `--expected-split` silences SRM without removing the bias.
 
-Ramp the share of total traffic entering the experiment while keeping the split between arms fixed. If the split must change, start a fresh `--state` file at the final split using only units first exposed after the change. To analyze a finished ramp test, run one `fixed` analysis stratified by phase and read `stratified.overall`.
+Ramp the share of total traffic entering the experiment while keeping the split between arms fixed. If the split must change, start a fresh `--state` file at the final split using only units first exposed after the change. To analyze a finished ramp test, run one `fixed` analysis stratified by phase, with each phase's own expected split (`strata[].expected_split`, or an `expected_share` column), and read `stratified.overall`. The pooled estimates are then null, and `--recommend` decides on `stratified.overall`.
 
 ### The estimate at an early stop
 
@@ -275,7 +275,7 @@ All other cases are `inconclusive`. Signs reverse for `direction: "increase"`.
 
 ## Standalone SRM check
 
-The sample ratio mismatch (SRM) check compares observed visitor counts against expected allocation weights. It fails at `p < 0.001` overall, or `p < 0.001 / S` within each of $S$ strata.
+The sample ratio mismatch (SRM) check compares observed visitor counts against expected allocation weights. It fails at `p < 0.001` overall, or `p < 0.001 / S` within each of $S$ strata. When strata have their own expected splits, the overall check expects their mean weighted by stratum visitors, $\sum_s (N_s / N)\,\pi_{s,a}$ for arm $a$.
 
 - **Large counts.** Chi-square goodness-of-fit test.
 - **Small arms (expected count below 1,000 in any arm).** Exact binomial test for two arms. For three or more arms, a seeded Monte Carlo chi-square test with the Besag-Clifford (1991) p-value stopping after 1,000 exceedances or 1,000,000 draws (minimum p-value roughly `1e-6`).

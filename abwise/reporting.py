@@ -709,6 +709,8 @@ def _exec_lift_bullet(
     cuped = _arm_means_cuped_adjusted(result)
     if cuped:
         metric_name += " (CUPED-adjusted)"
+    if result.pooled_null_reason is not None:
+        metric_name += " (stratum-weighted)"
     if _lower_is_better(result):
         metric_name += " (lower is better)"
     trt_disp = _fmt_exec_rate(focal.treatment_rate, metric)
@@ -1807,6 +1809,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         f"- Primary metric: `{result.analysis_settings.primary_metric}`",
     ]
     settings = result.analysis_settings
+    pooled = result.stratified is not None and result.pooled_null_reason is None
     if _lower_is_better(result):
         lines.append("- Primary direction: `decrease` (lower is better)")
     if settings.look_id is not None:
@@ -1856,7 +1859,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
+                _multiple_comparisons_line(mc, stratified=pooled),
                 "- Horizon assumption: Fixed-horizon (valid for a single planned look only; "
                 "do not peek repeatedly)",
             ]
@@ -1866,7 +1869,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
+                _multiple_comparisons_line(mc, stratified=pooled),
             ]
         )
         lines.extend(_group_sequential_lines(settings.group_sequential, looks_before_cap))
@@ -1875,7 +1878,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
+                _multiple_comparisons_line(mc, stratified=pooled),
                 f"- mSPRT tau (primary metric): "
                 f"`{settings.sequential_tau or 'default (10% of the average arm rate or mean)'}`",
             ]
@@ -2063,7 +2066,9 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
 
     bootstrap_ci = interp.get("bootstrap_ci")
     adjusted = _arm_means_cuped_adjusted(result)
-    for comp in result.comparisons:
+    if result.pooled_null_reason is not None:
+        lines.append(f"- Not estimated: {result.pooled_null_reason}")
+    for comp in [] if result.pooled_null_reason is not None else result.comparisons:
         lines.extend(
             _comparison_lines(
                 comp,
@@ -2092,7 +2097,8 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
     lines.extend(_stopped_arm_lines(result))
 
     if result.method == "bayesian" and result.bayesian_arms:
-        lines.extend(["", "## Joint Posterior Summary"])
+        weighted = " (stratum-weighted)" if result.pooled_null_reason is not None else ""
+        lines.extend(["", f"## Joint Posterior Summary{weighted}"])
         for arm in result.bayesian_arms:
             role = "control" if arm.is_control else "treatment"
             lines.append(

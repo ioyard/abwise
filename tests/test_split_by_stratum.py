@@ -1,0 +1,381 @@
+"""Strata that ran at different traffic splits, such as the phases of a ramp (#487)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+from typing import Any
+
+import numpy as np
+import pytest
+from conftest import invoke_fails, run_cli
+from scipy.stats import chisquare, norm
+from test_schema import validate_json_schema
+
+from abwise.engine import analyze, validate_analysis_input
+from abwise.models import AnalysisResult
+from abwise.parsing import parse_payload
+from abwise.reporting import build_markdown_report
+from abwise.schemas import get_schema
+
+# The issue's test: +0.30 pp in both phases, 4% baseline at 90/10 and then 5% at 50/50.
+RAMP = {
+    "p1": (
+        {"control": 0.9, "treatment": 0.1},
+        {"control": (90000, 3600), "treatment": (10000, 430)},
+    ),
+    "p2": (
+        {"control": 0.5, "treatment": 0.5},
+        {"control": (50000, 2500), "treatment": (50000, 2650)},
+    ),
+}
+COLUMNS = "variant=arm,visitors=users,conversions=orders,stratum=phase,expected_share=share"
+CSV = "phase,arm,users,orders,share\n" + "".join(
+    f"{phase},{arm},{n},{x},{split[arm]}\n"
+    for phase, (split, arms) in RAMP.items()
+    for arm, (n, x) in arms.items()
+)
+
+
+def _payload(phases: dict[str, Any] = RAMP, **extra: Any) -> dict[str, Any]:
+    return {
+        "method": "fixed",
+        "decision_policy": {"enabled": True},
+        "strata": [
+            {
+                "name": name,
+                "expected_split": split,
+                "variants": [
+                    {
+                        "name": arm,
+                        "visitors": n,
+                        "conversions": x,
+                        "is_control": arm == "control",
+                    }
+                    for arm, (n, x) in arms.items()
+                ],
+            }
+            for name, (split, arms) in phases.items()
+        ],
+        **extra,
+    }
+
+
+def _arpu_payload(means: dict[str, tuple[float, ...]], **extra: Any) -> dict[str, Any]:
+    """Three arms at 80/10/10 then equal thirds, unit variance; ``means`` holds each phase's."""
+    splits = {"p1": (8000, 1000, 1000), "p2": (4000, 4000, 4000)}
+    return {
+        "primary_metric": "arpu",
+        "strata": [
+            {
+                "name": phase,
+                "expected_split": list(sizes),
+                "variants": [
+                    {
+                        "name": arm,
+                        "visitors": n,
+                        "revenue_sum": n * mean,
+                        "revenue_sum_squares": (n - 1) + n * mean**2,
+                        "is_control": arm == "control",
+                    }
+                    for arm, n, mean in zip(("control", "a", "b"), sizes, means[phase], strict=True)
+                ],
+            }
+            for phase, sizes in splits.items()
+        ],
+        **extra,
+    }
+
+
+def _run(payload: dict[str, Any], **kwargs: Any) -> AnalysisResult:
+    result = analyze(parse_payload(payload), **kwargs)
+    assert validate_json_schema(payload, get_schema("analyze-input")) == []
+    out = json.loads(json.dumps(result.to_dict()))
+    assert validate_json_schema(out, get_schema("analyze-output")) == []
+    return result
+
+
+def test_ramp_ships_on_the_stratified_estimate() -> None:
+    result = _run(_payload())
+    overall = result.to_dict()["stratified"]["overall"][0]
+
+    # Cochran-Mantel-Haenszel variance with weights N_s / N.
+    diff = var = 0.0
+    for _, arms in RAMP.values():
+        (n_c, x_c), (n_t, x_t) = arms["control"], arms["treatment"]
+        n = n_c + n_t
+        pooled = (x_c + x_t) / n
+        diff += (n / 200_000) * (x_t / n_t - x_c / n_c)
+        var += (n / 200_000) ** 2 * pooled * (1 - pooled) * n / (n - 1) * (1 / n_c + 1 / n_t)
+    assert overall["absolute_lift"] == pytest.approx(0.003)
+    assert overall["p_value"] == pytest.approx(2 * norm.sf(diff / math.sqrt(var)), rel=1e-9)
+
+    assert result.recommendation is not None
+    assert result.recommendation.action == "ship_treatment"
+    assert result.recommendation.evidence.value == overall["p_value"]
+    assert "stratified.overall" in result.recommendation.rationale
+    assert result.risk_flags == []
+
+
+@pytest.mark.parametrize("method", ["fixed", "sequential", "bayesian"])
+def test_pooled_numbers_are_null_with_a_reason(method: str) -> None:
+    out = _run(_payload(method=method)).to_dict()
+    (row,) = out["comparisons"]
+    assert "stratified.overall" in row.pop("null_reason")
+    assert {k: v for k, v in row.items() if v is not None} == {
+        "treatment": "treatment",
+        "control": "control",
+        "metric": "conversion_rate",
+    }
+    assert out["bayesian_arms"] is None
+    assert out["stratified"]["overall"][0]["absolute_lift"] == pytest.approx(0.003)
+
+
+def test_srm_uses_each_split_and_their_visitor_weighted_mixture() -> None:
+    phases = copy.deepcopy(RAMP)
+    phases["p1"][1]["control"] = (90300, 3612)
+    result = _run(_payload(phases))
+    assert result.stratified is not None
+    n1, n2 = 100_300, 100_000
+    first, second = (s.srm for s in result.stratified.strata)
+    assert first.p_value == pytest.approx(chisquare([90300, 10000], [n1 * 0.9, n1 * 0.1]).pvalue)
+    assert second.p_value == pytest.approx(1.0)
+    treated = n1 * 0.1 + n2 * 0.5
+    assert result.srm.expected == pytest.approx([n1 + n2 - treated, treated])
+    assert result.srm.p_value == pytest.approx(
+        chisquare([140300, 60000], [n1 + n2 - treated, treated]).pvalue
+    )
+    assert validate_analysis_input(parse_payload(_payload(phases)))["srm"]["passed"]
+
+
+def test_a_phase_that_misses_its_own_split_still_blocks() -> None:
+    phases = copy.deepcopy(RAMP)
+    phases["p2"][1]["treatment"] = (48000, 2544)
+    result = _run(_payload(phases))
+    assert "stratum_srm_detected" in result.risk_flags
+    assert result.recommendation is not None
+    assert result.recommendation.action == "investigate_data_quality"
+
+
+def test_equal_splits_match_one_top_level_split() -> None:
+    even = {"control": (50000, 2000), "treatment": (50000, 2150)}
+    phases = {"p1": ({"control": 1, "treatment": 1}, even), "p2": ([0.5, 0.5], even)}
+    per_stratum = _run(_payload(phases)).to_dict()
+    single = _payload(phases, expected_split=[0.5, 0.5])
+    for stratum in single["strata"]:
+        del stratum["expected_split"]
+    top_level = _run(single).to_dict()
+    for out in (per_stratum, top_level):
+        del out["analysis_settings"]
+    assert per_stratum == top_level
+    assert per_stratum["comparisons"][0]["absolute_lift"] is not None
+
+
+def test_a_split_list_follows_the_stratum_s_own_arm_order() -> None:
+    payload = _payload()
+    payload["strata"][0]["variants"].reverse()
+    payload["strata"][0]["expected_split"] = [0.1, 0.9]
+    result = _run(payload)
+    assert result.stratified is not None
+    assert all(s.srm.passed for s in result.stratified.strata)
+    assert result.srm.passed
+
+
+def test_multi_arm_bayesian_regret_uses_the_stratum_weighted_draws() -> None:
+    # Both treatments win in each phase, but their pooled means are below the control's.
+    payload = _arpu_payload(
+        {"p1": (2.0, 2.1, 2.09), "p2": (0.2, 0.3, 0.29)},
+        method="bayesian",
+        decision_policy={"enabled": True, "max_relative_expected_loss": 0.02},
+    )
+    result = _run(payload)
+    weights = np.array([10000, 12000]) / 22000
+    control = float(weights @ [2.0, 0.2])
+    thresholds = result.to_dict()["analysis_settings"]["decision_policy"]["thresholds"]
+    assert thresholds["max_expected_loss"] == pytest.approx(0.02 * control)
+    assert result.recommendation is not None
+    assert result.recommendation.action == "ship_a"
+    assert result.recommendation.evidence.value == result.comparisons[0].probability_beats_control
+
+
+def test_too_few_visitors_in_one_stratum_is_not_decided() -> None:
+    payload = _arpu_payload(
+        {"p1": (2.0, 2.1, 2.1), "p2": (0.2, 0.3, 0.3)},
+        method="fixed",
+        decision_policy={"enabled": True},
+    )
+    phase = payload["strata"][0]
+    phase["expected_split"] = [10, 1, 1]
+    for arm, n in zip(phase["variants"], (10, 1, 1), strict=True):
+        arm.update(visitors=n, revenue_sum=2.0 * n, revenue_sum_squares=4.0 * n)
+    result = _run(payload)
+    assert result.recommendation is not None
+    assert result.recommendation.action == "continue_collecting_data"
+    assert "insufficient_arpu_variance" in result.recommendation.risk_flags
+
+
+@pytest.mark.parametrize("method", ["fixed", "sequential", "bayesian"])
+def test_aa_reads_the_stratified_estimate(method: str) -> None:
+    null = copy.deepcopy(RAMP)
+    null["p1"][1]["treatment"] = (10000, 400)
+    null["p2"][1]["treatment"] = (50000, 2500)
+    harmed = copy.deepcopy(null)
+    harmed["p2"][1]["treatment"] = (50000, 3500)
+    for phases, passes in ((null, True), (harmed, False)):
+        payload = _payload(phases, method=method)
+        check = _run(payload, aa_mode=True).aa_check
+        assert check is not None
+        assert check["passed"] is passes, check["reason"]
+
+
+def test_report_shows_the_stratified_lift_and_no_pooled_rows() -> None:
+    report = build_markdown_report(_run(_payload()))
+    assert "+0.30 pp" in report.split("## Summary")[0]
+    pooled = report.split("## Variant Comparisons")[1].split("## Stratified Analysis")[0]
+    assert "Not estimated" in pooled
+    assert "%" not in pooled
+
+
+def test_existing_stratified_input_keeps_its_hash() -> None:
+    payload = _payload()
+    for stratum in payload["strata"]:
+        del stratum["expected_split"]
+    assert analyze(parse_payload(payload)).analysis_settings.input_hash == PINNED_HASH
+
+
+PINNED_HASH = "sha256:54cef755a35c4591d91cf9efa54ccd72fa933c04e4f2a059a3a138374065b930"
+
+
+def _without_first_split() -> dict[str, Any]:
+    payload = _payload()
+    del payload["strata"][0]["expected_split"]
+    return payload
+
+
+def _first_split(split: Any) -> dict[str, Any]:
+    payload = _payload()
+    payload["strata"][0]["expected_split"] = split
+    return payload
+
+
+def _shares(first: float) -> dict[str, Any]:
+    payload = _payload()
+    for stratum, treated in zip(payload["strata"], (first, 0.5), strict=True):
+        del stratum["expected_split"]
+        for arm, share in zip(stratum["variants"], (1 - treated, treated), strict=True):
+            arm["expected_share"] = share
+    return payload
+
+
+def _split_and_share() -> dict[str, Any]:
+    payload = _shares(0.5)
+    payload["strata"][0]["expected_split"] = [0.5, 0.5]
+    return payload
+
+
+GUARDRAIL = {
+    "name": "latency",
+    "control": 100.0,
+    "treatment": 101.0,
+    "max_relative_change": 0.05,
+}
+SECONDARY = {
+    "name": "signup",
+    "metric": "conversion_rate",
+    "variants": [
+        {"name": "control", "visitors": 140000, "conversions": 700},
+        {"name": "treatment", "visitors": 60000, "conversions": 300},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        (_without_first_split(), "every stratum or none; missing for: 'p1'"),
+        (_payload(expected_split=[0.5, 0.5]), "top-level 'expected_split'"),
+        (_split_and_share(), "Use only one"),
+        (_first_split([0.9, 0.05, 0.05]), r"Stratum 'p1': expected_split length \(3\)"),
+        (_first_split({"control": 0.9, "typo": 0.1}), "Stratum 'p1': .*typo"),
+        (_first_split([0.9, 0]), "Stratum 'p1': .*positive"),
+        (_shares(0.1), "give each stratum its own 'expected_split'"),
+        (_payload(guardrails=[GUARDRAIL]), "guardrails cannot be combined"),
+        (_payload(secondary_metrics=[SECONDARY]), "secondary_metrics cannot be combined"),
+    ],
+)
+def test_rejected_input(payload: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        analyze(parse_payload(payload))
+
+
+def test_expected_share_column_matches_json(tmp_path) -> None:
+    table, payload = tmp_path / "ramp.csv", tmp_path / "ramp.json"
+    table.write_text(CSV)
+    payload.write_text(json.dumps(_payload()))
+    args = ("--method", "fixed", "--recommend", "--no-config", "--experiment-name", "x")
+    from_csv = run_cli("analyze", table, *args, "--columns", COLUMNS)
+    from_json = run_cli("analyze", payload, *args)
+    assert (from_csv.exit_code, from_json.exit_code) == (0, 0), from_csv.output
+    csv_out, json_out = json.loads(from_csv.stdout), json.loads(from_json.stdout)
+    roles = csv_out["analysis_settings"]["input_interpretation"]["column_roles"]
+    assert roles["expected_share"] == "share"
+    csv_hash, json_hash = (o.pop("analysis_settings")["input_hash"] for o in (csv_out, json_out))
+    assert csv_hash == json_hash
+    assert csv_out.pop("unmapped_columns") == []
+    for out in (csv_out, json_out):
+        out.pop("unmapped_columns", None)
+        del out["unmapped_column_count"]
+    assert csv_out == json_out
+
+
+@pytest.mark.parametrize("source", ["csv", "json"])
+def test_the_input_s_splits_win_over_the_config_split(tmp_path, source: str) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.abwise]\nexpected_split = [0.5, 0.5]\n")
+    path = tmp_path / f"ramp.{source}"
+    path.write_text(CSV if source == "csv" else json.dumps(_payload()))
+    columns = ("--columns", COLUMNS) if source == "csv" else ()
+    result = run_cli("analyze", path, "--method", "fixed", *columns, cwd=tmp_path)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["risk_flags"] == []
+
+
+def test_expected_split_flag_overrides_json_strata(tmp_path) -> None:
+    path = tmp_path / "ramp.json"
+    path.write_text(json.dumps(_payload()))
+    result = run_cli("analyze", path, "--method", "fixed", "--no-config", "--expected-split", "1,1")
+    assert result.exit_code == 0, result.output
+    assert "stratum_srm_detected" in json.loads(result.stdout)["risk_flags"]
+
+
+AGGREGATED = "variant=arm,visitors=users,conversions=orders,expected_share=share"
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("--columns", AGGREGATED), "needs stratum="),
+        (
+            ("--columns", "variant=arm,outcome=orders,stratum=phase,expected_share=share"),
+            "aggregated tables",
+        ),
+        (("--columns", COLUMNS, "--expected-split", "0.5,0.5"), "--expected-split"),
+        (("--columns", COLUMNS, "--winsorize", "0.99"), "--winsorize"),
+    ],
+)
+def test_rejected_column_combinations(tmp_path, args: tuple[str, ...], message: str) -> None:
+    path = tmp_path / "ramp.csv"
+    path.write_text(CSV)
+    result = run_cli("analyze", path, "--method", "fixed", "--no-config", *args)
+    invoke_fails(result, 2, message)
+
+
+def test_state_stays_rejected(tmp_path) -> None:
+    path, state = tmp_path / "ramp.csv", tmp_path / "state.json"
+    path.write_text(CSV)
+    result = run_cli(
+        "analyze", path, "--method", "sequential", "--no-config", "--columns", COLUMNS,
+        "--state", state,
+    )  # fmt: skip
+    invoke_fails(result, 2, "--state")
+    assert not state.exists()
