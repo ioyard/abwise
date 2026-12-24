@@ -45,6 +45,7 @@ DOCUMENTED_KEYS = {
     "method": ("str",),
     "primary_metric": ("str",),
     "primary_direction": ("str",),
+    "control": ("str",),
     "quantile": NUMBER,
     "alpha": NUMBER,
     "correction": ("str",),

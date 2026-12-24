@@ -965,6 +965,10 @@ def _blank_outcome_imbalance(interpretation: dict[str, Any]) -> dict[str, Any] |
     return None
 
 
+def _control_is_inferred(interpretation: dict[str, Any]) -> bool:
+    return interpretation.get("control_source") == "first_variant"
+
+
 def _input_risk_flags(interpretation: dict[str, Any]) -> list[str]:
     flags = _unit_risk_flags(interpretation)
     checks = interpretation.get("unit_checks")
@@ -974,7 +978,7 @@ def _input_risk_flags(interpretation: dict[str, Any]) -> list[str]:
         flags.append("blank_outcomes")
     if _blank_outcome_imbalance(interpretation) is not None:
         flags.append("blank_outcome_imbalance")
-    if interpretation.get("control_source") == "first_variant":
+    if _control_is_inferred(interpretation):
         flags.append("control_inferred")
     return flags
 

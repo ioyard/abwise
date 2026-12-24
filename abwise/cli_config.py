@@ -15,7 +15,7 @@ from typing import Any, NoReturn
 import click
 
 from .jsonio import WorkbookInputError, decode_utf8, loads_json
-from .models import BAYESIAN_POLICY_KEYS
+from .models import BAYESIAN_POLICY_KEYS, NamedControl
 
 Rows = Sequence[dict[str, Any]]
 TableSource = tuple[Rows, Callable[..., dict[str, Any]]]
@@ -265,6 +265,7 @@ _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
     "method": ("str",),
     "primary_metric": ("str",),
     "primary_direction": ("str",),
+    "control": ("str",),
     "quantile": _NUMBER,
     "alpha": _NUMBER,
     "correction": ("str",),
@@ -729,6 +730,48 @@ def _stdin_format(raw: str, input_format: str | None) -> str:
     return input_format or ("json" if raw.lstrip().startswith(("{", "[")) else "csv")
 
 
+def _named_control(
+    flag: str | None, config: dict[str, Any], config_source: str | None
+) -> NamedControl | None:
+    if flag is not None:
+        return NamedControl(flag, "cli", f"--control {flag!r}")
+    if config.get("control") is None:
+        return None
+    name = config["control"].strip()
+    where = f"set in [tool.abwise] in {config_source}"
+    label = f"control {name!r} ({where}; override it with --control or pass --no-config)"
+    return NamedControl(name, "config", label)
+
+
+def _name_json_control(payload: dict[str, Any], chosen: NamedControl) -> None:
+    from .connectors import resolve_control
+    from .table import variant_name
+
+    strata = payload.get("strata")
+    holders = [payload, *(strata if isinstance(strata, list) else [])]
+    groups = [
+        [row for row in holder["variants"] if isinstance(row, dict) and row.get("name")]
+        for holder in holders
+        if isinstance(holder, dict) and isinstance(holder.get("variants"), list)
+    ]
+    names = list(dict.fromkeys(variant_name(row["name"]) for rows in groups for row in rows))
+    if not names:
+        return
+    for rows in groups:
+        declared = {
+            variant_name(row["name"]): row["is_control"]
+            for row in rows
+            if isinstance(row.get("is_control"), bool)
+        }
+        flags = resolve_control(names, declared, chosen)
+        for row in rows:
+            if row.get("is_control") is None:
+                row["is_control"] = flags[variant_name(row["name"])]
+    interpretation = payload.get("input_interpretation") or {"source_type": "json"}
+    if isinstance(interpretation, dict):
+        payload["input_interpretation"] = {**interpretation, "control_source": chosen.source}
+
+
 def _load_analysis_payload(
     *,
     input_path: str,
@@ -737,6 +780,7 @@ def _load_analysis_payload(
     defaults: dict[str, Any],
     config_payload: dict[str, Any],
     config_source: str | None = None,
+    control: str | None = None,
     winsorize_cap: Callable[[str, float], tuple[float | None, int | None]] | None = None,
 ) -> tuple[dict[str, Any], TableSource | None]:
     from .connectors import (
@@ -760,8 +804,11 @@ def _load_analysis_payload(
         defaults.get("cuped_folds") is not None or config_payload.get("cuped_folds") is not None
     )
     config_columns = config_payload.get("columns")
+    chosen_control = _named_control(control, config_payload, config_source)
     config_payload = {
-        k: v for k, v in config_payload.items() if k not in {"columns", "cuped_r_squared"}
+        k: v
+        for k, v in config_payload.items()
+        if k not in {"columns", "control", "cuped_r_squared"}
     }
     config_method = config_payload.get("method")
     config_primary_metric = (
@@ -791,6 +838,8 @@ def _load_analysis_payload(
         input_payload = loads_json_input(raw)
         if not isinstance(input_payload, dict):
             raise ValueError("Input must be a JSON object.")
+        if chosen_control is not None:
+            _name_json_control(input_payload, chosen_control)
         input_method = input_payload.get("method")
         method = _require_method(defaults.get("method"), input_method, config_method)
         reject_config_recommendation(method, input_payload.get("decision_policy"))
@@ -851,6 +900,7 @@ def _load_analysis_payload(
         ),
         defaults,
     )
+    merged_defaults["control"] = chosen_control
     if winsorize_cap is not None and merged_defaults.get("winsorize") is not None:
         merged_defaults["_winsorize_cap"] = winsorize_cap(method, merged_defaults["winsorize"])
 

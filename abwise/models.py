@@ -1,7 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Literal
+
+
+@dataclass(frozen=True)
+class NamedControl:
+    """The control arm the caller named; ``label`` says in errors where the name came from."""
+
+    name: str
+    source: Literal["cli", "config"]
+    label: str
 
 
 @dataclass

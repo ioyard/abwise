@@ -27,6 +27,8 @@ def _analyze(tmp_path: Path, rows: Sequence[tuple[str, float]], *extra: str) -> 
         "arpu",
         "--recommend",
         "--no-config",
+        "--control",
+        "c",
         *extra,
     )
 
