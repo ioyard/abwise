@@ -333,7 +333,10 @@ def config_error_message(
     config_source: str | None,
     merged_input: dict[str, Any] | None = None,
     keys: Sequence[str] = _ANALYZE_CONFIG_KEYS,
+    advise: bool = True,
 ) -> str | None:
+    """``message`` naming the config that set what it is about, or None when none did."""
+    original = message
     blamed = []
     for key in keys:
         if key not in config or flags.get(key) is not None:
@@ -353,6 +356,8 @@ def config_error_message(
     keys_named = " and ".join(blamed)
     flag_keys = [key for key in blamed if key not in _CONFIG_ONLY_ANALYZE_KEYS]
     verb, pronoun = ("is", "it") if len(blamed) == 1 else ("are", "them")
+    if not advise:
+        return f"{original} This {keys_named} {verb} set in [tool.abwise] in {config_source}."
     if flag_keys:
         flags_hint = " or ".join("--" + key.replace("_", "-") for key in flag_keys)
         return (

@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import shlex
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -759,13 +760,16 @@ class GroupSequentialHistory(LookHistory):
         self._rewind_if_replay(inp, find_mismatches)
         if self._data is not None:
             mismatches = find_mismatches()
+            plan = f"--max-n-total {self.max_n_total} --spending {self.spending}"
+            if self.planned_split:
+                plan += f" --planned-split {shlex.quote(format_split(self.planned_split))}"
             self._reject_turned_direction(
                 inp,
                 mismatches,
                 test="group-sequential test",
                 route="The recommendation and the report depend on it. If "
                 f"{inp.primary_direction} is right, replay every look in order into a new state "
-                f"file with --primary-direction {inp.primary_direction}.",
+                f"file with --primary-direction {inp.primary_direction} {plan}.",
             )
             if mismatches:
                 fell = self._count_mismatches(inp, self.looks[-1:])

@@ -357,11 +357,20 @@ def test_a_state_file_keeps_its_direction_and_an_old_one_means_increase(
     route = {
         "sequential": "this file's sequential_tau as --sequential-tau",
         "group-sequential": "replay every look in order into a new state file with "
-        "--primary-direction decrease",
+        "--primary-direction decrease --max-n-total 400000 --spending obrien-fleming",
         "bayesian": "start a new state file",
     }[method]
     listed = "primary_direction: 'increase' in the state file, 'decrease' now"
     invoke_fails(run_cli(*turned), 1, listed, route)
+
+    # A config value must not add "pass --no-config": that would go back to the recorded direction.
+    config = tmp_path / "pyproject.toml"
+    config.write_text('[tool.abwise]\nprimary_direction = "decrease"\n', encoding="utf-8")
+    from_config = run_cli("analyze", first, *args, cwd=tmp_path)
+    invoke_fails(from_config, 1, listed, route, f"set in [tool.abwise] in {config}.")
+    assert "--no-config" not in from_config.stderr
+    assert "override it" not in from_config.stderr
+
     forced = 2 if method == "group-sequential" else 1
     invoke_fails(run_cli(*turned, "--force"), forced, "--force")
     assert state.read_text(encoding="utf-8") == before

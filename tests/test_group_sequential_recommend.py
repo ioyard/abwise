@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import invoke_ok, run_cli
+from conftest import invoke_fails, invoke_ok, run_cli
 from test_group_sequential import DAYS, RAMP, run_look, run_look_ok, write_arms
 from test_schema import validate_json_schema
 
@@ -176,6 +176,24 @@ def test_a_look_with_a_broken_split_does_not_override_a_gain_in_the_report(
     [evidence] = [x for x in report.splitlines() if x.startswith("- **Evidence**")]
     assert "crossed the upper boundary at look 1" in evidence
     assert "significant positive lift" in evidence
+
+
+def test_a_crossing_at_a_look_with_a_broken_split_does_not_end_the_test(tmp_path: Path) -> None:
+    data = write_arms(tmp_path / "1.json", {"control": (12000, 1200), "B": (9000, 1400)})
+    report = run_look(tmp_path, data, "--max-n-total", "60000", "--recommend", "--text").output
+    assert "investigate data quality first" in report
+    assert "crossed the boundary at look 1" in report
+    assert "the test can stop" not in report
+
+
+def test_the_replay_advice_repeats_the_plan(tmp_path: Path) -> None:
+    plan = ("--spending", "pocock", "--planned-split", "control=1,t=1")
+    first = write_arms(tmp_path / "1.json", {"control": (5000, 500), "t": (5000, 520)})
+    run_look_ok(tmp_path, first, "--max-n-total", "60000", *plan)
+    later = write_arms(tmp_path / "2.json", {"control": (20000, 1900), "t": (20000, 2400)})
+    turned = run_look(tmp_path, later, "--primary-direction", "decrease")
+    advice = "--max-n-total 60000 --spending pocock --planned-split control=1,t=1."
+    invoke_fails(turned, 1, f"--primary-direction decrease {advice}")
 
 
 def test_a_loss_proven_when_alpha_runs_out_stands_at_later_looks(tmp_path: Path) -> None:

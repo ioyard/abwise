@@ -920,7 +920,8 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             boundary = f"no alpha to spend at look {gs['look_number']}"
         rec = result.recommendation
         goes_on = rec is not None and rec.action == "continue_collecting_data"
-        can_stop = "" if goes_on else "; the test can stop"
+        unreliable = crossing is not None and crossing.look in gs["srm_failed_looks"]
+        can_stop = "" if goes_on or unreliable else "; the test can stop"
         if crossing is not None and crossing.look < gs["look_number"]:
             upper = crossing.z > 0
             side = "upper" if upper else "lower"
