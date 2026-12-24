@@ -33,13 +33,17 @@ def risk_flags_schema(meanings: dict[str, str]) -> dict[str, Any]:
 
 _VALIDATE_RISK_FLAGS: dict[str, str] = {
     "pre_trend_violation": (
-        "Treated and never-treated units were not moving in parallel before treatment "
+        "Treated and comparison units were not moving in parallel before treatment "
         "(pre_trend.status 'failed'): do not read the estimate as the effect."
     ),
-    "pre_trend_untested": "Fewer than 2 pre-treatment periods, so parallel trends are untested.",
+    "pre_trend_untested": (
+        "Fewer than 2 pre-treatment periods, so parallel trends are untested (staggered: for the "
+        "first cohort at least, whose pre_trend_p_value is null)."
+    ),
     "few_clusters": (
-        "Under 5 treated or 5 never-treated units, or under 4 degrees of freedom: the test has "
-        "little power and its p-value is approximate."
+        "Under 5 treated or 5 never-treated units (staggered: under 5 in any launch cohort or "
+        "the never-treated group), or under 4 degrees of freedom: the test has little power and "
+        "its p-value is approximate."
     ),
     "zero_variance": (
         "The residual variance is 0, so there is no p-value or interval. In --validate-only: all "
@@ -48,6 +52,10 @@ _VALIDATE_RISK_FLAGS: dict[str, str] = {
     "negative_weights": (
         "Over 5% of the treated weight is negative (panel.negative_weight_share), so the estimate "
         "can be badly off if the effect varies between units or periods."
+    ),
+    "treated_cells_not_estimated": (
+        "Staggered: no unit was still untreated in some treated unit-periods, so effect.estimate "
+        "leaves them out. cohorts[].last_estimated_period shows what it covers."
     ),
 }
 _RISK_FLAGS: dict[str, str] = {
@@ -79,7 +87,10 @@ def _shared_properties() -> dict[str, Any]:
             "n_treated_observations": count,
             "first_period": text,
             "last_period": text,
-            "treatment_start": {"type": ["string", "null"]},
+            "treatment_start": {
+                "type": ["string", "null"],
+                "description": "Null unless every treated unit starts together (common_timing).",
+            },
             "negative_weight_share": {"type": "number", "minimum": 0},
         }
     )
@@ -94,7 +105,11 @@ def _shared_properties() -> dict[str, Any]:
                     "the estimate by effect_bias_at_minimum_detectable_slope."
                 ),
             },
-            "n_pre_periods": {"type": ["integer", "null"], "minimum": 0},
+            "n_pre_periods": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "description": "Periods before the first launch.",
+            },
             "p_value": {
                 **_p_value(),
                 "description": (
@@ -102,7 +117,13 @@ def _shared_properties() -> dict[str, Any]:
                     "tests run."
                 ),
             },
-            "slope_difference": _optional_number(),
+            "slope_difference": {
+                **_optional_number(),
+                "description": (
+                    "Treated minus comparison slope before launch. Staggered: averaged over "
+                    "cohorts, weighted by how far a trend would shift effect.estimate."
+                ),
+            },
             "slope_standard_error": {"type": ["number", "null"], "minimum": 0},
             "slope_p_value": _p_value(),
             "minimum_detectable_slope": {"type": ["number", "null"], "minimum": 0},
@@ -112,7 +133,13 @@ def _shared_properties() -> dict[str, Any]:
                 "type": ["number", "null"],
                 "minimum": 0,
             },
-            "joint_p_value": _p_value(),
+            "joint_p_value": {
+                **_p_value(),
+                "description": (
+                    "Test that the gap was constant before launch. Staggered: that no cohort had "
+                    "a slope gap (Bonferroni over cohorts)."
+                ),
+            },
             "reason": {"type": ["string", "null"]},
         }
     )
@@ -120,11 +147,69 @@ def _shared_properties() -> dict[str, Any]:
         "schema_version": {"type": "string", "const": SCHEMA_VERSION},
         "abwise_version": ABWISE_VERSION,
         "method": {"type": "string", "const": "did"},
-        "design": {"type": "string", "enum": ["common_timing", "switchback"]},
+        "design": {"type": "string", "enum": ["common_timing", "switchback", "staggered"]},
+        "comparison_group": {
+            "enum": ["never_treated", "not_yet_treated", None],
+            "description": (
+                "The units a staggered rollout's cohorts were compared with, from "
+                "--comparison-group. The estimate assumes treated units would have moved in "
+                "parallel with them, and that no unit reacted before its own launch. Null for "
+                "other designs."
+            ),
+        },
         "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
         "panel": panel,
         "pre_trend": pre_trend,
         "risk_flags": risk_flags_schema(_VALIDATE_RISK_FLAGS),
+    }
+
+
+def _cohorts() -> dict[str, Any]:
+    count = {"type": "integer", "minimum": 0}
+    text_or_null = {"type": ["string", "null"]}
+    cohort = _object(
+        {
+            "treatment_start": {"type": "string"},
+            "last_estimated_period": {
+                **text_or_null,
+                "description": "The last period in which some unit was still untreated.",
+            },
+            "n_units": count,
+            "n_treated_observations": {
+                **count,
+                "description": (
+                    "Treated unit-periods behind this estimate, and its weight in effect.estimate."
+                ),
+            },
+            "fewest_comparison_units": {
+                **count,
+                "description": "Comparison units in the period that had the fewest.",
+            },
+            "pre_trend_p_value": {
+                **_p_value(),
+                "description": "This cohort's own pre-launch slope test, not adjusted.",
+            },
+            "null_reason": text_or_null,
+            "estimate": _optional_number(),
+            "standard_error": {"type": ["number", "null"], "minimum": 0},
+            "df": {"type": ["number", "null"], "exclusiveMinimum": 0},
+            "t_statistic": _optional_number(),
+            "p_value": {
+                **_p_value(),
+                "description": "Not adjusted for the number of cohorts.",
+            },
+            "ci_low": _optional_number(),
+            "ci_high": _optional_number(),
+            "significant": {"type": "boolean"},
+        }
+    )
+    return {
+        "type": ["array", "null"],
+        "items": cohort,
+        "description": (
+            "Staggered rollouts only: one entry per launch cohort. The entries share comparison "
+            "units, so never combine their standard errors; effect already does."
+        ),
     }
 
 
@@ -199,9 +284,11 @@ def build_did_output_schema() -> dict[str, Any]:
                 "abwise_version": shared["abwise_version"],
                 "method": shared["method"],
                 "design": shared["design"],
+                "comparison_group": shared["comparison_group"],
                 "alpha": shared["alpha"],
                 "standard_error_type": {"type": "string", "const": "cluster_robust_cr2"},
                 "effect": effect,
+                "cohorts": _cohorts(),
                 "panel": shared["panel"],
                 "pre_trend": shared["pre_trend"],
                 "leave_one_out": _leave_one_out(),
@@ -231,6 +318,7 @@ def build_did_validate_output_schema() -> dict[str, Any]:
                 "valid": {"type": "boolean", "const": True},
                 "method": shared["method"],
                 "design": shared["design"],
+                "comparison_group": shared["comparison_group"],
                 "alpha": shared["alpha"],
                 "panel": shared["panel"],
                 "pre_trend": shared["pre_trend"],

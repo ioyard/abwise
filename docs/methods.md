@@ -357,12 +357,20 @@ When whole accounts, households, or stores are randomized, analyzing individual 
 
 ### Staggered rollouts
 
-`abwise did` rejects staggered launch dates because two-way fixed effects can be severely biased under staggered timing. Analyze one launch cohort at a time against never-treated units (Callaway & Sant'Anna 2021).
+Two-way fixed effects can be severely biased when units launch at different times. With `--comparison-group`, `abwise did` instead estimates Callaway & Sant'Anna (2021) group-time effects without covariates. For cohort $g$ (first treated in period $g$) in period $t \ge g$,
 
-- **All units eventually treated.** Use the last cohort as controls and drop all periods from its launch onward (assuming no anticipation effect).
-- **Rollbacks.** Code `treated = 1` from switch-off onward against units that stay on. The estimate is the effect of switching off (sign reversed) and assumes the original effect had stabilized.
-- **Single-unit cohorts** have no cluster-robust standard error and require synthetic control or placebo methods outside `abwise`.
-- **Combining cohorts.** Weight each cohort's `effect.estimate` by `panel.n_treated_observations`, but **never combine their standard errors**. Shared controls correlate cohort estimates, making naive combined standard errors too small (10% to 19% false positives in null simulations). Report individual cohort intervals and any combined estimate without an interval.
+$$\widehat{ATT}(g,t) = \overline{(y_t - y_{g-1})}_{g} - \overline{(y_t - y_{g-1})}_{C(g,t)}$$
+
+`cohorts[].estimate` averages these over $t$, and `effect.estimate` averages them over all treated unit-periods with a comparison unit. Cohort sizes are treated as fixed.
+
+- **Comparison group.** $C(g,t)$ is the never-treated units, or with `not-yet-treated` every unit still untreated in $t$. The choice is an identifying assumption, so choose it before seeing results. `not-yet-treated` has more controls but also needs launch dates not to be set by how a unit was already trending.
+- **No early reaction.** Both groups need units not to react before their own launch, because the last period before launch is the baseline. An early reaction can hide a real effect, and the pre-trend check can miss it. If units could react early, for example to an announcement, code `treated = 1` from that date.
+- **All units eventually treated.** Under `not-yet-treated`, the last cohort is only a comparison, and periods from its launch onward are left out (`treated_cells_not_estimated`).
+- **Standard error.** Each estimate is a contrast of cohort means, so each unit enters once however many cohorts it is a control for. The variance is CR2 clustered by unit on the cohort-by-period regression. Degrees of freedom are the smaller of Welch's and a Satterthwaite value using one covariance pooled over cohorts.
+- **Few never-treated units.** In simulations with 55 to 74 units and 2 to 5 never-treated, 95% intervals covered 94% to 100% on average, and 92% in the worst case, where the never-treated units were twice as noisy as the rest. With 2 never-treated units instead of 5, the median interval was 3 to 5 times wider under `never-treated` and 2 to 4 times wider under `not-yet-treated`. False positives reached 10% when a group of 2 units was 3 times noisier than the rest; `few_clusters` fires for any group under 5 units.
+- **Groups of one.** A cohort or never-treated group of one unit is rejected. Borrowing its variance from other cohorts gave up to 50% false positives when that unit was 3 times noisier.
+- **Pre-trend check.** Tests linear slopes only: the weighted average gap and, with Bonferroni, each cohort's own gap. Each slope gap uses the comparison units of the effect it checks, weighted by distance from the base period, so `effect_bias_at_minimum_detectable_slope` allows for later launchers leaving the comparison group.
+- **Staggered rollbacks** are not combined. Analyze one switch-off cohort at a time against never-treated units, keeping the original coding. If controls stay treated instead, code `treated = 1` from switch-off onward: the sign reverses, and the estimate assumes the original effect had stabilized.
 
 ### One market randomized over time
 

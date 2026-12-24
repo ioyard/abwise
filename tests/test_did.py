@@ -711,7 +711,10 @@ def _design_error(treated: list[list[int]], message: str) -> None:
 
 def test_unsupported_designs_are_rejected():
     off = [0, 0, 0, 0]
-    _design_error([[0, 1, 1, 1], [0, 0, 1, 1], off, off], "Staggered.*see 'Staggered rollouts'")
+    _design_error(
+        [[0, 1, 1, 1], [0, 0, 1, 1], off, off],
+        "Staggered.*--comparison-group.*See 'Staggered rollouts'",
+    )
     _design_error([off] * 4, "No row is treated")
     _design_error(
         [[1] * 4, [1] * 4, off, off],

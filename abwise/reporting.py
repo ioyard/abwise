@@ -2437,10 +2437,14 @@ def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
         )
     text = {
         "pre_trend_violation": (
-            "the pre-trend check failed: treated and never-treated units were not moving in "
+            "the pre-trend check failed: treated and comparison units were not moving in "
             "parallel before treatment, so do not read the estimate as the effect of treatment"
         ),
-        "pre_trend_untested": "there are too few periods before treatment to test pre-trends",
+        "pre_trend_untested": (
+            "there are too few periods before treatment to test pre-trends"
+            if result["pre_trend"]["status"] == "not_testable"
+            else "the first cohort has too few periods before launch to test its pre-trend"
+        ),
         "few_clusters": (
             "there are few clusters, so the test has little power and leans on units having "
             "similar noise"
@@ -2453,6 +2457,10 @@ def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
             f"{share:.1%} of the treatment weight is negative: if the effect differs between "
             "units or periods the estimate can be badly off, even in sign (check the schedule "
             "was not a staggered rollout)"
+        ),
+        "treated_cells_not_estimated": (
+            "some treated unit-periods had no untreated unit left to compare with, so the "
+            "estimate leaves them out (see Launch Cohorts)"
         ),
         "influential_unit": influential,
     }
@@ -2501,6 +2509,10 @@ def _did_executive_summary_lines(result: dict[str, Any]) -> list[str]:
             "(cluster-robust by unit, CR2)."
         )
 
+    compared = ""
+    if result["comparison_group"] is not None:
+        compared = f", all cohorts combined, against {_did_comparison(result)}"
+
     trend = {
         "passed": "pre-trend check passed",
         "failed": "pre-trend check failed",
@@ -2519,9 +2531,45 @@ def _did_executive_summary_lines(result: dict[str, Any]) -> list[str]:
     return [
         "## Executive Summary",
         _did_status_bullet(result),
-        f"- **Effect**: {estimate} per unit-period ({interval}; {relative}).",
+        f"- **Effect**: {estimate} per unit-period{compared} ({interval}; {relative}).",
         f"- **Evidence**: {evidence}",
         f"- **Data quality**: {quality}.",
+    ]
+
+
+def _did_comparison(result: dict[str, Any]) -> str:
+    if result["comparison_group"] == "never_treated":
+        return "never-treated units"
+    never = " and never-treated" if result["panel"]["n_never_treated_units"] else ""
+    return f"units not yet treated (later launches{never})"
+
+
+def _did_cohort_lines(result: dict[str, Any]) -> list[str]:
+    if result["cohorts"] is None:
+        return []
+    confidence = _did_confidence(result["alpha"])
+    lines = [
+        "## Launch Cohorts",
+        f"| Launch | Units | Estimated to | Fewest comparison units | Estimate | {confidence} "
+        "confidence interval | p-value |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for cohort in result["cohorts"]:
+        interval = "n/a"
+        if cohort["ci_low"] is not None:
+            interval = f"[{_fmt_did(cohort['ci_low'])}, {_fmt_did(cohort['ci_high'])}]"
+        lines.append(
+            f"| `{cohort['treatment_start']}` | {cohort['n_units']} "
+            f"| {cohort['last_estimated_period'] or 'not estimated'} "
+            f"| {cohort['fewest_comparison_units']} | {_fmt_did(cohort['estimate'])} "
+            f"| {interval} | {_fmt_did(cohort['p_value'])} |"
+        )
+    return [
+        *lines,
+        "",
+        "Cohorts share comparison units, so their intervals must not be combined by hand. "
+        "Cohort p-values are not adjusted for the number of cohorts.",
+        "",
     ]
 
 
@@ -2578,19 +2626,29 @@ def render_did_report(result: dict[str, Any]) -> str:
         "",
         "## Panel Summary",
         f"- Design: `{result['design']}`",
+        *(
+            [f"- Comparison group: {_did_comparison(result)}"]
+            if result["comparison_group"] is not None
+            else []
+        ),
         f"- Units: {panel['n_units']} ({panel['n_ever_treated_units']} ever treated, "
         f"{panel['n_never_treated_units']} never treated)",
         f"- Periods: {panel['n_periods']}",
         f"- Observations: {panel['n_observations']} ({panel['n_treated_observations']} treated)",
         f"- Window: `{panel['first_period']}` to `{panel['last_period']}`",
         f"- Treatment start: `{panel['treatment_start'] or 'n/a'}`",
-        f"- TWFE negative weight share: {_fmt_pct(panel['negative_weight_share'])}",
+        *(
+            [f"- TWFE negative weight share: {_fmt_pct(panel['negative_weight_share'])}"]
+            if result["design"] != "staggered"
+            else []
+        ),
         "",
         "## Treatment Effect",
         "| Quantity | Value |",
         "| --- | --- |",
         *(f"| {name} | {value} |" for name, value in rows),
         "",
+        *_did_cohort_lines(result),
         *_did_detectable_trend_lines(pre_trend),
         "## Pre-Trend Check",
         f"- Status: `{pre_trend['status']}`",

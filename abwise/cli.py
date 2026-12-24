@@ -1617,6 +1617,7 @@ Examples:
   abwise did examples/geo_panel.csv --columns unit=region,period=week,outcome=sales,treated=live
   abwise did panel.xlsx --sheet Panel --output result.json
   abwise did panel.csv --validate-only
+  abwise did rollout.csv --comparison-group not-yet-treated
   abwise did panel.csv --output did.json --report did.md
   abwise did panel.csv --text
   cat panel.csv | abwise did -
@@ -1651,6 +1652,17 @@ Examples:
 )
 @click.option("--alpha", type=float, default=0.05, show_default=True, help="Significance level.")
 @click.option(
+    "--comparison-group",
+    type=click.Choice(["never-treated", "not-yet-treated"]),
+    default=None,
+    help=(
+        "Staggered rollouts only, and required for them: the units each launch cohort is assumed "
+        "to have moved in parallel with. 'never-treated' uses units that never launch. "
+        "'not-yet-treated' uses those plus units that launch later, until they do. Both assume "
+        "that no unit reacts before its own launch."
+    ),
+)
+@click.option(
     "--validate-only",
     is_flag=True,
     help="Check the panel and run pre-flight diagnostics without estimating the effect.",
@@ -1679,6 +1691,7 @@ def did(
     columns: str | None,
     sheet: str | None,
     alpha: float,
+    comparison_group: str | None,
     validate_only: bool,
     output_path: str | None,
     report_path: str | None,
@@ -1728,7 +1741,7 @@ def did(
         else:
             rows = read_table(input_path, sheet, mapping)
         run = validate_panel if validate_only else analyze_panel
-        result = run(build_panel(rows, headers), alpha=alpha)
+        result = run(build_panel(rows, headers), alpha=alpha, comparison_group=comparison_group)
     except HeadersNotFound as exc:
         raise click.UsageError(explain_missing_headers(exc, list(given))) from exc
     except UsageOptionError as exc:

@@ -2,13 +2,14 @@
 
 Two-way fixed effects ``y_it = a_i + g_t + tau * d_it + e_it``, with standard errors clustered by
 unit, the CR2 correction and Bell-McCaffrey degrees of freedom (Pustejovsky & Tipton, 2018).
-Leave-one-out refits follow MacKinnon, Nielsen & Webb (2023).
+Leave-one-out refits follow MacKinnon, Nielsen & Webb (2023). Staggered rollouts use
+Callaway & Sant'Anna (2021) instead of two-way fixed effects (``did_staggered``).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -17,6 +18,18 @@ from typing import Any
 
 import numpy as np
 
+from .did_staggered import (
+    NEVER_TREATED,
+    NOT_YET_TREATED,
+    CohortEffect,
+    Cohorts,
+    cohort_effects,
+    combined_contrast,
+    fit_contrast,
+    group_by_launch,
+    treated_cells,
+    trend_bias_contrast,
+)
 from .frequentist import noncentral_t_two_sided_power, student_t_ppf, student_t_two_sided_p
 from .models import SCHEMA_VERSION
 from .planning import _smallest_reaching
@@ -35,6 +48,7 @@ _FEW_DF_TOLERANCE = 1e-9
 _NEGATIVE_WEIGHT_SHARE = 0.05
 _DETECTABLE_SLOPE_POWER = 0.8
 MAX_LEAVE_ONE_OUT_CELLS = 1_000_000_000
+_TOO_FEW_PRE_PERIODS = "Testing pre-trends needs at least 2 periods before treatment."
 _TREATED_WORDS = {"1": True, "true": True, "yes": True, "y": True}
 _UNTREATED_WORDS = {"0": False, "false": False, "no": False, "n": False}
 
@@ -244,8 +258,69 @@ _ONE_MARKET = (
 )
 
 
-def _design(panel: Panel) -> str:
-    """``common_timing`` or ``switchback``. Staggered adoption and unidentified designs raise."""
+def _unit_names(panel: Panel, rows: np.ndarray) -> list[str]:
+    names = [repr(panel.units[i]) for i in np.flatnonzero(rows)]
+    if len(names) > 5:
+        names[5:] = [f"{len(names) - 5} more"]
+    return names
+
+
+def _check_staggered(panel: Panel, comparison_group: str) -> None:
+    """Raise unless every cohort and the comparison group can give an effect with an interval."""
+    d = panel.treated
+    stops = (d[:, :-1] & ~d[:, 1:]).any(axis=1)
+    if stops.any():
+        raise ValueError(
+            f"Treatment went back off in {_and_list(_unit_names(panel, stops))}, but "
+            "--comparison-group analyses rollouts in which treatment, once on, stays on. Check "
+            "those cells for an outage or a data glitch. For a rollback or a switchback, leave "
+            "the option out."
+        )
+    if d[:, 0].any():
+        raise ValueError(
+            "Already treated in the first period, so nothing shows how they moved before launch: "
+            f"{_and_list(_unit_names(panel, d[:, 0]))}. Drop their rows, or add earlier periods."
+        )
+    cohorts = group_by_launch(d)
+    treated_launches = cohorts.launches[cohorts.launches < cohorts.n_periods]
+    if treated_launches.size < 2:
+        raise UsageOptionError(
+            f"Every treated unit launches in period {panel.periods[int(treated_launches[0])]!r}, "
+            "so this is not a staggered rollout. Leave out --comparison-group."
+        )
+    never = cohorts.launches[cohorts.member] == cohorts.n_periods
+    if comparison_group == NEVER_TREATED and not never.any():
+        raise ValueError(
+            "Every unit is treated in the end, so there is no never-treated unit to compare with. "
+            f"--comparison-group {NOT_YET_TREATED} compares each cohort with units that launch "
+            "later; the last cohort then gets no estimate."
+        )
+    alone = cohorts.sizes[cohorts.member] == 1
+    if (alone & never).any():
+        way_out = (
+            f"use --comparison-group {NOT_YET_TREATED} and drop this unit's rows"
+            if comparison_group == NEVER_TREATED
+            else "drop its rows"
+        )
+        raise ValueError(
+            f"Unit {_unit_names(panel, alone & never)[0]} is the only never-treated unit, so its "
+            "own variation cannot be measured and no honest interval exists for effects that rest on "
+            f"it. Add never-treated units, or {way_out}: the last cohort then serves only as a "
+            "comparison and gets no estimate of its own."
+        )
+    if alone.any():
+        raise ValueError(
+            f"Launched alone: {_and_list(_unit_names(panel, alone))}. A cohort of one unit has no "
+            "measurable variation, so no honest interval exists. Drop such units' rows, and say "
+            "that the estimate does not cover them."
+        )
+
+
+def _design(panel: Panel, comparison_group: str | None = None) -> str:
+    """``common_timing``, ``switchback`` or, given a ``comparison_group``, ``staggered``.
+
+    Unidentified designs raise, as does staggered adoption with no ``comparison_group``.
+    """
     d = panel.treated
     n_units, n_periods = d.shape
     if n_units < 4 or n_periods < 2:
@@ -271,6 +346,9 @@ def _design(panel: Panel) -> str:
             "'treated' marks unit-periods that received treatment (treated unit AND after "
             "launch), not a post-period flag shared by every unit." + _ONE_MARKET
         )
+    if comparison_group is not None:
+        _check_staggered(panel, comparison_group)
+        return "staggered"
     ever = d.any(axis=1)
     schedules = np.unique(d[ever], axis=0)
     if len(schedules) == 1 and not ever.all() and not schedules[0, 0]:
@@ -298,9 +376,18 @@ def _design(panel: Panel) -> str:
     launches = sorted({int(j) for j in starts[cohorts]})
     if len(launches) > 1:
         before, times = launches[0] == 0, [j for j in launches if j > 0]
-        extra = [repr(panel.units[i]) for i in np.flatnonzero(switches > 1)]
-        if len(extra) > 5:
-            extra[5:] = [f"{len(extra) - 5} more"]
+        when = ", ".join(repr(panel.periods[j]) for j in times[:5])
+        if len(times) > 1 and not (d[:, :-1] & ~d[:, 1:]).any():
+            raise ValueError(
+                f"Staggered rollout: units launch at different times ({when}"
+                f"{', or before the first period' if before else ''}), where two-way fixed effects "
+                "can be badly biased. Pass --comparison-group to estimate each launch cohort and "
+                f"one combined effect. '{NEVER_TREATED}' assumes treated units would have moved "
+                f"like the units that never launch. '{NOT_YET_TREATED}' also assumes they would "
+                "have moved like units that launch later, and has more controls. Both assume that no "
+                "unit reacts before its own launch. See 'Staggered rollouts' in docs/methods.md."
+            )
+        extra = _unit_names(panel, switches > 1)
         glitch = (
             f"{'Unit' if len(extra) == 1 else 'Units'} {_and_list(extra)} "
             f"{'switches' if len(extra) == 1 else 'switch'} more than once, as an outage or a "
@@ -310,11 +397,10 @@ def _design(panel: Panel) -> str:
         )
         raise ValueError(
             "Staggered adoption or rollback is not supported: units switch treatment once, "
-            f"at different times ({', '.join(repr(panel.periods[j]) for j in times[:5])}"
+            f"at different times ({when}"
             f"{', or before the first period' if before else ''}), "
             f"where two-way fixed effects can be badly biased. {glitch}Analyse one cohort at a "
-            "time against never-treated units. To combine cohorts, or if every unit is treated in "
-            "the end or a cohort has one unit, see 'Staggered rollouts' in docs/methods.md."
+            "time against never-treated units. See 'Staggered rollouts' in docs/methods.md."
         )
     return "switchback"
 
@@ -434,18 +520,10 @@ def _detectable_ratio(df: float, alpha: float) -> float:
     )
 
 
-def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
-    """Test that the treated and never-treated groups moved in parallel before treatment.
-
-    An unequal-variance t test of each unit's linear slope and, with enough units, a Hotelling T^2
-    test that the group gap is constant. The p-value is Bonferroni-adjusted.
-    """
-    ever = panel.treated.any(axis=1)
-    live = panel.treated[ever][0]
-    start = int(np.argmax(live))
-    report: dict[str, Any] = {
-        "status": "not_testable",
-        "n_pre_periods": start,
+def _blank_pre_trend(status: str, n_pre_periods: int | None, reason: str | None) -> dict[str, Any]:
+    return {
+        "status": status,
+        "n_pre_periods": n_pre_periods,
         "p_value": None,
         "slope_difference": None,
         "slope_standard_error": None,
@@ -455,11 +533,22 @@ def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
         "minimum_detectable_slope_alpha": None,
         "effect_bias_at_minimum_detectable_slope": None,
         "joint_p_value": None,
-        "reason": None,
+        "reason": reason,
     }
+
+
+def _pre_trend(panel: Panel, alpha: float) -> dict[str, Any]:
+    """Test that the treated and never-treated groups moved in parallel before treatment.
+
+    An unequal-variance t test of each unit's linear slope and, with enough units, a Hotelling T^2
+    test that the group gap is constant. The p-value is Bonferroni-adjusted.
+    """
+    ever = panel.treated.any(axis=1)
+    live = panel.treated[ever][0]
+    start = int(np.argmax(live))
     if start < 2:
-        report["reason"] = "Testing pre-trends needs at least 2 periods before treatment."
-        return report
+        return _blank_pre_trend("not_testable", start, _TOO_FEW_PRE_PERIODS)
+    report = _blank_pre_trend("not_testable", start, None)
 
     raw = panel.outcome[:, :start]
     y = raw - raw[:, :1]
@@ -549,23 +638,7 @@ def _normalise(panel: Panel, alpha: float) -> tuple[Panel, float]:
     return replace(panel, outcome=panel.outcome / scale), scale
 
 
-def _pre_trend_report(panel: Panel, design: str, alpha: float, scale: float) -> dict[str, Any]:
-    if design != "common_timing":
-        return {
-            "status": "not_applicable",
-            "n_pre_periods": None,
-            "p_value": None,
-            "slope_difference": None,
-            "slope_standard_error": None,
-            "slope_p_value": None,
-            "minimum_detectable_slope": None,
-            "minimum_detectable_slope_power": None,
-            "minimum_detectable_slope_alpha": None,
-            "effect_bias_at_minimum_detectable_slope": None,
-            "joint_p_value": None,
-            "reason": "Units do not share one treatment schedule with a never-treated group.",
-        }
-    report = _pre_trend(panel, alpha)
+def _in_outcome_units(report: dict[str, Any], scale: float) -> dict[str, Any]:
     for name in (
         "slope_difference",
         "slope_standard_error",
@@ -575,6 +648,16 @@ def _pre_trend_report(panel: Panel, design: str, alpha: float, scale: float) -> 
         if report[name] is not None:
             report[name] *= scale
     return report
+
+
+def _pre_trend_report(panel: Panel, design: str, alpha: float, scale: float) -> dict[str, Any]:
+    if design != "common_timing":
+        return _blank_pre_trend(
+            "not_applicable",
+            None,
+            "Units do not share one treatment schedule with a never-treated group.",
+        )
+    return _in_outcome_units(_pre_trend(panel, alpha), scale)
 
 
 def _panel_summary(panel: Panel, design: str, negative_weight_share: float) -> dict[str, Any]:
@@ -597,10 +680,15 @@ def _panel_summary(panel: Panel, design: str, negative_weight_share: float) -> d
 
 
 def _risk_flags(
-    summary: Mapping[str, Any], pre_trend: Mapping[str, Any], df: float, zero_variance: bool
+    summary: Mapping[str, Any],
+    pre_trend: Mapping[str, Any],
+    df: float,
+    zero_variance: bool,
+    smallest_cohort: int | None = None,
 ) -> list[str]:
-    smallest = min(summary["n_ever_treated_units"], summary["n_never_treated_units"])
-    few_in_a_group = summary["treatment_start"] is not None and smallest < _FEW_UNITS
+    if summary["treatment_start"] is not None:
+        smallest_cohort = min(summary["n_ever_treated_units"], summary["n_never_treated_units"])
+    few_in_a_group = smallest_cohort is not None and smallest_cohort < _FEW_UNITS
     flags = []
     if pre_trend["status"] == "failed":
         flags.append("pre_trend_violation")
@@ -615,26 +703,39 @@ def _risk_flags(
     return flags
 
 
-def validate_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
+def validate_panel(
+    panel: Panel, *, alpha: float = 0.05, comparison_group: str | None = None
+) -> dict[str, Any]:
     """The ``abwise did --validate-only`` result, without an effect estimate."""
     from . import __version__
 
     _check_leave_one_out_size(panel)
     panel, scale = _normalise(panel, alpha)
-    design = _design(panel)
-    weights = _design_weights(panel)
-    summary = _panel_summary(panel, design, weights.negative_weight_share)
-    pre_trend = _pre_trend_report(panel, design, alpha, scale)
+    design = _design(panel, comparison_group)
+    if comparison_group is None:
+        weights = _design_weights(panel)
+        summary = _panel_summary(panel, design, weights.negative_weight_share)
+        pre_trend = _pre_trend_report(panel, design, alpha, scale)
+        zero_variance = _no_residual_variation(panel)
+        flags = _risk_flags(summary, pre_trend, weights.df, zero_variance)
+    else:
+        rollout = _Rollout.of(panel, comparison_group)
+        summary = _panel_summary(panel, design, 0.0)
+        pre_trend = _in_outcome_units(rollout.pre_trend(panel, alpha)[0], scale)
+        flags = rollout.risk_flags(
+            summary, pre_trend, rollout.fit(panel).df, _no_residual_variation(panel)
+        )
     return {
         "schema_version": SCHEMA_VERSION,
         "abwise_version": __version__,
         "valid": True,
         "method": "did",
         "design": design,
+        "comparison_group": _json_name(comparison_group),
         "alpha": alpha,
         "panel": summary,
         "pre_trend": pre_trend,
-        "risk_flags": _risk_flags(summary, pre_trend, weights.df, _no_residual_variation(panel)),
+        "risk_flags": flags,
     }
 
 
@@ -667,7 +768,22 @@ def _opposite_signs(a: float, b: float) -> bool:
     return a < 0.0 < b or b < 0.0 < a
 
 
-def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dict[str, Any]:
+# Fits a panel whose rows are a reordering of the panel the refit was built from, within schedules.
+_Refit = Callable[[Panel, np.ndarray], _Fit]
+
+
+def _two_way_refit(panel: Panel) -> _Refit:
+    _design(panel)
+    built = _design_weights(panel)
+    return lambda p, rows: _fit(p, replace(built, d=built.d[rows], c=built.c[rows]))
+
+
+def _leave_one_out(
+    panel: Panel,
+    effect: Mapping[str, Any],
+    alpha: float,
+    build: Callable[[Panel], _Refit] = _two_way_refit,
+) -> dict[str, Any]:
     """Refit without each unit in turn (MacKinnon, Nielsen & Webb, 2023)."""
     n_units = len(panel.units)
     _, schedule = np.unique(panel.treated, axis=0, return_inverse=True)
@@ -686,18 +802,16 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
         if int(schedule[i]) != current:
             current, first = int(schedule[i]), i
             try:
-                _design(reduced)
-                built = _design_weights(reduced)
+                built = build(reduced)
             except ValueError:
                 built = None
         if built is None:
             continue
         rows = np.where(np.arange(n_units) == first, i, np.arange(n_units))[keep]
         rows = rows - (rows > first)
-        weights = replace(built, d=built.d[rows], c=built.c[rows])
         try:
             reduced, scale = _normalise(reduced, alpha)
-            inference = _inference(_fit(reduced, weights), alpha)
+            inference = _inference(built(reduced, rows), alpha)
         except ValueError:
             continue
         names = ("estimate", "standard_error", "df", "p_value", "ci_low", "ci_high", "significant")
@@ -749,16 +863,196 @@ def _leave_one_out(panel: Panel, effect: Mapping[str, Any], alpha: float) -> dic
     }
 
 
-def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Rollout:
+    """A staggered rollout's cohort effects and their combination."""
+
+    comparison_group: str
+    cohorts: Cohorts
+    effects: list[CohortEffect]
+    combined: np.ndarray
+
+    @classmethod
+    def of(cls, panel: Panel, comparison_group: str) -> _Rollout:
+        cohorts = group_by_launch(panel.treated)
+        effects = cohort_effects(cohorts, comparison_group)
+        return cls(comparison_group, cohorts, effects, combined_contrast(cohorts, effects))
+
+    def fit(self, panel: Panel, contrast: np.ndarray | None = None) -> _Fit:
+        changes, noise = _changes(panel)
+        fit = fit_contrast(
+            changes, noise, self.cohorts, self.combined if contrast is None else contrast
+        )
+        zero = fit.standard_error <= fit.rounding or _no_residual_variation(panel)
+        return _Fit(fit.estimate, fit.standard_error, fit.df, zero, 0.0)
+
+    def refit(self, panel: Panel, rows: np.ndarray) -> _Fit:
+        return replace(self, cohorts=self.cohorts.take(rows)).fit(panel)
+
+    def estimated(self) -> list[CohortEffect]:
+        return [e for e in self.effects if e.periods]
+
+    def treated_mean(self, panel: Panel, effect: CohortEffect) -> float:
+        rows = self.cohorts.member == effect.cohort
+        return float(panel.outcome[rows][:, effect.periods.start : effect.periods.stop].mean())
+
+    def pre_trend(self, panel: Panel, alpha: float) -> tuple[dict[str, Any], dict[int, float]]:
+        """The pre-trend report, and each tested cohort's own unadjusted p-value."""
+        n_pre = int(self.cohorts.launches[0])
+        launches = {e.cohort: int(self.cohorts.launches[e.cohort]) for e in self.estimated()}
+        tested = [g for g, launch in launches.items() if launch >= 2]
+        if not tested:
+            return _blank_pre_trend("not_testable", n_pre, _TOO_FEW_PRE_PERIODS), {}
+        time = _period_times(panel.periods, max(launches.values()))
+        cells = dict(
+            zip(launches, treated_cells(self.cohorts, self.estimated()).tolist(), strict=True)
+        )
+        # The bias from a slope gap of 1 in every period, times the cohort's weight.
+        reach = {
+            e.cohort: cells[e.cohort] * float(e.contrast[e.cohort] @ time) for e in self.estimated()
+        }
+        slopes = {
+            e.cohort: trend_bias_contrast(self.cohorts, e, time)
+            for e in self.estimated()
+            if e.cohort in tested
+        }
+        total = sum(reach[g] for g in tested)
+        combined = np.sum([cells[g] / total * slopes[g] for g in tested], axis=0)
+
+        def p_value(fit: _Fit, contrast: np.ndarray) -> float:
+            if not fit.zero_variance:
+                return student_t_two_sided_p(fit.estimate / fit.standard_error, fit.df)
+            _, noise = _changes(panel)
+            return 1.0 if abs(fit.estimate) <= 64.0 * noise * np.abs(contrast).sum() else 0.0
+
+        own = {g: p_value(self.fit(panel, slopes[g]), slopes[g]) for g in tested}
+        fit = self.fit(panel, combined)
+        slope_p = p_value(fit, combined)
+        joint_p = min(1.0, len(own) * min(own.values())) if len(own) > 1 else None
+        p_values = [slope_p] if joint_p is None else [slope_p, joint_p]
+        adjusted = min(1.0, len(p_values) * min(p_values))
+        reason = (
+            "Only linear slopes were tested: slope_p_value tests the cohorts' weighted average "
+            "slope gap, and joint_p_value whether any one cohort has a gap."
+        )
+        if len(tested) < len(launches):
+            reason += (
+                " The first cohort has 1 pre-period, so its slope is untested, and the stated bias "
+                "assumes its gap equals the others' average."
+            )
+        report = _blank_pre_trend("failed" if adjusted < alpha else "passed", n_pre, reason)
+        report.update(
+            p_value=adjusted,
+            slope_difference=fit.estimate,
+            slope_standard_error=0.0 if fit.zero_variance else fit.standard_error,
+            slope_p_value=slope_p,
+            joint_p_value=joint_p,
+        )
+        if not fit.zero_variance:
+            level = alpha / len(p_values)
+            slope = _detectable_ratio(fit.df, level) * fit.standard_error
+            report.update(
+                minimum_detectable_slope=slope,
+                minimum_detectable_slope_power=_DETECTABLE_SLOPE_POWER,
+                minimum_detectable_slope_alpha=level,
+                effect_bias_at_minimum_detectable_slope=slope
+                * sum(reach.values())
+                / sum(cells.values()),
+            )
+        return report, own
+
+    def risk_flags(
+        self,
+        summary: Mapping[str, Any],
+        pre_trend: Mapping[str, Any],
+        df: float,
+        zero_variance: bool,
+    ) -> list[str]:
+        smallest = int(self.cohorts.sizes.min())
+        flags = _risk_flags(summary, pre_trend, df, zero_variance, smallest)
+        if self.cohorts.launches[0] < 2 and "pre_trend_untested" not in flags:
+            flags.append("pre_trend_untested")
+        if treated_cells(self.cohorts, self.effects).sum() < summary["n_treated_observations"]:
+            flags.append("treated_cells_not_estimated")
+        return flags
+
+    def cohort_rows(
+        self, panel: Panel, alpha: float, scale: float, trend_p: Mapping[int, float]
+    ) -> list[dict[str, Any]]:
+        cells = treated_cells(self.cohorts, self.effects)
+        rows = []
+        for e, n_cells in zip(self.effects, cells, strict=True):
+            row: dict[str, Any] = {
+                "treatment_start": panel.periods[int(self.cohorts.launches[e.cohort])],
+                "last_estimated_period": panel.periods[e.periods[-1]] if e.periods else None,
+                "n_units": int(self.cohorts.sizes[e.cohort]),
+                "n_treated_observations": int(n_cells),
+                "fewest_comparison_units": e.fewest_controls,
+                "pre_trend_p_value": trend_p.get(e.cohort),
+                "null_reason": None,
+            }
+            if e.periods:
+                row.update(_scaled(_inference(self.fit(panel, e.contrast), alpha), scale))
+            else:
+                row.update(dict.fromkeys(_INFERENCE_FIELDS), significant=False)
+                row["null_reason"] = "No unit was still untreated once this last cohort launched."
+            rows.append(row)
+        return rows
+
+
+def _json_name(comparison_group: str | None) -> str | None:
+    return None if comparison_group is None else comparison_group.replace("-", "_")
+
+
+_INFERENCE_FIELDS = (
+    "estimate",
+    "standard_error",
+    "df",
+    "t_statistic",
+    "p_value",
+    "ci_low",
+    "ci_high",
+    "significant",
+)
+_IN_OUTCOME_UNITS = (
+    "estimate",
+    "standard_error",
+    "ci_low",
+    "ci_high",
+    "treated_mean",
+    "counterfactual_mean",
+)
+
+
+def _scaled(effect: dict[str, Any], scale: float) -> dict[str, Any]:
+    for name in _IN_OUTCOME_UNITS:
+        if effect.get(name) is not None:
+            effect[name] *= scale
+    for name, value in effect.items():
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"The panel is too extreme to analyse: {name} is not finite.")
+    return effect
+
+
+def analyze_panel(
+    panel: Panel, *, alpha: float = 0.05, comparison_group: str | None = None
+) -> dict[str, Any]:
     """The ``abwise did`` result for a validated panel (``abwise schema did-output``)."""
     from . import __version__
 
     _check_leave_one_out_size(panel)
     raw = panel
     panel, scale = _normalise(panel, alpha)
-    design = _design(panel)
-    fit = _fit(panel, _design_weights(panel))
-    treated_mean = float(panel.outcome[panel.treated].mean())
+    design = _design(panel, comparison_group)
+    rollout = None if comparison_group is None else _Rollout.of(panel, comparison_group)
+    if rollout is None:
+        fit = _fit(panel, _design_weights(panel))
+        treated_mean = float(panel.outcome[panel.treated].mean())
+    else:
+        fit = rollout.fit(panel)
+        cells = treated_cells(rollout.cohorts, rollout.estimated())
+        means = [rollout.treated_mean(panel, e) for e in rollout.estimated()]
+        treated_mean = float(cells @ means / cells.sum())
     counterfactual = treated_mean - fit.estimate
 
     effect: dict[str, Any] = {
@@ -777,18 +1071,24 @@ def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
         effect["relative_lift"] = fit.estimate / counterfactual
 
     summary = _panel_summary(panel, design, fit.negative_weight_share)
-    pre_trend = _pre_trend_report(panel, design, alpha, scale)
-    flags = _risk_flags(summary, pre_trend, fit.df, fit.zero_variance)
+    effect = _scaled(effect, scale)
+    cohort_rows = None
+    if rollout is None:
+        pre_trend = _pre_trend_report(panel, design, alpha, scale)
+        flags = _risk_flags(summary, pre_trend, fit.df, fit.zero_variance)
+        leave_one_out = _leave_one_out(raw, effect, alpha)
+    else:
+        group = rollout.comparison_group
+        pre_trend, trend_p = rollout.pre_trend(panel, alpha)
+        pre_trend = _in_outcome_units(pre_trend, scale)
+        flags = rollout.risk_flags(summary, pre_trend, fit.df, fit.zero_variance)
+        cohort_rows = rollout.cohort_rows(panel, alpha, scale, trend_p)
 
-    in_unit = ("estimate", "standard_error", "ci_low", "ci_high")
-    for name in (*in_unit, "treated_mean", "counterfactual_mean"):
-        if effect[name] is not None:
-            effect[name] *= scale
-    for name, value in effect.items():
-        if isinstance(value, float) and not math.isfinite(value):
-            raise ValueError(f"The panel is too extreme to analyse: {name} is not finite.")
+        def build(reduced: Panel) -> _Refit:
+            _design(reduced, group)
+            return _Rollout.of(reduced, group).refit
 
-    leave_one_out = _leave_one_out(raw, effect, alpha)
+        leave_one_out = _leave_one_out(raw, effect, alpha, build)
     if leave_one_out["overturning_units"]:
         flags.append("influential_unit")
 
@@ -797,9 +1097,11 @@ def analyze_panel(panel: Panel, *, alpha: float = 0.05) -> dict[str, Any]:
         "abwise_version": __version__,
         "method": "did",
         "design": design,
+        "comparison_group": _json_name(comparison_group),
         "alpha": alpha,
         "standard_error_type": "cluster_robust_cr2",
         "effect": effect,
+        "cohorts": cohort_rows,
         "panel": summary,
         "pre_trend": pre_trend,
         "leave_one_out": leave_one_out,

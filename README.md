@@ -150,7 +150,7 @@ Runtime stays lean (`click` + `numpy`), while CI cross-checks estimators against
 ## Limitations
 
 - `abwise analyze` takes snapshots without a time dimension; use `--state` for repeated looks or `abwise did` for a time panel.
-- `abwise did` requires a balanced panel with at least 2 treated and 2 untreated units (no synthetic control, carryover, or staggered rollouts).
+- `abwise did` requires a balanced panel with at least 2 treated and 2 untreated units (no synthetic control or carryover). Staggered rollouts need `--comparison-group` and at least 2 units per launch date.
 - CUPED supports `conversion_rate` and `arpu` primary metrics (not `ratio` or `quantile`).
 - Quantile metrics run under `--method fixed` only and require one value per randomization unit.
 
