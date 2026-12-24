@@ -380,35 +380,6 @@ def _data_quality_cause(flags: list[str]) -> str | None:
     return " and ".join(parts) if parts else None
 
 
-def _data_quality_next_step(flags: list[str], method: str) -> str | None:
-    actions: list[str] = []
-    if _unit_flag_cause(flags) is not None:
-        actions.append("deduplicate exposures and drop or audit units seen in both arms")
-    if "stratum_srm_detected" in flags:
-        actions.append("audit randomization within each stratum")
-    if "covariate_imbalance" in flags:
-        actions.append("audit randomization and confirm the covariate predates assignment")
-    if "covariate_leakage_suspected" in flags:
-        actions.append("confirm every CUPED covariate was measured before assignment (or drop it)")
-    if "blank_outcome_imbalance" in flags:
-        actions.append("audit outcome logging and differential missingness across arms")
-    if "state_mismatch" in flags and method == "bayesian":
-        actions.append(
-            "confirm a restatement (deduplication, bot filtering) explains the forced look"
-        )
-    elif "state_mismatch" in flags:
-        actions.append(
-            "audit the forced look in the state file and start a new state file with consistent "
-            "cumulative data and settings"
-        )
-    if "control_inferred" in flags:
-        actions.append("name the control arm with --control and rerun")
-    if not actions:
-        return None
-    joined = "; ".join(actions)
-    return f"{joined[0].upper()}{joined[1:]} before acting on these numbers."
-
-
 def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) -> str:
     if result.aa_check is not None:
         status = "Passed" if result.aa_check["passed"] else "Failed"
@@ -1039,6 +1010,9 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
             "and pre-experiment covariate balance before launching an A/B test."
         )
 
+    if result.next_steps:
+        return "\n".join(f"- **Next step** (`{s['for']}`): {s['do']}" for s in result.next_steps)
+
     rec = result.recommendation
     if rec is not None:
         if (
@@ -1052,14 +1026,6 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
             )
         return f"- **Next step**: {rec.next_best_action}"
 
-    if result.failed_srm is not None:
-        return (
-            "- **Next step**: Audit traffic splitting, randomization, and event tracking "
-            "before acting on these numbers."
-        )
-    dq_next = _data_quality_next_step(result.risk_flags, result.method)
-    if dq_next is not None:
-        return f"- **Next step**: {dq_next}"
     if not result.guardrails_passed:
         return (
             "- **Next step**: Investigate the failing guardrail metric(s) before making a "

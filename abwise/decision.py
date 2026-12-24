@@ -1014,6 +1014,9 @@ def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult
     return results
 
 
+_FOLLOW_NEXT_STEPS = "Do what next_steps says before acting on any lift."
+
+
 def _assignment_imbalance(
     stratified: StratifiedResult | None,
     cuped: dict[str, Any] | None,
@@ -1021,13 +1024,11 @@ def _assignment_imbalance(
 ) -> Recommendation | None:
     flags: list[str] = []
     reasons: list[str] = []
-    audits: list[str] = []
     p_values: list[float] = []
     failed = [s for s in stratified.strata if not s.srm.passed] if stratified else []
     if failed:
         flags.append("stratum_srm_detected")
         reasons.append(f"SRM check failed within {_describe_failed_strata(stratified)}")
-        audits.append("audit randomization within each stratum")
         p_values += [s.srm.p_value for s in failed]
     if cuped is not None and cuped.get("covariate_imbalanced"):
         p = cuped.get("covariate_balance_p_value")
@@ -1036,7 +1037,6 @@ def _assignment_imbalance(
             "Pre-experiment covariate is imbalanced across arms"
             + (f" (p={p:.6g})" if isinstance(p, (int, float)) else "")
         )
-        audits.append("audit randomization and confirm the covariate predates assignment")
         if isinstance(p, (int, float)):
             p_values.append(float(p))
     blank_imbalances = _blank_outcome_imbalances(interpretation or {})
@@ -1050,7 +1050,6 @@ def _assignment_imbalance(
             p_values.append(float(p))
     if blank_imbalances:
         flags.append("blank_outcome_imbalance")
-        audits.append("audit outcome logging and differential missingness across arms")
     if not flags:
         return None
     return Recommendation(
@@ -1060,7 +1059,7 @@ def _assignment_imbalance(
             "reflect that difference rather than the treatment."
         ),
         evidence=DecisionEvidence("rule", None),
-        next_best_action=f"Before shipping, {'; '.join(audits)}.",
+        next_best_action=_FOLLOW_NEXT_STEPS,
         risk_flags=flags,
     )
 
@@ -1085,17 +1084,15 @@ def _covariate_leakage(
         f"{cause}, so the adjustment can remove the treatment effect and the interval is far "
         "too narrow."
     )
-    audit = "confirm every CUPED covariate was measured before assignment (or drop it)"
     if gate is None:
         return Recommendation(
             action="investigate_data_quality",
             rationale=rationale,
             evidence=DecisionEvidence("rule", None),
-            next_best_action=f"Before shipping, {audit}.",
+            next_best_action=_FOLLOW_NEXT_STEPS,
             risk_flags=["covariate_leakage_suspected"],
         )
     gate.rationale = f"{gate.rationale} {rationale}"
-    gate.next_best_action = f"{gate.next_best_action.removesuffix('.')}; {audit}."
     gate.risk_flags.append("covariate_leakage_suspected")
     return gate
 
@@ -1399,7 +1396,7 @@ def _recommend(
             action="investigate_data_quality",
             rationale="SRM check failed; assignment or tracking may be biased.",
             evidence=DecisionEvidence("srm_p_value", float(srm.p_value)),
-            next_best_action="Audit randomization, traffic filters, and event logging before shipping.",
+            next_best_action=_FOLLOW_NEXT_STEPS,
             risk_flags=["srm_detected", *guardrail_flags],
         )
     unit_flags = _unit_risk_flags(inp.input_interpretation)
@@ -1411,9 +1408,7 @@ def _recommend(
                 "independent units assigned to one arm."
             ),
             evidence=DecisionEvidence("rule", None),
-            next_best_action=(
-                "Deduplicate exposures and drop or audit units seen in both arms before shipping."
-            ),
+            next_best_action=_FOLLOW_NEXT_STEPS,
             risk_flags=unit_flags + guardrail_flags,
         )
     imbalance = _covariate_leakage(
@@ -1434,13 +1429,7 @@ def _recommend(
                 "(state_mismatch), so the sequential error bound no longer holds."
             ),
             evidence=DecisionEvidence("rule", None),
-            next_best_action=(
-                "Confirm a restatement (deduplication, bot filtering) explains the lower counts "
-                "before shipping; the next look is compared with this look's counts."
-                if bayesian
-                else "Audit the forced look in the state file and start a new state file with "
-                "consistent cumulative data and settings before shipping."
-            ),
+            next_best_action=_FOLLOW_NEXT_STEPS,
             risk_flags=["state_mismatch", *guardrail_flags],
         )
     if _control_is_inferred(inp.input_interpretation):
@@ -1452,7 +1441,7 @@ def _recommend(
                 "taken as the control. If that is wrong, every lift is against the wrong arm."
             ),
             evidence=DecisionEvidence("rule", None),
-            next_best_action="Name the control arm with --control NAME and rerun.",
+            next_best_action=_FOLLOW_NEXT_STEPS,
             risk_flags=["control_inferred", *guardrail_flags],
         )
 

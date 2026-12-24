@@ -10,6 +10,7 @@ from .did_schema import (
     risk_flags_schema,
 )
 from .models import MAX_UNMAPPED_COLUMNS, SCHEMA_VERSION
+from .next_steps import GATING_STEPS
 from .state import STATE_SCHEMA_VERSION
 
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
@@ -154,6 +155,43 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
     ),
 }
 _RISK_FLAGS = {"type": "array", "items": {"type": "string", "enum": list(ANALYZE_RISK_FLAGS)}}
+
+_NEXT_STEPS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "for": {
+                "type": "string",
+                "enum": list(GATING_STEPS),
+                "description": "The risk_flags value this entry is about.",
+            },
+            "kind": {
+                "type": "string",
+                "enum": ["gating"],
+                "description": "'gating': do not act on the lifts until this is resolved.",
+            },
+            "do": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What to do, as text to read. The wording can change in any release.",
+            },
+            "command": {
+                "type": ["string", "null"],
+                "description": (
+                    "A template of a command that helps: replace each <placeholder> before you run "
+                    "it. Null when no one command does. The wording can change in any release."
+                ),
+            },
+        },
+        "required": ["for", "kind", "do", "command"],
+        "additionalProperties": False,
+    },
+    "description": (
+        "What to do about each gating flag in risk_flags, with or without --recommend. Empty when "
+        "none was raised. Covers data quality and validity only, never whether to ship."
+    ),
+}
 
 _NOT_CHECKED_FLAGS = (
     "duplicate_units",
@@ -4566,17 +4604,15 @@ def build_analyze_output_schema() -> dict[str, Any]:
                 **risk_flags_schema(ANALYZE_RISK_FLAGS),
                 "description": (
                     "What to check before trusting the result (always present, possibly empty, even "
-                    "when recommendation is null). 'srm_detected', 'stratum_srm_detected', "
-                    "'duplicate_units', 'cross_arm_units', 'covariate_imbalance', "
-                    "'covariate_leakage_suspected', 'blank_outcome_imbalance', 'state_mismatch' and "
-                    "'control_inferred' mean the assignment, data or validity is broken: do not act "
-                    "on the lifts. They make an opted-in recommendation 'investigate_data_quality' "
-                    "and, except 'state_mismatch' (--state cannot combine with --aa) and "
-                    "'control_inferred' (a null holds whichever arm is the control), fail --aa. The "
-                    "other flags "
+                    f"when recommendation is null). {', '.join(map(repr, GATING_STEPS))} each mean "
+                    "the assignment, data or validity is broken: do not act on the lifts. They "
+                    "make an opted-in recommendation 'investigate_data_quality' and, except "
+                    "'state_mismatch' (--state cannot combine with --aa) and 'control_inferred' (a "
+                    "null holds whichever arm is the control), fail --aa. The other flags "
                     "change a recommendation only where their description says so."
                 ),
             },
+            "next_steps": deepcopy(_NEXT_STEPS_SCHEMA),
             **deepcopy(_COVERAGE_PROPERTIES),
             "recommendation": _nullable(
                 {
@@ -4624,6 +4660,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
             "guardrails",
             "srm",
             "risk_flags",
+            "next_steps",
             *_COVERAGE_PROPERTIES,
             "recommendation",
             "bayesian_arms",
@@ -4724,6 +4761,7 @@ def build_validate_output_schema() -> dict[str, Any]:
                     "analyze-output' says what each means."
                 ),
             },
+            "next_steps": deepcopy(_NEXT_STEPS_SCHEMA),
             **deepcopy(_COVERAGE_PROPERTIES),
         },
         "required": [
@@ -4744,6 +4782,7 @@ def build_validate_output_schema() -> dict[str, Any]:
             "cuped",
             "arpu_tail_diagnostics",
             "risk_flags",
+            "next_steps",
             *_COVERAGE_PROPERTIES,
         ],
         "additionalProperties": False,

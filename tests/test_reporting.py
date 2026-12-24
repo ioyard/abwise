@@ -634,7 +634,7 @@ class ExecutiveSummaryTests(unittest.TestCase):
             )
         )
         self.assertIn("- **Status**: Data quality warning — sample ratio mismatch detected", no_rec)
-        self.assertIn("Audit traffic splitting", no_rec)
+        self.assertIn("- **Next step** (`srm_detected`): ", no_rec)
         self.assertIn("SRM failed (p < 0.0001; traffic split does not match expected)", no_rec)
         self.assertIn("`srm_detected`", no_rec)
         self.assertNotIn("investigate_data_quality", no_rec)

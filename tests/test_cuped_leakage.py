@@ -89,7 +89,7 @@ def test_outcome_as_covariate_is_flagged_and_blocks_ship(
     else:
         assert "covariates_equal_to_outcome" not in _cuped(data)
         assert "measured after assignment" in rec["rationale"]
-    assert "measured before assignment" in rec["next_best_action"]
+    assert [step["for"] for step in data["next_steps"]].count(FLAG) == 1
 
 
 def test_leakage_alone_gates_when_the_covariate_is_balanced(tmp_path: Path) -> None:
