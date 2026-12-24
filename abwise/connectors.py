@@ -2730,7 +2730,7 @@ def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> 
     if outcome is None:
         return ""
     mapping["outcome"] = outcome
-    for role in ("stratum", "covariate", "is_control"):
+    for role in ("stratum", "covariate", "balance", "is_control"):
         if role in failed and (role, failed[role]) != ("is_control", mapping["variant"]):
             mapping[role] = failed[role]
     try:

@@ -158,6 +158,14 @@ def test_mappings_that_do_not_fit_are_rejected(columns, message):
     assert message in res.output
 
 
+def test_the_suggested_mapping_keeps_the_balance_column():
+    res = run_cli(
+        *FIXED, "-", "--columns", "variant=variant,outcome=nope,balance=device", stdin=EVEN
+    )
+    assert res.exit_code == 2
+    assert "unit=user_id,variant=variant,outcome=purchased,balance=device" in res.output
+
+
 def test_values_that_differ_only_by_case_are_rejected():
     res = run_cli(
         *FIXED,
