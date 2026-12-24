@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from statistics import NormalDist
 from typing import Any, Literal, NamedTuple
@@ -1551,6 +1551,25 @@ def monte_carlo_chi_square_p(
     def statistic(counts: np.ndarray) -> np.ndarray:
         return (((counts - expected) ** 2) / expected).sum(axis=-1)
 
+    return _besag_clifford_p(
+        observed,
+        statistic,
+        lambda rng, size: rng.multinomial(n, probs, size=size),
+        exceedances=exceedances,
+        max_draws=max_draws,
+        seed=seed,
+    )
+
+
+def _besag_clifford_p(
+    observed: Sequence[int],
+    statistic: Callable[[np.ndarray], np.ndarray],
+    draw: Callable[[np.random.Generator, int], np.ndarray],
+    *,
+    exceedances: int,
+    max_draws: int,
+    seed: int,
+) -> float:
     # Relative slack so a draw equal to the observed split always counts as at least as extreme.
     observed_stat = float(statistic(np.asarray(observed, dtype=float))) * (1.0 - 1e-9)
     rng = np.random.default_rng(seed)
@@ -1559,13 +1578,69 @@ def monte_carlo_chi_square_p(
     chunk = 1_000
     while drawn < max_draws:
         size = min(chunk, max_draws - drawn)
-        hits = np.flatnonzero(statistic(rng.multinomial(n, probs, size=size)) >= observed_stat)
+        hits = np.flatnonzero(statistic(draw(rng, size)) >= observed_stat)
         if found + hits.size >= exceedances:
             return exceedances / (drawn + int(hits[exceedances - found - 1]) + 1)
         found += int(hits.size)
         drawn += size
         chunk = min(chunk * 4, 100_000)
     return (found + 1) / (max_draws + 1)
+
+
+def _summed_multinomial_statistic(
+    draws: Sequence[tuple[int, Sequence[float]]],
+) -> Callable[[np.ndarray], np.ndarray]:
+    """``d' V^-1 d`` for arm totals summed over independent ``Multinomial(n, p)`` draws, where
+    ``V = sum n (diag(p) - p p')`` without its most variable arm, which the others determine.
+    """
+    k = len(draws[0][1])
+    expected, cov = np.zeros(k), np.zeros((k, k))
+    for n, shares in draws:
+        p = np.asarray(shares, dtype=float)
+        expected += n * p
+        cov += n * (np.diag(p) - np.outer(p, p))
+    kept = np.delete(np.arange(k), np.argmax(np.diag(cov)))
+    inverse = np.linalg.inv(cov[np.ix_(kept, kept)])
+
+    def statistic(counts: np.ndarray) -> np.ndarray:
+        d = (counts - expected)[..., kept]
+        return ((d @ inverse) * d).sum(axis=-1)
+
+    return statistic
+
+
+def summed_multinomial_chi_square_p(
+    observed: Sequence[int], draws: Sequence[tuple[int, Sequence[float]]]
+) -> float:
+    """Chi-square p-value of arm totals summed over independent ``Multinomial(n, p)`` draws."""
+    statistic = _summed_multinomial_statistic(draws)
+    return chi2_survival(float(statistic(np.asarray(observed, dtype=float))), len(observed) - 1)
+
+
+def monte_carlo_summed_multinomial_p(
+    observed: Sequence[int],
+    draws: Sequence[tuple[int, Sequence[float]]],
+    *,
+    exceedances: int,
+    max_draws: int,
+    seed: int,
+) -> float:
+    """``summed_multinomial_chi_square_p`` with the statistic's distribution simulated."""
+
+    def draw(rng: np.random.Generator, size: int) -> np.ndarray:
+        totals = np.zeros((size, len(observed)))
+        for n, shares in draws:
+            totals += rng.multinomial(n, shares, size=size)
+        return totals
+
+    return _besag_clifford_p(
+        observed,
+        _summed_multinomial_statistic(draws),
+        draw,
+        exceedances=exceedances,
+        max_draws=max_draws,
+        seed=seed,
+    )
 
 
 def chi2_contingency_2xk(row_a: Sequence[int], row_b: Sequence[int]) -> tuple[float, float]:

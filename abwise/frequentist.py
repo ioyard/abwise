@@ -36,8 +36,10 @@ from .stats import (
     interval_level,
     mean_and_var_from_aggregates,
     monte_carlo_chi_square_p,
+    monte_carlo_summed_multinomial_p,
     normal_two_sided_p,
     quantile_and_variance,
+    summed_multinomial_chi_square_p,
     welch_fieller_df,
 )
 
@@ -107,20 +109,49 @@ def _srm_p_value(
     return "chi_square", chi2_survival(chi2, max(len(observed) - 1, 1))
 
 
+def _split_groups_srm_p_value(
+    observed: list[int], draws: list[tuple[int, list[float]]]
+) -> tuple[str, float]:
+    """``_srm_p_value`` for totals over groups of visitors who were each split differently."""
+    if (
+        min(n * min(shares) for n, shares in draws) < SRM_SMALL_EXPECTED
+        and sum(observed) < _SRM_MC_MAX_VISITORS
+    ):
+        return "monte_carlo", monte_carlo_summed_multinomial_p(
+            observed,
+            draws,
+            exceedances=_SRM_MC_EXCEEDANCES,
+            max_draws=_SRM_MC_MAX_DRAWS,
+            seed=0,
+        )
+    return "chi_square", summed_multinomial_chi_square_p(observed, draws)
+
+
 def evaluate_srm(
     variants: list[VariantInput],
     expected_split: list[float] | dict[str, float] | None = None,
     *,
     n_strata: int = 1,
+    by_split: list[tuple[int, list[float]]] | None = None,
 ) -> SrmResult:
-    """SRM check of ``variants`` against the expected split (see ``_srm_p_value``)."""
+    """SRM check of ``variants`` against the expected split (see ``_srm_p_value``), or against
+    ``by_split``, the visitors and shares of each split that ran.
+    """
     for variant in variants:
         check_count_magnitude(variant.visitors, f"visitors for {variant.name}")
-    proportions = resolve_expected_proportions(variants, expected_split)
     observed = [v.visitors for v in variants]
     total = float(sum(observed))
-    expected = [total * p for p in proportions]
-    test, p_value = _srm_p_value(observed, expected, proportions)
+    if by_split is not None and len(by_split) > 1:
+        expected = [sum(n * shares[i] for n, shares in by_split) for i in range(len(variants))]
+        proportions = [e / total for e in expected]
+        test, p_value = _split_groups_srm_p_value(observed, by_split)
+        at_split = " at one of the splits"
+    else:
+        split = by_split[0][1] if by_split else expected_split
+        proportions = resolve_expected_proportions(variants, split)
+        expected = [total * p for p in proportions]
+        test, p_value = _srm_p_value(observed, expected, proportions)
+        at_split = ""
     threshold = stratum_srm_threshold(n_strata)
     passed = p_value >= threshold
     p_text, cutoff_text = _format_p_and_cutoff(p_value, threshold)
@@ -132,9 +163,7 @@ def evaluate_srm(
         f"({SRM_THRESHOLD:.3g} / {n_strata})"
     )
     if test != "chi_square":
-        cutoff += (
-            f" ({_SRM_TEST_NOTES[test]}, as an arm expects under {SRM_SMALL_EXPECTED:,} visitors)"
-        )
+        cutoff += f" ({_SRM_TEST_NOTES[test]}, as an arm expects under {SRM_SMALL_EXPECTED:,} visitors{at_split})"
     return SrmResult(
         passed=passed,
         p_value=p_value,

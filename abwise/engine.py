@@ -18,6 +18,7 @@ from .bayesian import sample_mean_posterior_from_moments as sample_mean_posterio
 from .bayesian_looks import BayesianLookHistory
 from .comparison import attach_non_inferiority, attach_rope_status
 from .decision import (
+    SPLIT_CHANGE_LOOKS_NOTE,
     _run_metric_comparisons,
     arpu_tail_diagnostics,
     effective_expected_loss_threshold,
@@ -73,10 +74,10 @@ from .parsing import (
     _validate_look_id,
     compute_input_hash,
     effective_correction,
-    pooled_expected_split,
     python_scalars,
     split_differs_by_stratum,
     validate_input,
+    visitors_by_split,
 )
 from .parsing import _parse_payload as _parse_payload
 from .parsing import parse_payload as parse_payload
@@ -398,7 +399,9 @@ def _validate_analysis_input(
     if _has_cuped(inp.variants):
         cuped_arms, cuped_diag = _compute_cuped_for_input(inp)
 
-    srm_result = evaluate_srm(inp.variants, expected_split=pooled_expected_split(inp))
+    srm_result = evaluate_srm(
+        inp.variants, expected_split=inp.expected_split, by_split=visitors_by_split(inp)
+    )
     srm_since_stop = _srm_since_stop(inp, history)
     tail_diag = _resolve_arpu_tail_diagnostics(inp, inp.input_interpretation)
 
@@ -547,7 +550,9 @@ def _analyze(
     sequential_history = history if inp.method == "sequential" else None
     guardrail_results = evaluate_guardrails(inp, sequential_history)
     guardrails_passed = all(g.passed for g in guardrail_results)
-    srm_result = evaluate_srm(inp.variants, expected_split=pooled_expected_split(inp))
+    srm_result = evaluate_srm(
+        inp.variants, expected_split=inp.expected_split, by_split=visitors_by_split(inp)
+    )
     srm_since_stop = _srm_since_stop(inp, history)
     srm_gate = srm_since_stop if srm_result.passed and srm_since_stop is not None else srm_result
     sequential_taus = (
@@ -717,7 +722,13 @@ def _analyze(
         stratified=stratified_result,
         stopped_arms=history.stopped_results() if inp.stopped_arms and history else None,
         srm_since_stop=srm_since_stop,
-        pooled_null_reason=POOLED_SPLIT_DIFFERS if split_differs else None,
+        pooled_null_reason=(
+            None
+            if not split_differs
+            else f"{POOLED_SPLIT_DIFFERS} {SPLIT_CHANGE_LOOKS_NOTE}"
+            if inp.method == "sequential"
+            else POOLED_SPLIT_DIFFERS
+        ),
     )
     if aa_mode:
         aa_check = evaluate_aa_check(result, inp)

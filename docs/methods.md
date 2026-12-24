@@ -275,7 +275,7 @@ All other cases are `inconclusive`. Signs reverse for `direction: "increase"`.
 
 ## Standalone SRM check
 
-The sample ratio mismatch (SRM) check compares observed visitor counts against expected allocation weights. It fails at `p < 0.001` overall, or `p < 0.001 / S` within each of $S$ strata. When strata have their own expected splits, the overall check expects their mean weighted by stratum visitors, $\sum_s (N_s / N)\,\pi_{s,a}$ for arm $a$.
+The sample ratio mismatch (SRM) check compares observed visitor counts against expected allocation weights. It fails at `p < 0.001` overall, or `p < 0.001 / S` within each of $S$ strata. When strata ran at different splits $\pi_s$, the overall check treats each stratum as its own draw: it expects $\sum_s N_s\pi_s$ visitors per arm and tests the shortfall $d$ with $d^\top V^{-1} d$ on $k - 1$ degrees of freedom, where $V = \sum_s N_s(\mathrm{diag}(\pi_s) - \pi_s\pi_s^\top)$ with one arm left out. When an arm expects under 1,000 visitors at one of the splits, the same statistic gets a Monte Carlo p-value.
 
 - **Large counts.** Chi-square goodness-of-fit test.
 - **Small arms (expected count below 1,000 in any arm).** Exact binomial test for two arms. For three or more arms, a seeded Monte Carlo chi-square test with the Besag-Clifford (1991) p-value stopping after 1,000 exceedances or 1,000,000 draws (minimum p-value roughly `1e-6`).
@@ -303,6 +303,8 @@ The sample ratio mismatch (SRM) check compares observed visitor counts against e
 $$\hat\Delta = \sum_s w_s\hat\Delta_s, \qquad \widehat{\mathrm{Var}}(\hat\Delta) = \sum_s w_s^2\,\widehat{\mathrm{Var}}(\hat\Delta_s)$$
 
 Unlike pooled `comparisons`, the stratified estimate is unbiased when arm proportions vary across strata.
+
+Under `sequential`, a split that changes between strata makes the bound over repeated looks approximate, because the weights $w_s$ move as a stratum grows. In a simulated normal model with 150 looks per phase at `alpha` 0.05, null ramps to 50% stayed at or below 3.3%, but a change from 50% to 99% reached 6.5%.
 
 - **Fixed conversion rate.** Cochran-Mantel-Haenszel variance $\bar p_s(1 - \bar p_s)\frac{N_s}{N_s - 1}(1/n_{c,s} + 1/n_{t,s})$, switching to the exact conditional CMH test when Mantel-Fleiss sparsity triggers. Intervals use Newcombe's method over stratified Wilson intervals (Yan & Su 2010).
 - **Ratio.** Combined ratio estimator $\left(\sum_s w_s\bar X_{s,a}\right)/\left(\sum_s w_s\bar D_{s,a}\right)$ with stratified delta-method variance.

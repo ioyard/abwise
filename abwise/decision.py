@@ -358,6 +358,12 @@ def effective_expected_loss_threshold(inp: AnalysisInput) -> tuple[str, float, b
     return ("absolute", DEFAULT_MAX_EXPECTED_LOSS, True)
 
 
+SPLIT_CHANGE_LOOKS_NOTE = (
+    "Its error rate over repeated looks is only approximately alpha, because the strata's weights "
+    "change as they grow."
+)
+
+
 def _threshold_baseline(
     inp: AnalysisInput, control: VariantInput, comparisons: list[ComparisonResult]
 ) -> float | None:
@@ -1356,6 +1362,8 @@ def recommend(
         rec.rationale += (
             " Decided on stratified.overall, because the expected split differs between strata."
         )
+        if inp.method == "sequential":
+            rec.rationale += f" {SPLIT_CHANGE_LOOKS_NOTE}"
     if rec is not None and stratified is not None and stratified.regressions:
         rec.rationale += _stratum_regression_note(stratified)
         if "stratum_regression_detected" not in rec.risk_flags:
@@ -2177,7 +2185,8 @@ def _recommend(
             f"(min adjusted p={best_p:.6g} > alpha={inp.alpha:g}). "
             f"Fixed-horizon results are only valid for a single planned evaluation.{could_not_tell}"
             if fixed
-            else "mSPRT significance threshold not reached yet; it is safe to keep looking."
+            else "mSPRT significance threshold not reached yet"
+            + ("." if split_differs_by_stratum(inp) else "; it is safe to keep looking.")
         )
         + excluded_note,
         evidence=DecisionEvidence(p_kind, float(best_p)),
@@ -2188,8 +2197,13 @@ def _recommend(
             else "Keep the control rather than peeking repeatedly; use --method sequential "
             "for continuous monitoring or plan a new fixed-horizon run."
             if fixed
-            else "Collect more data and re-run; the always-valid test controls the error rate "
-            "no matter how often you look." + (flat_test_advice if rope_ctx is None else "")
+            else (
+                "Collect more data and re-run."
+                if split_differs_by_stratum(inp)
+                else "Collect more data and re-run; the always-valid test controls the error rate "
+                "no matter how often you look."
+            )
+            + (flat_test_advice if rope_ctx is None else "")
         ),
         risk_flags=base_flags,
     )

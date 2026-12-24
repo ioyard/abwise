@@ -2299,7 +2299,8 @@ def build_analyze_input_schema() -> dict[str, Any]:
                         "it on every stratum or none, and not with top-level expected_split or "
                         "expected_share. When the splits differ, pooled estimates are null, the "
                         "recommendation and --aa use stratified.overall, and guardrails and "
-                        "secondary_metrics are rejected."
+                        "secondary_metrics are rejected. Method 'sequential' then holds alpha "
+                        "over repeated looks only approximately."
                     ),
                 },
                 "required": ["name", "variants"],
@@ -2618,7 +2619,10 @@ def _srm_result_schema() -> dict[str, Any]:
                     "The test behind p_value: the chi-square goodness-of-fit test when every arm "
                     "expects at least 1000 visitors; otherwise the exact binomial test for two "
                     "arms, or for more a Monte Carlo test of the chi-square statistic (seeded, "
-                    "so the same counts give the same p-value)."
+                    "so the same counts give the same p-value). When strata ran at different "
+                    "splits, the pooled check uses the variance of each split's own draw, and the "
+                    "Monte Carlo test for any number of arms when an arm expects fewer than 1000 "
+                    "visitors at one of the splits."
                 ),
             },
             "variants": {

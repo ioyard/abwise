@@ -10,11 +10,13 @@ from typing import Any
 import numpy as np
 import pytest
 from conftest import invoke_fails, run_cli
-from scipy.stats import chisquare, norm
+from scipy.signal import fftconvolve
+from scipy.stats import binom, chi2, chisquare, norm
 from test_schema import validate_json_schema
 
 from abwise.engine import analyze, validate_analysis_input
-from abwise.models import AnalysisResult
+from abwise.frequentist import evaluate_srm
+from abwise.models import AnalysisResult, VariantInput
 from abwise.parsing import parse_payload
 from abwise.reporting import build_markdown_report
 from abwise.schemas import get_schema
@@ -132,7 +134,7 @@ def test_pooled_numbers_are_null_with_a_reason(method: str) -> None:
     assert out["stratified"]["overall"][0]["absolute_lift"] == pytest.approx(0.003)
 
 
-def test_srm_uses_each_split_and_their_visitor_weighted_mixture() -> None:
+def test_srm_checks_each_split_and_their_pooled_draws() -> None:
     phases = copy.deepcopy(RAMP)
     phases["p1"][1]["control"] = (90300, 3612)
     result = _run(_payload(phases))
@@ -143,10 +145,84 @@ def test_srm_uses_each_split_and_their_visitor_weighted_mixture() -> None:
     assert second.p_value == pytest.approx(1.0)
     treated = n1 * 0.1 + n2 * 0.5
     assert result.srm.expected == pytest.approx([n1 + n2 - treated, treated])
-    assert result.srm.p_value == pytest.approx(
-        chisquare([140300, 60000], [n1 + n2 - treated, treated]).pvalue
-    )
+    sd = math.sqrt(n1 * 0.1 * 0.9 + n2 * 0.5 * 0.5)
+    assert result.srm.p_value == pytest.approx(2 * norm.sf(abs(60000 - treated) / sd))
     assert validate_analysis_input(parse_payload(_payload(phases)))["srm"]["passed"]
+
+
+def _exact_two_sided(groups: list[tuple[int, float]], treated: int) -> float:
+    """P(|T - E T| >= |t - E T|) for T a sum of independent binomials, by convolution."""
+    pmf = np.ones(1)
+    for n, share in groups:
+        pmf = fftconvolve(pmf, binom.pmf(np.arange(n + 1), n, share))
+    mean = sum(n * share for n, share in groups)
+    counts = np.arange(len(pmf))
+    return float(pmf[np.abs(counts - mean) >= abs(treated - mean) - 1e-6].sum())
+
+
+@pytest.mark.parametrize(
+    "phases",
+    [
+        [(0.1, 90000, 9770), (0.5, 50000, 49200)],
+        [(0.1, 90000, 9770), (0.5, 50000, 49300), (0.9, 10000, 88200)],
+    ],
+)
+def test_a_loss_spread_over_the_phases_blocks(phases: list[tuple[float, int, int]]) -> None:
+    ramp = {
+        f"p{i}": (
+            {"control": 1 - share, "treatment": share},
+            {"control": (n_c, n_c // 20), "treatment": (n_t, n_t // 18)},
+        )
+        for i, (share, n_c, n_t) in enumerate(phases)
+    }
+    result = _run(_payload(ramp))
+    groups = [(n_c + n_t, share) for share, n_c, n_t in phases]
+    exact = _exact_two_sided(groups, sum(n_t for *_, n_t in phases))
+    assert result.srm.p_value == pytest.approx(exact, rel=0.02)
+    assert "stratum_srm_detected" not in result.risk_flags
+    assert "srm_detected" in result.risk_flags
+    assert result.recommendation is not None
+    assert result.recommendation.action == "investigate_data_quality"
+
+
+@pytest.mark.parametrize("treated", [330, 360, 380])
+def test_small_pooled_srm_matches_the_exact_distribution(treated: int) -> None:
+    groups = [(1000, 0.1), (600, 0.5)]
+    by_split = [(n, [1 - share, share]) for n, share in groups]
+    arms = [VariantInput("c", 1600 - treated, is_control=True), VariantInput("t", treated)]
+    srm = evaluate_srm(arms, by_split=by_split)
+    assert srm.test == "monte_carlo"
+    assert "at one of the splits" in srm.reason
+    exact = _exact_two_sided(groups, treated)
+    # The simulation stops at 1,000 exceedances or 1,000,000 draws.
+    standard_error = exact / math.sqrt(min(1000, exact * 1e6))
+    assert srm.p_value == pytest.approx(exact, abs=4 * standard_error + 1e-6)
+
+
+@pytest.mark.parametrize("scale", [1, 100])
+def test_three_arm_pooled_srm_uses_the_summed_covariance(scale: int) -> None:
+    splits = [(1000 * scale, np.array([0.8, 0.1, 0.1])), (900 * scale, np.full(3, 1 / 3))]
+    expected = np.sum([n * p for n, p in splits], axis=0)
+    cov = np.sum([n * (np.diag(p) - np.outer(p, p)) for n, p in splits], axis=0)
+    off = np.round(np.array([-50, 40, 10]) * math.sqrt(scale)).astype(int)
+    counts = np.round(expected).astype(int) + off
+    counts[0] += sum(n for n, _ in splits) - counts.sum()
+    d = counts - expected
+    reference = chi2.sf(d @ np.linalg.pinv(cov) @ d, 2)
+    arms = [VariantInput(name, int(n)) for name, n in zip("cab", counts, strict=True)]
+    srm = evaluate_srm(arms, by_split=[(n, list(p)) for n, p in splits])
+    assert srm.test == ("monte_carlo" if scale == 1 else "chi_square")
+    assert srm.p_value == pytest.approx(reference, rel=0.15 if scale == 1 else 1e-6)
+
+
+def test_sequential_calls_its_repeated_look_error_approximate() -> None:
+    result = _run(_payload(method="sequential"))
+    assert result.recommendation is not None
+    text = result.recommendation.rationale + result.recommendation.next_best_action
+    assert "only approximately alpha" in text
+    assert "safe to keep looking" not in text
+    assert "no matter how often" not in text
+    assert "only approximately alpha" in result.to_dict()["comparisons"][0]["null_reason"]
 
 
 def test_a_phase_that_misses_its_own_split_still_blocks() -> None:

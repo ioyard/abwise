@@ -1862,41 +1862,30 @@ def stratum_expected_split(
     return inp.expected_split if stratum.expected_split is None else stratum.expected_split
 
 
-def pooled_expected_split(inp: AnalysisInput) -> list[float] | dict[str, float] | None:
-    """The split the pooled counts should show: with a split per stratum, their mean weighted by
-    each stratum's visitors.
+def visitors_by_split(inp: AnalysisInput) -> list[tuple[int, list[float]]]:
+    """``(visitors, shares)`` for each distinct split the strata set, with the shares in
+    ``inp.variants`` order. Empty when no stratum sets its own split.
     """
-    if not inp.strata or inp.strata[0].expected_split is None:
-        return inp.expected_split
-    mixture = dict.fromkeys((v.name for v in inp.variants), 0.0)
-    total = sum(v.visitors for v in inp.variants)
+    groups: list[tuple[int, list[float]]] = []
     for stratum in inp.strata:
-        weight = sum(v.visitors for v in stratum.variants) / total
-        shares = resolve_expected_proportions(stratum.variants, stratum.expected_split)
-        for variant, share in zip(stratum.variants, shares, strict=True):
-            mixture[variant.name] += weight * share
-    return mixture
+        if stratum.expected_split is None:
+            return []
+        by_name = {v.name: v for v in stratum.variants}
+        arms = [by_name[v.name] for v in inp.variants]
+        shares = resolve_expected_proportions(arms, stratum.expected_split)
+        visitors = sum(v.visitors for v in arms)
+        for i, (n, known) in enumerate(groups):
+            if all(math.isclose(p, q, rel_tol=1e-9) for p, q in zip(shares, known, strict=True)):
+                groups[i] = (n + visitors, known)
+                break
+        else:
+            groups.append((visitors, shares))
+    return groups
 
 
 def split_differs_by_stratum(inp: AnalysisInput) -> bool:
     """Whether the strata ran at different splits, which confounds every pooled estimate."""
-    if not inp.strata or inp.strata[0].expected_split is None:
-        return False
-    first, *rest = (
-        dict(
-            zip(
-                (v.name for v in s.variants),
-                resolve_expected_proportions(s.variants, s.expected_split),
-                strict=True,
-            )
-        )
-        for s in inp.strata
-    )
-    return any(
-        not math.isclose(share, first[name], rel_tol=1e-9)
-        for other in rest
-        for name, share in other.items()
-    )
+    return len(visitors_by_split(inp)) > 1
 
 
 def _validate_stratum_splits(inp: AnalysisInput) -> None:
