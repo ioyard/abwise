@@ -798,6 +798,11 @@ def _reject_rollup_strata(
             )
 
 
+_STRATUM_SPLIT_HINT = (
+    "If the split changed between strata, give each stratum its own 'expected_split' instead."
+)
+
+
 def _parse_strata(
     raw_strata: Any,
     *,
@@ -813,11 +818,13 @@ def _parse_strata(
         if not isinstance(entry, dict):
             raise ValueError(f"Stratum entry at index {idx} must be a JSON object.")
         entry_dict = cast(dict[str, Any], entry)
-        unknown_keys = sorted(str(k) for k in set(entry_dict) - {"name", "variants"})
+        unknown_keys = sorted(
+            str(k) for k in set(entry_dict) - {"name", "variants", "expected_split"}
+        )
         if unknown_keys:
             raise ValueError(
                 f"Stratum entry has unknown field(s): {', '.join(unknown_keys)}. "
-                "Expected 'name' and 'variants'."
+                "Expected 'name', 'variants' and optionally 'expected_split'."
             )
         name = entry_dict.get("name")
         if not isinstance(name, str) or not name.strip():
@@ -857,8 +864,29 @@ def _parse_strata(
             s_variants.append(
                 _variant(row_copy, f"{_where(f'strata[{idx}]', entry_dict)}.variants[{v_idx}]")
             )
-        parsed.append(StratumInput(name=s_name, variants=s_variants))
+        split = _parse_stratum_split(entry_dict.get("expected_split"), s_name, s_variants)
+        parsed.append(StratumInput(name=s_name, variants=s_variants, expected_split=split))
     return parsed
+
+
+def _parse_stratum_split(
+    raw: Any, stratum: str, variants: list[VariantInput]
+) -> dict[str, float] | None:
+    if raw is None:
+        return None
+    if any(v.expected_share is not None for v in variants):
+        raise ValueError(
+            f"Stratum {stratum!r} has both 'expected_split' and per-variant 'expected_share'. "
+            "Use only one."
+        )
+    split = strip_name_keys(raw) if isinstance(raw, dict) else raw
+    try:
+        resolve_expected_proportions(variants, split)
+    except ValueError as exc:
+        raise ValueError(f"Stratum {stratum!r}: {exc}") from None
+    if isinstance(split, dict):
+        return split
+    return {v.name: weight for v, weight in zip(variants, split, strict=True)}
 
 
 def _aggregate_variants_from_strata(strata: list[StratumInput]) -> list[VariantInput]:
@@ -903,7 +931,8 @@ def _aggregate_variants_from_strata(strata: list[StratumInput]) -> list[VariantI
                 raise ValueError(
                     f"Stratum {stratum.name!r} variant {v_name!r} has "
                     f"expected_share={s_map[v_name].expected_share}, which disagrees with "
-                    f"stratum {first.name!r} (expected_share={first_by_name[v_name].expected_share})."
+                    f"stratum {first.name!r} (expected_share={first_by_name[v_name].expected_share}). "
+                    + _STRATUM_SPLIT_HINT
                 )
         per_stratum_maps.append(s_map)
 
@@ -1827,6 +1856,70 @@ def _ordered_stratum_variants(
     return ordered
 
 
+def stratum_expected_split(
+    inp: AnalysisInput, stratum: StratumInput
+) -> list[float] | dict[str, float] | None:
+    return inp.expected_split if stratum.expected_split is None else stratum.expected_split
+
+
+def visitors_by_split(inp: AnalysisInput) -> list[tuple[int, list[float]]]:
+    """``(visitors, shares)`` for each distinct split the strata set, with the shares in
+    ``inp.variants`` order. Empty when no stratum sets its own split.
+    """
+    groups: list[tuple[int, list[float]]] = []
+    for stratum in inp.strata:
+        if stratum.expected_split is None:
+            return []
+        by_name = {v.name: v for v in stratum.variants}
+        arms = [by_name[v.name] for v in inp.variants]
+        shares = resolve_expected_proportions(arms, stratum.expected_split)
+        visitors = sum(v.visitors for v in arms)
+        for i, (n, known) in enumerate(groups):
+            if all(math.isclose(p, q, rel_tol=1e-9) for p, q in zip(shares, known, strict=True)):
+                groups[i] = (n + visitors, known)
+                break
+        else:
+            groups.append((visitors, shares))
+    return groups
+
+
+def split_differs_by_stratum(inp: AnalysisInput) -> bool:
+    """Whether the strata ran at different splits, which confounds every pooled estimate."""
+    return len(visitors_by_split(inp)) > 1
+
+
+def _validate_stratum_splits(inp: AnalysisInput) -> None:
+    without = [s.name for s in inp.strata if s.expected_split is None]
+    if len(without) == len(inp.strata):
+        return
+    if without:
+        raise ValueError(
+            "'expected_split' must be set on every stratum or none; missing for: "
+            f"{', '.join(map(repr, without))}."
+        )
+    if inp.expected_split is not None or any(v.expected_share is not None for v in inp.variants):
+        raise ValueError(
+            "Strata with their own 'expected_split' cannot be combined with a top-level "
+            "'expected_split' or 'expected_share'. Use only one."
+        )
+    if not split_differs_by_stratum(inp):
+        return
+    pooled = [
+        name
+        for name, items in (
+            ("guardrails", inp.guardrails),
+            ("secondary_metrics", inp.secondary_metrics),
+        )
+        if items
+    ]
+    if pooled:
+        raise ValueError(
+            f"{' and '.join(pooled)} cannot be combined with strata whose 'expected_split' "
+            "differs: they hold totals pooled over the strata, which confound the treatment with "
+            "the stratum. Run each of those metrics as its own stratified analysis."
+        )
+
+
 def _validate_strata(inp: AnalysisInput) -> None:
     if not inp.strata:
         return
@@ -1884,14 +1977,15 @@ def _validate_strata(inp: AnalysisInput) -> None:
                 raise ValueError(
                     f"Stratum {stratum.name!r} variant {p.name!r} has "
                     f"expected_share={sv.expected_share}, which disagrees with primary variant "
-                    f"expected_share={p.expected_share}."
+                    f"expected_share={p.expected_share}. " + _STRATUM_SPLIT_HINT
                 )
 
         ordered = _ordered_stratum_variants(inp.variants, stratum, primary_by_name)
         _validate_variant_metrics(ordered, inp.primary_metric, f"Stratum {stratum.name!r}")
-        resolve_expected_proportions(ordered, inp.expected_split)
+        resolve_expected_proportions(ordered, stratum_expected_split(inp, stratum))
         per_stratum_maps.append(s_map)
 
+    _validate_stratum_splits(inp)
     _reject_rollup_strata(inp.strata, per_stratum_maps, inp.variants)
 
     for p in inp.variants:
@@ -2136,7 +2230,7 @@ def validate_input(inp: AnalysisInput) -> None:
 
 def _hashed(item: Any) -> Any:
     out = asdict(item)
-    for key in ("values", "quantile", "test", *_ROW_ONLY_FIELDS):
+    for key in ("values", "quantile", "test", "expected_split", *_ROW_ONLY_FIELDS):
         if out.get(key) is None:
             out.pop(key, None)
     if isinstance(out.get("variants"), list):

@@ -14,7 +14,9 @@ GATING_STEPS: dict[str, str] = {
         "clean steps between steady levels, ask the owner whether every step was planned. If so, "
         "analyze only users first exposed after the last step, against the split live then, with "
         "a new --state file if you use one. The split change sets that window, not the outcomes, "
-        "so it is not post hoc. In every other case, run abwise srm on one day or segment at a time to "
+        "so it is not post hoc. Once the planned ramp is finished, you can instead run --method "
+        "fixed over all phases, with one stratum per phase and the split live in it "
+        "(strata[].expected_split, or expected_share= in an aggregated table's --columns). In every other case, run abwise srm on one day or segment at a time to "
         "find where the shares go wrong, and fix the cause. Do not reweight the counts or pass a "
         "blended --expected-split."
     ),
@@ -22,7 +24,9 @@ GATING_STEPS: dict[str, str] = {
         "Find the failed strata in stratified.strata[].srm (--validate-only leaves it out) and "
         "audit assignment and logging there. If the strata are periods and the split was changed "
         "on purpose between them, analyze only users first exposed after the last "
-        "change, against the split live then. Do not drop a stratum to clear the flag."
+        "change, against the split live then, or give every stratum the split live in it "
+        "(strata[].expected_split, or expected_share= in an aggregated table's --columns). Do not "
+        "drop a stratum to clear the flag."
     ),
     "duplicate_units": (
         "Check that unit= is the id that was randomized. If a unit has several real rows, such as "
@@ -62,6 +66,26 @@ GATING_STEPS: dict[str, str] = {
     ),
 }
 
+# The strata already carry their own splits, so a planned change between them raises neither flag.
+_SPLIT_PER_STRATUM_STEPS = {
+    "srm_detected": (
+        "The check already allows for the split declared for each stratum, so a planned change "
+        "between strata does not explain this. Compare each arm's share of newly exposed users by "
+        "day within each stratum with its declared split, using abwise srm. If a declared split "
+        "or a stratum's boundary does not match the rollout log, correct it from the log. "
+        "Otherwise find where users are lost or added, and fix the cause. The loss can be too "
+        "small to fail in any one stratum. Do not reweight the counts or fit the declared splits "
+        "to them."
+    ),
+    "stratum_srm_detected": (
+        "Find the failed strata in stratified.strata[].srm (--validate-only leaves it out). Check "
+        "in the rollout log that each one's declared split was live for the whole stratum. If it "
+        "was not, correct the split, or divide the stratum where the split changed. If it was, "
+        "audit assignment and logging there. Do not fit the declared split to the counts or drop "
+        "a stratum to clear the flag."
+    ),
+}
+
 _BAYESIAN_STATE_MISMATCH = (
     "Confirm that a restatement, such as deduplication or bot filtering, explains the lower "
     "counts. If it does not, fix the export and rerun. The next look is compared with this "
@@ -78,6 +102,9 @@ def _srm_command(arms: Sequence[str]) -> str:
 
 def next_steps(risk_flags: Collection[str], inp: AnalysisInput) -> list[dict[str, Any]]:
     """One entry per gating flag in ``risk_flags``, in ``GATING_STEPS`` order."""
+    steps = dict(GATING_STEPS)
+    if any(stratum.expected_split is not None for stratum in inp.strata):
+        steps |= _SPLIT_PER_STRATUM_STEPS
     return [
         {
             "for": flag,
@@ -89,6 +116,6 @@ def next_steps(risk_flags: Collection[str], inp: AnalysisInput) -> list[dict[str
             if flag in {"srm_detected", "stratum_srm_detected"}
             else None,
         }
-        for flag, do in GATING_STEPS.items()
+        for flag, do in steps.items()
         if flag in risk_flags
     ]

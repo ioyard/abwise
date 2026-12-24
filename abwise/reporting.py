@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import Any, NamedTuple
 
 from .comparison import RopeSide, classify_rope_status, rope_side
+from .decision import SPLIT_CHANGE_LOOKS_NOTE
 from .did import _and_list
 from .group_sequential import alpha_spent_early_look, format_split
 from .models import (
@@ -709,6 +710,8 @@ def _exec_lift_bullet(
     cuped = _arm_means_cuped_adjusted(result)
     if cuped:
         metric_name += " (CUPED-adjusted)"
+    if result.pooled_null_reason is not None:
+        metric_name += " (stratum-weighted)"
     if _lower_is_better(result):
         metric_name += " (lower is better)"
     trt_disp = _fmt_exec_rate(focal.treatment_rate, metric)
@@ -884,22 +887,26 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             )
         else:
             stats_detail = p_expr
+        split_changed = result.pooled_null_reason is not None
+        looks_note = f" {SPLIT_CHANGE_LOOKS_NOTE}" if split_changed else ""
         if focal.significant:
             if _gain(result, focal) > 0:
                 return (
                     f"- **Evidence**: Sequential test {crossed} for "
                     f"`{focal.treatment}` ({stats_detail}), indicating a statistically "
-                    f"significant {_improvement(result)}.{loser_note}"
+                    f"significant {_improvement(result)}.{looks_note}{loser_note}"
                 )
             return (
                 f"- **Evidence**: Sequential test {crossed} against "
                 f"`{focal.treatment}` ({stats_detail}), indicating a statistically significant "
-                f"{drop} vs `{focal.control}`.{loser_note}"
+                f"{drop} vs `{focal.control}`.{looks_note}{loser_note}"
             )
+        peeking = (
+            "" if split_changed else "; peeking remains statistically valid as more data arrives"
+        )
         return (
             f"- **Evidence**: Sequential test has not reached the significance boundary yet "
-            f"({stats_detail}); peeking remains statistically valid as more data arrives."
-            f"{loser_note}"
+            f"({stats_detail}){peeking}.{looks_note}{loser_note}"
         )
 
     gs = result.analysis_settings.group_sequential
@@ -1807,6 +1814,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         f"- Primary metric: `{result.analysis_settings.primary_metric}`",
     ]
     settings = result.analysis_settings
+    pooled = result.stratified is not None and result.pooled_null_reason is None
     if _lower_is_better(result):
         lines.append("- Primary direction: `decrease` (lower is better)")
     if settings.look_id is not None:
@@ -1856,7 +1864,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
+                _multiple_comparisons_line(mc, stratified=pooled),
                 "- Horizon assumption: Fixed-horizon (valid for a single planned look only; "
                 "do not peek repeatedly)",
             ]
@@ -1866,7 +1874,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
+                _multiple_comparisons_line(mc, stratified=pooled),
             ]
         )
         lines.extend(_group_sequential_lines(settings.group_sequential, looks_before_cap))
@@ -1875,7 +1883,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
         lines.extend(
             [
                 f"- Alpha ({_error_rate_label(mc)}): `{settings.alpha}`",
-                _multiple_comparisons_line(mc, stratified=result.stratified is not None),
+                _multiple_comparisons_line(mc, stratified=pooled),
                 f"- mSPRT tau (primary metric): "
                 f"`{settings.sequential_tau or 'default (10% of the average arm rate or mean)'}`",
             ]
@@ -2063,7 +2071,9 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
 
     bootstrap_ci = interp.get("bootstrap_ci")
     adjusted = _arm_means_cuped_adjusted(result)
-    for comp in result.comparisons:
+    if result.pooled_null_reason is not None:
+        lines.append(f"- Not estimated: {result.pooled_null_reason}")
+    for comp in [] if result.pooled_null_reason is not None else result.comparisons:
         lines.extend(
             _comparison_lines(
                 comp,
@@ -2092,7 +2102,8 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
     lines.extend(_stopped_arm_lines(result))
 
     if result.method == "bayesian" and result.bayesian_arms:
-        lines.extend(["", "## Joint Posterior Summary"])
+        weighted = " (stratum-weighted)" if result.pooled_null_reason is not None else ""
+        lines.extend(["", f"## Joint Posterior Summary{weighted}"])
         for arm in result.bayesian_arms:
             role = "control" if arm.is_control else "treatment"
             lines.append(

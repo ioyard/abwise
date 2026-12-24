@@ -541,10 +541,13 @@ def _merge_json_payload(
         isinstance(input_strata, list)
         and any(
             isinstance(st, dict)
-            and isinstance(st.get("variants"), list)
-            and any(
-                isinstance(row, dict) and row.get("expected_share") is not None
-                for row in st["variants"]
+            and (
+                st.get("expected_split") is not None
+                or isinstance(st.get("variants"), list)
+                and any(
+                    isinstance(row, dict) and row.get("expected_share") is not None
+                    for row in st["variants"]
+                )
             )
             for st in input_strata
         )
@@ -569,7 +572,7 @@ def _merge_json_payload(
         if isinstance(payload.get("strata"), list):
             payload["strata"] = [
                 {
-                    **st,
+                    **{k: v for k, v in st.items() if k != "expected_split"},
                     "variants": [
                         {k: v for k, v in row.items() if k != "expected_share"}
                         if isinstance(row, dict)
@@ -1040,6 +1043,13 @@ def _load_analysis_payload(
         mapping = column_mapping()
     except UsageOptionError as exc:
         raise UsageOptionError(f"{exc}{mapping_hint()}") from exc
+    if mapping is not None and "expected_share" in mapping.roles:
+        if defaults.get("expected_split") is not None:
+            raise UsageOptionError(
+                "--expected-split cannot be combined with expected_share= in --columns, which "
+                "gives each stratum its own split. Pass only one of them."
+            )
+        merged_defaults["expected_split"] = primary_defaults["expected_split"] = None
     _validate_tabular_cuped_folds(mapping)
     if metrics_path is not None and (mapping is None or mapping.shape != "row_level"):
         raise UsageOptionError(

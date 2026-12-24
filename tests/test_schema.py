@@ -829,6 +829,7 @@ class SchemaModelSyncTests(unittest.TestCase):
         defs = out_schema["$defs"]
 
         expected_top = {"schema_version", *(f.name for f in dataclasses.fields(AnalysisResult))}
+        expected_top.remove("pooled_null_reason")  # Printed as each comparison's null_reason.
         self.assertEqual(set(out_schema["properties"]), expected_top)
         # Printed only once an arm is stopped, so output without --stopped-arm is unchanged.
         only_with_a_stopped_arm = {"stopped_arms", "srm_since_stop"}

@@ -59,6 +59,7 @@ from .parsing import (
     _unit_risk_flags,
     effective_correction,
     metric_blank_flags,
+    split_differs_by_stratum,
 )
 from .stats import (
     CupedArm,
@@ -357,18 +358,38 @@ def effective_expected_loss_threshold(inp: AnalysisInput) -> tuple[str, float, b
     return ("absolute", DEFAULT_MAX_EXPECTED_LOSS, True)
 
 
-def expected_loss_cutoff(inp: AnalysisInput, control: VariantInput) -> float | None:
+SPLIT_CHANGE_LOOKS_NOTE = (
+    "Its error rate over repeated looks is only approximately alpha, because the strata's weights "
+    "change as they grow."
+)
+
+
+def _threshold_baseline(
+    inp: AnalysisInput, control: VariantInput, comparisons: list[ComparisonResult]
+) -> float | None:
+    """The size of the control mean that relative thresholds scale by, or ``None`` when it is 0."""
+    if split_differs_by_stratum(inp):
+        overall = comparisons[0]
+        return None if overall.relative_lift is None else abs(overall.control_rate)
+    if _control_mean_is_zero(control, inp.primary_metric):
+        return None
+    return abs(_unadjusted_control_mean(control, inp.primary_metric))
+
+
+def expected_loss_cutoff(
+    inp: AnalysisInput, control: VariantInput, comparisons: list[ComparisonResult]
+) -> float | None:
     """Absolute expected-loss cutoff in metric units, or ``None`` for a relative threshold with zero control."""
     kind, value, _ = effective_expected_loss_threshold(inp)
     if kind == "absolute":
         return value
-    if _control_mean_is_zero(control, inp.primary_metric):
-        return None
-    baseline = abs(_unadjusted_control_mean(control, inp.primary_metric))
-    return value * baseline
+    baseline = _threshold_baseline(inp, control, comparisons)
+    return None if baseline is None else value * baseline
 
 
-def expected_loss_scale_mismatch(inp: AnalysisInput, control: VariantInput) -> bool:
+def expected_loss_scale_mismatch(
+    inp: AnalysisInput, control: VariantInput, comparisons: list[ComparisonResult]
+) -> bool:
     """True when the implicit conversion-rate default (0.001) exceeds 50% of control_rate."""
     if (
         inp.method != "bayesian"
@@ -380,8 +401,7 @@ def expected_loss_scale_mismatch(inp: AnalysisInput, control: VariantInput) -> b
     kind, value, is_implicit = effective_expected_loss_threshold(inp)
     if not is_implicit or kind != "absolute":
         return False
-    control_rate = _unadjusted_control_mean(control, inp.primary_metric)
-    return value > 0.5 * control_rate
+    return value > 0.5 * (_threshold_baseline(inp, control, comparisons) or 0.0)
 
 
 # Rounding slack, in ulps of ``|treatment / control| + 1 + limit``: the decimal inputs, the
@@ -1334,6 +1354,16 @@ def recommend(
     )
     if rec is not None and inp.lower_is_better and rec.action != "investigate_data_quality":
         rec.rationale += " A lower primary metric is better here (primary_direction is decrease)."
+    if (
+        rec is not None
+        and rec.evidence.kind not in {"rule", "srm_p_value"}
+        and split_differs_by_stratum(inp)
+    ):
+        rec.rationale += (
+            " Decided on stratified.overall, because the expected split differs between strata."
+        )
+        if inp.method == "sequential":
+            rec.rationale += f" {SPLIT_CHANGE_LOOKS_NOTE}"
     if rec is not None and stratified is not None and stratified.regressions:
         rec.rationale += _stratum_regression_note(stratified)
         if "stratum_regression_detected" not in rec.risk_flags:
@@ -1341,7 +1371,7 @@ def recommend(
     if rec is not None and inp.variants:
         control_arm, _ = _split_arms(inp.variants)
         if (
-            expected_loss_scale_mismatch(inp, control_arm)
+            expected_loss_scale_mismatch(inp, control_arm, comparisons)
             and "expected_loss_scale_mismatch" not in rec.risk_flags
         ):
             rec.risk_flags.append("expected_loss_scale_mismatch")
@@ -1549,9 +1579,15 @@ def _recommend(
             + (["some_variants_guardrail_failure"] if excluded else []),
         )
 
-    control_arm, treatment_arms = _split_arms(inp.variants)
+    control_arm, _ = _split_arms(inp.variants)
+    compared = [s.variants for s in inp.strata] if split_differs_by_stratum(inp) else [inp.variants]
     undecidable = (
-        {t.name for t in treatment_arms if control_arm.visitors < 2 or t.visitors < 2}
+        {
+            t.name
+            for arms in compared
+            for t in arms
+            if t.visitors < 2 or any(v.name == control_arm.name and v.visitors < 2 for v in arms)
+        }
         if inp.primary_metric == "arpu" and not _has_cuped(inp.variants)
         else set()
     )
@@ -1642,7 +1678,7 @@ def _recommend(
         if inp.lower_is_better:
             plan_command += " --primary-direction decrease"
         prob_threshold = inp.decision_policy.thresholds.bayes_prob_beats_control
-        loss_threshold = expected_loss_cutoff(inp, control_arm)
+        loss_threshold = expected_loss_cutoff(inp, control_arm, comparisons)
         undefined_loss = [
             c.treatment
             for c in eligible
@@ -2149,7 +2185,8 @@ def _recommend(
             f"(min adjusted p={best_p:.6g} > alpha={inp.alpha:g}). "
             f"Fixed-horizon results are only valid for a single planned evaluation.{could_not_tell}"
             if fixed
-            else "mSPRT significance threshold not reached yet; it is safe to keep looking."
+            else "mSPRT significance threshold not reached yet"
+            + ("." if split_differs_by_stratum(inp) else "; it is safe to keep looking.")
         )
         + excluded_note,
         evidence=DecisionEvidence(p_kind, float(best_p)),
@@ -2160,8 +2197,13 @@ def _recommend(
             else "Keep the control rather than peeking repeatedly; use --method sequential "
             "for continuous monitoring or plan a new fixed-horizon run."
             if fixed
-            else "Collect more data and re-run; the always-valid test controls the error rate "
-            "no matter how often you look." + (flat_test_advice if rope_ctx is None else "")
+            else (
+                "Collect more data and re-run."
+                if split_differs_by_stratum(inp)
+                else "Collect more data and re-run; the always-valid test controls the error rate "
+                "no matter how often you look."
+            )
+            + (flat_test_advice if rope_ctx is None else "")
         ),
         risk_flags=base_flags,
     )

@@ -1374,7 +1374,8 @@ def _variant_input_schema(*, submetric: bool = False) -> dict[str, Any]:
             "exclusiveMinimum": 0,
             "description": (
                 "Optional positive traffic-split weight for SRM checks. If used, must be set "
-                "on every variant and cannot be combined with top-level expected_split."
+                "on every variant, be the same in every stratum, and not be combined with "
+                "expected_split."
             ),
         }
         properties["covariate_sum"] = {
@@ -1975,6 +1976,25 @@ def _comparison_result_schema() -> dict[str, Any]:
     }
 
 
+def _unpooled_comparison_schema() -> dict[str, Any]:
+    comparison = _comparison_result_schema()
+    named = ("treatment", "control", "metric")
+    return {
+        "type": "object",
+        "description": (
+            "A treatment whose pooled estimate is confounded, because the expected split differs "
+            "between strata. Every number is null; read stratified.overall. Only input that sets "
+            "strata[].expected_split or an expected_share column can return it."
+        ),
+        "properties": {
+            **{name: comparison["properties"][name] for name in named},
+            "null_reason": {"type": "string", "description": "Why the numbers are null."},
+        },
+        "required": comparison["required"],
+        "additionalProperties": {"type": "null"},
+    }
+
+
 def _bayesian_arm_summary_schema() -> dict[str, Any]:
     return {
         "type": "object",
@@ -2003,6 +2023,26 @@ def _bayesian_arm_summary_schema() -> dict[str, Any]:
         },
         "required": ["variant", "is_control", "probability_best", "multi_arm_expected_loss"],
         "additionalProperties": False,
+    }
+
+
+def _expected_split_schema(description: str) -> dict[str, Any]:
+    return {
+        "anyOf": [
+            {
+                "type": "array",
+                "minItems": 2,
+                "items": {"type": "number", "exclusiveMinimum": 0},
+            },
+            {
+                "type": "object",
+                "minProperties": 2,
+                "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
+            },
+            {"type": "null"},
+        ],
+        "default": None,
+        "description": description,
     }
 
 
@@ -2253,6 +2293,15 @@ def build_analyze_input_schema() -> dict[str, Any]:
                         "items": {"$ref": "#/$defs/VariantInput"},
                         "description": "Experiment arms observed within this stratum.",
                     },
+                    "expected_split": _expected_split_schema(
+                        "The split this stratum ran at, such as one phase of a traffic ramp: "
+                        "weights in this stratum's variant order or mapped by variant name. Set "
+                        "it on every stratum or none, and not with top-level expected_split or "
+                        "expected_share. When the splits differ, pooled estimates are null, the "
+                        "recommendation and --aa use stratified.overall, and guardrails and "
+                        "secondary_metrics are rejected. Method 'sequential' then holds alpha "
+                        "over repeated looks only approximately."
+                    ),
                 },
                 "required": ["name", "variants"],
                 "additionalProperties": False,
@@ -2362,26 +2411,11 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "provided, top-level variant totals must match the summed strata."
                 ),
             },
-            "expected_split": {
-                "anyOf": [
-                    {
-                        "type": "array",
-                        "minItems": 2,
-                        "items": {"type": "number", "exclusiveMinimum": 0},
-                    },
-                    {
-                        "type": "object",
-                        "minProperties": 2,
-                        "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
-                    },
-                    {"type": "null"},
-                ],
-                "default": None,
-                "description": (
-                    "Expected traffic allocation weights for SRM checks, either in variant order "
-                    "or mapped by variant name. Weights are normalized to sum to 1.0."
-                ),
-            },
+            "expected_split": _expected_split_schema(
+                "Expected traffic allocation weights for SRM checks, either in variant order "
+                "or mapped by variant name. Weights are normalized to sum to 1.0. When the split "
+                "changed between strata, set strata[].expected_split instead."
+            ),
             "guardrails": {
                 "type": ["array", "null"],
                 "default": [],
@@ -2585,7 +2619,10 @@ def _srm_result_schema() -> dict[str, Any]:
                     "The test behind p_value: the chi-square goodness-of-fit test when every arm "
                     "expects at least 1000 visitors; otherwise the exact binomial test for two "
                     "arms, or for more a Monte Carlo test of the chi-square statistic (seeded, "
-                    "so the same counts give the same p-value)."
+                    "so the same counts give the same p-value). When strata ran at different "
+                    "splits, the pooled check uses the variance of each split's own draw, and the "
+                    "Monte Carlo test for any number of arms when an arm expects fewer than 1000 "
+                    "visitors at one of the splits."
                 ),
             },
             "variants": {
@@ -2616,7 +2653,8 @@ def _srm_result_schema() -> dict[str, Any]:
                 "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
                 "description": (
                     "The planned traffic split as shares that sum to 1; equal shares when no split "
-                    "is given."
+                    "is given. With a split per stratum, the pooled check uses their mean weighted "
+                    "by each stratum's visitors."
                 ),
             },
             "reason": {"type": "string", "description": "The result and its cutoff in words."},
@@ -3563,6 +3601,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                 "additionalProperties": False,
             },
             "ComparisonResult": _comparison_result_schema(),
+            "UnpooledComparison": _unpooled_comparison_schema(),
             "BayesianArmSummary": _bayesian_arm_summary_schema(),
             "GuardrailResult": {
                 "type": "object",
@@ -4570,10 +4609,16 @@ def build_analyze_output_schema() -> dict[str, Any]:
             "comparisons": {
                 "type": "array",
                 "minItems": 1,
-                "items": {"$ref": "#/$defs/ComparisonResult"},
+                "items": {
+                    "anyOf": [
+                        {"$ref": "#/$defs/ComparisonResult"},
+                        {"$ref": "#/$defs/UnpooledComparison"},
+                    ]
+                },
                 "description": (
                     "One comparison per treatment on the primary metric. Pooled over the strata "
-                    "when stratified."
+                    "when stratified, or an UnpooledComparison when the strata's expected_split "
+                    "differs."
                 ),
             },
             "guardrails_passed": {
@@ -4630,7 +4675,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "items": {"$ref": "#/$defs/BayesianArmSummary"},
                     "description": (
                         "Bayesian only: every arm's chance of being best on the primary metric, "
-                        "control included; null otherwise."
+                        "control included; null otherwise, and when the strata's expected_split "
+                        "differs (read stratified.bayesian_arms)."
                     ),
                 }
             ),

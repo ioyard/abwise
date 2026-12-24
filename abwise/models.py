@@ -128,6 +128,8 @@ class BayesianPriors:
 class StratumInput:
     name: str
     variants: list[VariantInput]
+    # Weight per variant name, when this stratum ran at its own split.
+    expected_split: dict[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -491,6 +493,9 @@ class AnalysisResult:
     stratified: StratifiedResult | None = None
     stopped_arms: list[dict[str, Any]] | None = None
     srm_since_stop: SrmResult | None = None
+    # Set when the strata ran at different splits. ``comparisons`` and ``bayesian_arms`` are then
+    # the stratum-weighted ones, and ``to_dict`` nulls them at the top level.
+    pooled_null_reason: str | None = None
 
     @property
     def failed_srm(self) -> SrmResult | None:
@@ -499,7 +504,15 @@ class AnalysisResult:
         return next((c for c in checks if c is not None and not c.passed), None)
 
     def to_dict(self) -> dict[str, Any]:
-        out = {"schema_version": SCHEMA_VERSION, **asdict(self)}
+        out: dict[str, Any] = {"schema_version": SCHEMA_VERSION, **asdict(self)}
         if self.stopped_arms is None:
             del out["stopped_arms"], out["srm_since_stop"]
+        reason = out.pop("pooled_null_reason")
+        if reason is not None:
+            named = ("treatment", "control", "metric")
+            out["comparisons"] = [
+                {k: v if k in named else None for k, v in row.items()} | {"null_reason": reason}
+                for row in out["comparisons"]
+            ]
+            out["bayesian_arms"] = None
         return out

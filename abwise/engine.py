@@ -18,6 +18,7 @@ from .bayesian import sample_mean_posterior_from_moments as sample_mean_posterio
 from .bayesian_looks import BayesianLookHistory
 from .comparison import attach_non_inferiority, attach_rope_status
 from .decision import (
+    SPLIT_CHANGE_LOOKS_NOTE,
     _run_metric_comparisons,
     arpu_tail_diagnostics,
     effective_expected_loss_threshold,
@@ -51,6 +52,7 @@ from .models import (
     AnalysisInput,
     AnalysisResult,
     AnalysisSettings,
+    ComparisonResult,
     CrossFitCupedPayload,
     DecisionPolicy,
     SrmResult,
@@ -73,7 +75,9 @@ from .parsing import (
     compute_input_hash,
     effective_correction,
     python_scalars,
+    split_differs_by_stratum,
     validate_input,
+    visitors_by_split,
 )
 from .parsing import _parse_payload as _parse_payload
 from .parsing import parse_payload as parse_payload
@@ -95,6 +99,11 @@ from .stratified import evaluate_stratified, stratum_data_risk_flags
 
 if TYPE_CHECKING:
     from .state import LookHistory
+
+POOLED_SPLIT_DIFFERS = (
+    "The expected split differs between strata, so pooling them mixes the treatment effect with "
+    "the differences between strata. Read stratified.overall."
+)
 
 
 def _load_cross_fit_cuped(
@@ -390,7 +399,9 @@ def _validate_analysis_input(
     if _has_cuped(inp.variants):
         cuped_arms, cuped_diag = _compute_cuped_for_input(inp)
 
-    srm_result = evaluate_srm(inp.variants, expected_split=inp.expected_split)
+    srm_result = evaluate_srm(
+        inp.variants, expected_split=inp.expected_split, by_split=visitors_by_split(inp)
+    )
     srm_since_stop = _srm_since_stop(inp, history)
     tail_diag = _resolve_arpu_tail_diagnostics(inp, inp.input_interpretation)
 
@@ -539,7 +550,9 @@ def _analyze(
     sequential_history = history if inp.method == "sequential" else None
     guardrail_results = evaluate_guardrails(inp, sequential_history)
     guardrails_passed = all(g.passed for g in guardrail_results)
-    srm_result = evaluate_srm(inp.variants, expected_split=inp.expected_split)
+    srm_result = evaluate_srm(
+        inp.variants, expected_split=inp.expected_split, by_split=visitors_by_split(inp)
+    )
     srm_since_stop = _srm_since_stop(inp, history)
     srm_gate = srm_since_stop if srm_result.passed and srm_since_stop is not None else srm_result
     sequential_taus = (
@@ -553,15 +566,25 @@ def _analyze(
         and len(treatments) > 1
         else None
     )
-    comparisons, bayesian_arms = _run_metric_comparisons(
-        inp,
-        control,
-        treatments,
-        cuped_arms=cuped_arms,
-        sequential_taus=sequential_taus,
-        critical_values=group_sequential.critical_values if group_sequential else None,
-        bayesian_draws_out=bayesian_draws,
+    split_differs = split_differs_by_stratum(inp)
+    stratified_result = (
+        evaluate_stratified(inp, overall_draws_out=bayesian_draws if split_differs else None)
+        if inp.strata
+        else None
     )
+    if stratified_result is not None and split_differs:
+        comparisons = stratified_result.overall
+        bayesian_arms = stratified_result.bayesian_arms
+    else:
+        comparisons, bayesian_arms = _run_metric_comparisons(
+            inp,
+            control,
+            treatments,
+            cuped_arms=cuped_arms,
+            sequential_taus=sequential_taus,
+            critical_values=group_sequential.critical_values if group_sequential else None,
+            bayesian_draws_out=bayesian_draws,
+        )
     group_sequential_state: dict[str, Any] | None = None
     if group_sequential is not None:
         group_sequential.decide(comparisons, effective_correction(inp))
@@ -601,7 +624,6 @@ def _analyze(
             comparisons, inp.non_inferiority_margin, lower_is_better=inp.lower_is_better
         )
     secondary_results = evaluate_secondary_metrics(inp)
-    stratified_result = evaluate_stratified(inp) if inp.strata else None
 
     recommendation = (
         None
@@ -677,7 +699,7 @@ def _analyze(
         top_risk_flags = data_risk_flags
 
     analysis_settings = build_analysis_settings(
-        inp, input_interpretation=input_interpretation, cuped_arms=cuped_arms
+        inp, comparisons, input_interpretation=input_interpretation, cuped_arms=cuped_arms
     )
     analysis_settings.sequential_state = sequential_state
     analysis_settings.group_sequential = group_sequential_state
@@ -700,6 +722,13 @@ def _analyze(
         stratified=stratified_result,
         stopped_arms=history.stopped_results() if inp.stopped_arms and history else None,
         srm_since_stop=srm_since_stop,
+        pooled_null_reason=(
+            None
+            if not split_differs
+            else f"{POOLED_SPLIT_DIFFERS} {SPLIT_CHANGE_LOOKS_NOTE}"
+            if inp.method == "sequential"
+            else POOLED_SPLIT_DIFFERS
+        ),
     )
     if aa_mode:
         aa_check = evaluate_aa_check(result, inp)
@@ -711,6 +740,7 @@ def _analyze(
 
 def build_analysis_settings(
     inp: AnalysisInput,
+    comparisons: list[ComparisonResult],
     *,
     input_interpretation: dict[str, Any] | None = None,
     cuped_arms: dict[str, CupedArm] | None = None,
@@ -749,7 +779,7 @@ def build_analysis_settings(
         thresholds_out = {
             "bayes_prob_beats_control": thresholds.bayes_prob_beats_control,
             "expected_loss_threshold": kind,
-            "max_expected_loss": expected_loss_cutoff(inp, control),
+            "max_expected_loss": expected_loss_cutoff(inp, control, comparisons),
             "max_relative_expected_loss": value if kind == "relative" else None,
         }
     policy = {
