@@ -8,25 +8,31 @@ from typing import Any
 
 from .models import AnalysisInput
 
+_RAMP_STEPS = (
+    "look for the plan in the experiment's notes, config or ticket. If it gives the split or the "
+    "steps, cite it and analyze only users first exposed after the last step, against the "
+    "documented split, with a new --state file if you use one. The split change sets that window, "
+    "not the outcomes, so it is not post hoc. Once the planned ramp is finished, you can instead "
+    "run --method fixed over all phases, with one stratum per phase and the split live in it "
+    "(strata[].expected_split, or expected_share= in an aggregated table's --columns). If there is "
+    "no such plan and nobody can confirm one, still report the lift and interval for only those "
+    "users, say what decision follows if the ramp was planned, and state that this is unconfirmed, "
+    "because an unexplained step can be a bucketing bug. With no documented split, say that the "
+    "overall SRM check could not be done: the default equal split is only an assumption, and the "
+    "split seen in the same data is circular."
+)
+
 GATING_STEPS: dict[str, str] = {
     "srm_detected": (
         "Compare each arm's share of newly exposed users by day. If the shares move in one or more "
-        "clean steps between steady levels, ask the owner whether every step was planned. If so, "
-        "analyze only users first exposed after the last step, against the split live then, with "
-        "a new --state file if you use one. The split change sets that window, not the outcomes, "
-        "so it is not post hoc. Once the planned ramp is finished, you can instead run --method "
-        "fixed over all phases, with one stratum per phase and the split live in it "
-        "(strata[].expected_split, or expected_share= in an aggregated table's --columns). In every other case, run abwise srm on one day or segment at a time to "
-        "find where the shares go wrong, and fix the cause. Do not reweight the counts or pass a "
-        "blended --expected-split."
+        f"clean steps between steady levels, {_RAMP_STEPS} In every other case, run abwise srm on "
+        "one day or segment at a time to find where the shares go wrong, and fix the cause. Do not "
+        "reweight the counts or pass a blended --expected-split."
     ),
     "stratum_srm_detected": (
         "Find the failed strata in stratified.strata[].srm (--validate-only leaves it out) and "
-        "audit assignment and logging there. If the strata are periods and the split was changed "
-        "on purpose between them, analyze only users first exposed after the last "
-        "change, against the split live then, or give every stratum the split live in it "
-        "(strata[].expected_split, or expected_share= in an aggregated table's --columns). Do not "
-        "drop a stratum to clear the flag."
+        "audit assignment and logging there. If the strata are periods and the shares move in "
+        f"clean steps between them, {_RAMP_STEPS} Do not drop a stratum to clear the flag."
     ),
     "duplicate_units": (
         "Check that unit= is the id that was randomized. If a unit has several real rows, such as "

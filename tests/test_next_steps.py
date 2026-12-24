@@ -150,13 +150,15 @@ def test_the_blank_outcome_entry_leads_to_a_guardrail_column(tmp_path):
     assert "metric_columns[]" in step["do"]
 
 
-def test_the_srm_entry_covers_a_planned_ramp(tmp_path):
-    [step] = _steps(
-        invoke_ok("analyze", _source(tmp_path, CASES["srm_detected"][0]), "--no-config"),
-        "srm_detected",
-    )
+@pytest.mark.parametrize("flag", ["srm_detected", "stratum_srm_detected"])
+def test_the_srm_entries_cover_a_ramp_that_nobody_can_confirm(tmp_path, flag):
+    text, args = CASES[flag]
+    command = ("analyze", _source(tmp_path, text), "--method", "fixed", "--no-config", *args)
+    [step] = _steps(invoke_ok(*command), flag)
     assert "only users first exposed after the last step" in step["do"]
-    assert "planned" in step["do"]
+    assert "state that this is unconfirmed" in step["do"]
+    assert "no documented split" in step["do"]
+    assert "ask the owner" not in step["do"]
 
 
 def test_a_wrong_guessed_control_in_a_state_file_leads_to_a_new_one(tmp_path):
