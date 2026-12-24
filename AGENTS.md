@@ -31,7 +31,7 @@ Other agents and contributors work here at the same time. If the issue has an as
 - `abwise/stats.py`, `abwise/models.py` — Statistical primitives, multiple-comparison corrections, and typed data models
 - `abwise/state.py` — Sequential `--state` look tracking, monotonicity/config checks, and running confidence intervals
 - `abwise/bayesian_looks.py` — Bayesian `--state` look ledger behind the `bayesian_repeated_looks` flag
-- `abwise/did.py`, `abwise/did_schema.py` — `abwise did`: difference-in-differences on balanced geo and switchback panels
+- `abwise/did.py`, `abwise/did_staggered.py`, `abwise/did_schema.py` — `abwise did`: difference-in-differences on balanced geo and switchback panels, and staggered rollouts
 - `abwise/connectors.py`, `abwise/table.py`, `abwise/jsonio.py` — JSON/CSV/XLSX/stdin ingestion, `--columns` mapping, row-level aggregation, and strict JSON parsing
 - `abwise/reporting.py`, `abwise/schemas.py` — Markdown report rendering and Draft 2020-12 JSON Schemas
 - `tests/` — Unit, property, reference-implementation (`scipy`/`statsmodels`), schema, and docs guardrail tests

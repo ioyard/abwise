@@ -6,7 +6,7 @@ Read this when whole regions, stores, or time slots were treated rather than ind
 
 - Pre-flight with `abwise did panel.csv --validate-only` (checks panel balance, `pre_trend_violation`, `few_clusters`, and `negative_weights` without estimating the effect), then run `abwise did panel.csv --columns unit=...,period=...,outcome=...,treated=...` (`--output did.json --report did.md` for audit trails).
 - **Period labels:** 8-digit calendar dates (`20261130`) parse as `YYYYMMDD` dates spaced in days. 6-digit `YYYYMM` labels (`202611`) stay plain integers with an 89-unit gap at year-end; convert them to ISO dates first.
-- **Minimum units:** `did` requires at least 2 treated and 2 untreated units. A single treated region or cohort needs synthetic control or a placebo test, which `abwise` does not implement.
+- **Minimum units:** `did` requires at least 2 treated and 2 untreated units. Staggered rollouts need 2 units per launch date. A single treated region needs synthetic control or a placebo test, which `abwise` does not implement.
 - **One planned read only:** `did` has no sequential method or `--state`. Agree on the end date before launch and read the p-value and interval once there; treat interim runs as descriptive only.
 
 ## Diagnostics to report
@@ -19,12 +19,14 @@ Read this when whole regions, stores, or time slots were treated rather than ind
 
 ## Staggered rollouts and rollbacks
 
-`abwise did` rejects staggered treatment timing (exit 1).
+For launches at different dates, pass `--comparison-group`. It returns `cohorts[]` and one combined `effect` whose interval allows for shared controls.
 
-- Analyze one launch cohort at a time against never-treated units, excluding units already treated in period 1.
-- If every unit is eventually treated, use the last cohort as controls and drop all periods from its launch onward.
+- **The comparison group is an assumption, not a tuning knob.** Pick it before reading results, name it in the write-up, and never switch because the other one is significant.
+  - `never-treated`: when units that never launch are a fair picture of the rest and there are 5 or more.
+  - `not-yet-treated`: when launch order was random or unrelated to how units were trending, and units did not react before their own launch. Prefer it when almost every unit launches in the end.
+- **`treated_cells_not_estimated`:** say which cohorts and periods the combined effect leaves out.
+- **Dropping units to clear an error** (a lone launch, one never-treated unit, already treated in period 1) narrows what the estimate covers. Say so.
 - For a rollback where controls stay treated, code `treated = 1` from switch-off onward (sign reversed; assumes prior effect had settled).
-- To combine cohorts, weight each `effect.estimate` by `panel.n_treated_observations`, but **never combine their standard errors** (shared controls make combined SEs too small). Report each cohort's own interval and give any combined estimate without a p-value or interval.
 - If the error names units switching more than once, investigate outages or logging glitches; never flip cells to pass the check.
 
 ## Single-market randomized time windows
