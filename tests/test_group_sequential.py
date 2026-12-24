@@ -26,6 +26,7 @@ from abwise.group_sequential import (
     boundaries,
     crossing_probabilities,
     drift_for_power,
+    information_fractions,
     repeated_p_value,
 )
 from abwise.models import AnalysisInput, VariantInput
@@ -426,6 +427,115 @@ def test_a_ramp_that_spends_alpha_early_is_flagged(tmp_path: Path) -> None:
     assert "all alpha already spent at look 2" in reports[3]
     assert "no alpha to spend yet" not in reports[3]
     assert "random chance" not in reports[3]
+
+
+RAMP = [
+    {"control": (9000, 360), "t": (1000, 44)},
+    {"control": (24000, 960), "t": (16000, 700)},
+    {"control": (34000, 1360), "t": (26000, 1140)},
+    {"control": (50000, 2000), "t": (50000, 2200)},
+]
+
+
+def test_a_planned_split_keeps_alpha_for_the_final_look_of_a_ramp(tmp_path: Path) -> None:
+    # Reference fractions and boundaries from #558, by scipy's multivariate normal CDF.
+    runs = []
+    for k, arms in enumerate(RAMP):
+        shares = [n for n, _ in arms.values()]
+        data = write_arms(tmp_path / f"{k}.json", arms, expected_split=shares)
+        plan = ("--max-n-total", "100000", "--planned-split", "t=50,control=50") if k == 0 else ()
+        out = run_look_ok(tmp_path, data, *plan, "--report", str(tmp_path / "r.md"))
+        assert out["risk_flags"] == []
+        assert validate_json_schema(out, get_schema("analyze-output")) == []
+        runs.append(out)
+    settings = [run["analysis_settings"]["group_sequential"] for run in runs]
+    fractions = [s["information_fractions"]["t"] for s in settings]
+    assert fractions == pytest.approx([0.036, 0.384, 0.58933, 1.0], abs=1e-5)
+    critical = [s["critical_values"]["t"] for s in settings]
+    assert critical[1:] == pytest.approx([3.433, 2.706, 1.980], abs=1e-3)
+    spent = [alpha_spent(t, 0.05, "obrien-fleming") for t in fractions]
+    assert _mvn_reject(fractions, critical) == pytest.approx(spent, abs=2e-5)
+    assert [s["final_look"] for s in settings] == [False, False, False, True]
+    assert [run["comparisons"][0]["significant"] for run in runs] == [False, False, False, True]
+    assert "control=50" in (tmp_path / "r.md").read_text(encoding="utf-8")
+    state = json.loads((tmp_path / "gs.json").read_text(encoding="utf-8"))
+    assert state["planned_split"] == {"control": 50, "t": 50}
+    assert validate_json_schema(state, get_schema("group-sequential-state")) == []
+
+
+def test_a_planned_split_equal_to_the_first_look_changes_no_number(tmp_path: Path) -> None:
+    runs = []
+    for name, extra in (("bare", ()), ("planned", ("--planned-split", "control=0.9,t=0.1"))):
+        folder = tmp_path / name
+        folder.mkdir()
+        for k, arms in enumerate(RAMP[:2]):
+            data = write_arms(folder / f"{k}.json", arms)
+            out = run_look_ok(folder, data, "--max-n-total", "100000", *extra)
+        runs.append(out["analysis_settings"]["group_sequential"])
+    bare, planned = runs
+    assert "planned_split" not in bare
+    assert "planned_split" not in json.loads((tmp_path / "bare" / "gs.json").read_text())
+    for field in ("information_fractions", "critical_values", "alpha_spent", "repeated_p_values"):
+        assert planned[field] == pytest.approx(bare[field], rel=1e-9)
+
+
+def test_the_planned_split_is_fixed_at_the_first_look(tmp_path: Path) -> None:
+    first, second = (write_arms(tmp_path / f"{k}.json", RAMP[k]) for k in (0, 1))
+    maximum = ("--max-n-total", "100000")
+    for split, message in (
+        ("0.5,0.5", "must name each arm"),
+        ("control=1,other=1", "exactly control, t"),
+        ("control=1,t=0", "positive"),
+        ("control=1000000,t=1", "at least one"),
+    ):
+        invoke_fails(run_look(tmp_path, first, *maximum, "--planned-split", split), 1, message)
+        assert not (tmp_path / "gs.json").exists()
+    run_look_ok(tmp_path, first, *maximum, "--planned-split", "control=0.5,t=0.5")
+    before = (tmp_path / "gs.json").read_bytes()
+    invoke_fails(
+        run_look(tmp_path, second, "--planned-split", "control=0.6,t=0.4"), 1, "does not match"
+    )
+    assert (tmp_path / "gs.json").read_bytes() == before
+    run_look_ok(tmp_path, second, "--planned-split", "control=1,t=1")
+
+    unplanned = tmp_path / "unplanned"
+    unplanned.mkdir()
+    run_look_ok(unplanned, first, *maximum)
+    invoke_fails(
+        run_look(unplanned, second, "--planned-split", "control=0.9,t=0.1"),
+        1,
+        "started without --planned-split",
+    )
+    invoke_fails(
+        run_cli("analyze", first, "--method", "fixed", "--planned-split", "control=1,t=1"),
+        2,
+        "--planned-split only applies to --method group-sequential",
+    )
+
+
+def test_a_stopped_arm_leaves_the_others_their_planned_share(tmp_path: Path) -> None:
+    # 0.1 + 0.2 of 100,000 is 30,000 visitors, not the 30,001 that binary rounding would give.
+    first = {"control": (3000, 150), "a": (500, 25), "b": (1500, 75)}
+    data = write_arms(tmp_path / "1.json", first)
+    split = "control=0.1,a=0.2,b=0.7"
+    run_look_ok(tmp_path, data, "--max-n-total", "100000", "--planned-split", split)
+    last = {"control": (10000, 500), "a": (20000, 1000)}
+    data = write_arms(tmp_path / "2.json", last, stopped_arms=["b"])
+    settings = run_look_ok(tmp_path, data)["analysis_settings"]["group_sequential"]
+    assert settings["max_n_total_remaining"] == 30000
+    assert settings["final_look"] is True
+    assert settings["information_fractions"]["a"] == pytest.approx(1.0)
+
+
+def test_a_tampered_planned_split_is_rejected(tmp_path: Path) -> None:
+    data = write_arms(tmp_path / "1.json", RAMP[0])
+    plan = ("--max-n-total", "100000", "--planned-split", "control=1,t=1")
+    run_look_ok(tmp_path, data, *plan)
+    path = tmp_path / "gs.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    for split in (None, {"control": 1}, {"control": 1, "t": -1}, {"control": 2, "t": 1}):
+        path.write_text(json.dumps({**state, "planned_split": split}), encoding="utf-8")
+        invoke_fails(run_look(tmp_path, data), 1, "planned_split")
 
 
 def test_a_test_that_spent_its_alpha_early_gives_the_rope_reading(tmp_path: Path) -> None:
@@ -949,6 +1059,31 @@ def test_type_i_error_stays_at_alpha_across_planned_looks(
     # with one treatment it is alpha up to simulation error.
     assert rate <= 0.05 + 3 * se
     assert rate >= 0.05 - 3 * se - (0.01 if arms > 2 else 0.0)
+
+
+@pytest.mark.slow
+def test_type_i_error_stays_at_alpha_when_a_ramp_follows_its_planned_split() -> None:
+    looks = [{arm: n for arm, (n, _) in arms.items()} for arms in RAMP]
+    fractions = information_fractions(looks, "control", "t", 100_000, {"control": 1, "t": 1})
+    critical, _ = boundaries(fractions, 0.05, "obrien-fleming", final=True)
+    sizes = np.array([list(look.values()) for look in looks])
+    reps, rng = 20_000, np.random.default_rng(558)
+    added = np.diff(sizes, axis=0, prepend=0)
+    counts = np.cumsum(rng.binomial(added, 0.04, (reps, *added.shape)), axis=1)
+    rejected = 0
+    for run in counts:
+        for n, x, c in zip(sizes, run, critical, strict=True):
+            control, treatment = (
+                VariantInput(name=name, visitors=int(n[i]), conversions=int(x[i]))
+                for i, name in enumerate(("control", "t"))
+            )
+            control.is_control = True
+            inp = AnalysisInput("sim", "group-sequential", [control, treatment])
+            [comp] = _frequentist_comparisons(inp, control, [treatment], critical_values={"t": c})
+            if abs(comp.test_statistic or 0.0) >= c:
+                rejected += 1
+                break
+    assert rejected / reps == pytest.approx(0.05, abs=3 * math.sqrt(0.05 * 0.95 / reps))
 
 
 @pytest.mark.slow

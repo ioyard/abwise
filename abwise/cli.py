@@ -37,6 +37,7 @@ from .cli_config import (
     _load_project_config,
     _option,
     _parse_expected_split_option,
+    _parse_planned_split_option,
     _parse_prior_beta_option,
     _parse_prior_nig_option,
     _parse_rope_option,
@@ -772,6 +773,17 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
 )
 @_option(
     GROUP_SEQ,
+    "--planned-split",
+    default=None,
+    metavar="NAME=WEIGHT,...",
+    help=(
+        "Traffic split --max-n-total was planned at, e.g. 'control=0.5,treatment=0.5'; pass it at "
+        "look 1 of a test whose split will change, then it is saved in --state. [default: the "
+        "first look's split]"
+    ),
+)
+@_option(
+    GROUP_SEQ,
     "--spending",
     type=click.Choice(["obrien-fleming", "pocock"]),
     default=None,
@@ -895,6 +907,7 @@ def analyze(
     state_path: str | None,
     stopped_arms: tuple[str, ...],
     max_n_total: int | None,
+    planned_split: str | None,
     spending: str | None,
     force: bool,
     samples: int | None,
@@ -1076,6 +1089,12 @@ def analyze(
             parsed_expected_split = _parse_expected_split_option(expected_split)
         except ValueError as exc:
             raise click.ClickException(str(exc)) from exc
+    parsed_planned_split = None
+    if planned_split is not None:
+        try:
+            parsed_planned_split = _parse_planned_split_option(planned_split)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
 
     defaults = {
         "experiment_name": experiment_name,
@@ -1138,6 +1157,7 @@ def analyze(
             prior_nig=prior_nig,
             aa_resamples=aa_resamples,
             max_n_total=max_n_total,
+            planned_split=planned_split,
             spending=spending,
             validate_only=validate_only,
             force=force,
@@ -1192,7 +1212,10 @@ def analyze(
             from .group_sequential import GroupSequentialHistory
 
             return GroupSequentialHistory.open(
-                state_path, max_n_total=max_n_total, spending=spending
+                state_path,
+                max_n_total=max_n_total,
+                spending=spending,
+                planned_split=parsed_planned_split,
             )
         if effective_method == "bayesian":
             from .bayesian_looks import BayesianLookHistory

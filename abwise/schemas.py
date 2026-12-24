@@ -872,7 +872,8 @@ def _group_sequential_look_schema() -> dict[str, Any]:
                             "exclusiveMinimum": 0,
                             "description": (
                                 "The comparison's information, 1 / (1/n_c + 1/n_t), over what "
-                                "it would have at max_n_total with the first look's split."
+                                "it would have at max_n_total with the planned_split (without "
+                                "one, the first look's split)."
                             ),
                         },
                         "alpha_spent": {
@@ -1066,6 +1067,18 @@ def _srm_since_stop_schema() -> dict[str, Any]:
     }
 
 
+def _planned_split_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "minProperties": 2,
+        "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
+        "description": (
+            "Only with --planned-split: each arm's weight in the traffic split max_n_total was "
+            "planned at, fixed at the first look. Without it, the plan is the first look's split."
+        ),
+    }
+
+
 def _group_sequential_settings_schema() -> dict[str, Any]:
     treatment_map = {"type": "object"}
     return {
@@ -1086,12 +1099,14 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                 "minimum": 2,
                 "description": "Planned maximum visitors across all arms, fixed at the first look.",
             },
+            "planned_split": _planned_split_schema(),
             "max_n_total_remaining": {
                 "type": "integer",
                 "minimum": 1,
                 "description": (
                     "Only once an arm is stopped: the planned maximum visitors across the arms "
-                    "still running, their share of max_n_total at the first look's traffic split."
+                    "still running, their share of max_n_total at the planned_split (without one, "
+                    "the first look's traffic split)."
                 ),
             },
             "look_number": {
@@ -1125,7 +1140,8 @@ def _group_sequential_settings_schema() -> dict[str, Any]:
                 "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
                 "description": (
                     "Per treatment, its information 1 / (1/n_c + 1/n_t) over what it would have "
-                    "at max_n_total with the first look's traffic split."
+                    "at max_n_total with the planned_split (without one, the first look's traffic "
+                    "split)."
                 ),
             },
             "alpha_spent": {
@@ -5583,6 +5599,7 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
                     "finish at their share of it."
                 ),
             },
+            "planned_split": _planned_split_schema(),
             "created_at": sequential["created_at"],
             "looks": {
                 "type": "array",

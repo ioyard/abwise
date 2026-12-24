@@ -198,19 +198,30 @@ def _parse_rope_option(raw: str, *, flag: str = "--rope") -> list[float]:
     raise ValueError(f"Malformed {flag} {raw!r}: expected 'HALF' or 'LOW,HIGH'.")
 
 
-def _parse_expected_split_option(raw: str) -> list[float] | dict[str, float]:
+def _parse_planned_split_option(raw: str) -> dict[str, float]:
+    split = _parse_expected_split_option(raw, "--planned-split")
+    if isinstance(split, list):
+        raise ValueError(
+            f"--planned-split {raw!r} must name each arm, as in 'control=0.5,treatment=0.5'."
+        )
+    return split
+
+
+def _parse_expected_split_option(
+    raw: str, flag: str = "--expected-split"
+) -> list[float] | dict[str, float]:
     text = raw.strip()
     if not text:
-        raise ValueError("--expected-split cannot be empty.")
+        raise ValueError(f"{flag} cannot be empty.")
 
     parts = [part.strip() for part in text.split(",")]
     if any(not part for part in parts):
-        raise ValueError(f"Malformed --expected-split {raw!r}: empty entry between commas.")
+        raise ValueError(f"Malformed {flag} {raw!r}: empty entry between commas.")
 
     has_eq = ["=" in part for part in parts]
     if any(has_eq) and not all(has_eq):
         raise ValueError(
-            f"Malformed --expected-split {raw!r}: cannot mix positional weights and name=weight pairs."
+            f"Malformed {flag} {raw!r}: cannot mix positional weights and name=weight pairs."
         )
 
     if all(has_eq):
@@ -218,26 +229,22 @@ def _parse_expected_split_option(raw: str) -> list[float] | dict[str, float]:
         for part in parts:
             pieces = part.split("=")
             if len(pieces) != 2:
-                raise ValueError(
-                    f"Malformed --expected-split entry {part!r}: expected 'name=weight'."
-                )
+                raise ValueError(f"Malformed {flag} entry {part!r}: expected 'name=weight'.")
             name, weight_str = pieces[0].strip(), pieces[1].strip()
             if not name or not weight_str:
-                raise ValueError(
-                    f"Malformed --expected-split entry {part!r}: expected 'name=weight'."
-                )
+                raise ValueError(f"Malformed {flag} entry {part!r}: expected 'name=weight'.")
             if name in mapping:
-                raise ValueError(f"Duplicate variant name {name!r} in --expected-split.")
+                raise ValueError(f"Duplicate variant name {name!r} in {flag}.")
             try:
                 weight = float(weight_str)
             except ValueError:
                 raise ValueError(
-                    f"Invalid weight {weight_str!r} for variant {name!r} in --expected-split: "
+                    f"Invalid weight {weight_str!r} for variant {name!r} in {flag}: "
                     "must be numeric."
                 ) from None
             if not math.isfinite(weight) or weight <= 0:
                 raise ValueError(
-                    f"Invalid weight {weight_str!r} for variant {name!r} in --expected-split: "
+                    f"Invalid weight {weight_str!r} for variant {name!r} in {flag}: "
                     "must be a finite positive number."
                 )
             mapping[name] = weight
@@ -248,12 +255,10 @@ def _parse_expected_split_option(raw: str) -> list[float] | dict[str, float]:
         try:
             weight = float(part)
         except ValueError:
-            raise ValueError(
-                f"Invalid weight {part!r} in --expected-split: must be numeric."
-            ) from None
+            raise ValueError(f"Invalid weight {part!r} in {flag}: must be numeric.") from None
         if not math.isfinite(weight) or weight <= 0:
             raise ValueError(
-                f"Invalid weight {part!r} in --expected-split: must be a finite positive number."
+                f"Invalid weight {part!r} in {flag}: must be a finite positive number."
             )
         weights.append(weight)
     return weights
@@ -1199,6 +1204,7 @@ def _validate_analyze_method_flags(
     aa_resamples: int | None = None,
     max_n_total: int | None = None,
     spending: str | None = None,
+    planned_split: str | None = None,
     validate_only: bool = False,
     force: bool = False,
     recommend: bool | None = None,
@@ -1264,7 +1270,11 @@ def _validate_analyze_method_flags(
     else:
         plan_flags = [
             flag
-            for flag, value in (("--max-n-total", max_n_total), ("--spending", spending))
+            for flag, value in (
+                ("--max-n-total", max_n_total),
+                ("--planned-split", planned_split),
+                ("--spending", spending),
+            )
             if value is not None
         ]
         if plan_flags:

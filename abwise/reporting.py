@@ -6,7 +6,7 @@ from typing import Any, NamedTuple
 
 from .comparison import RopeSide, classify_rope_status, rope_side
 from .did import _and_list
-from .group_sequential import alpha_spent_early_look
+from .group_sequential import alpha_spent_early_look, format_split
 from .models import (
     GUARDRAIL_HOLD_NOTE,
     AnalysisResult,
@@ -1614,6 +1614,11 @@ def _group_sequential_lines(gs: dict | None, looks_before_cap: list[int] | None)
     lines = [
         f"- Alpha spending: `{gs['spending']}` (Lan-DeMets), planned maximum "
         f"`{gs['max_n_total']:,}` visitors",
+        *(
+            [f"- Planned split: `{format_split(gs['planned_split'])}`"]
+            if "planned_split" in gs
+            else []
+        ),
         *(
             [
                 "- Planned maximum for the arms still running: "
