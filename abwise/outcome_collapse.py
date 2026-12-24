@@ -89,8 +89,9 @@ def _collapsed_cells(
     """Which (arm, day) cells could be flagged, and which are.
 
     A flagged cell is significantly below both the arm's other days (Fisher's exact test) and
-    what the other arms predict for that day, and keeps at most ``MAX_RATE_RATIO`` of either. A
-    cell could be flagged when no hits at all would have been significant.
+    what the other arms predict for that day, and keeps at most ``MAX_RATE_RATIO`` of either and
+    of the other arms' own rate that day. A cell could be flagged when no hits at all would have
+    been significant.
     """
     checked = np.zeros(visitors.shape, dtype=bool)
     collapsed = np.zeros(visitors.shape, dtype=bool)
@@ -113,8 +114,9 @@ def _collapsed_cells(
             for count in (0, x)
         ]
         checked[arm, day] = p_values[0] <= threshold
-        predicted = own_rate * min(1.0, rest_x / rest_n / base_rate)
-        collapsed[arm, day] = x / n <= MAX_RATE_RATIO * predicted and p_values[1] <= threshold
+        rest_rate = rest_x / rest_n
+        reference = min(own_rate, own_rate * rest_rate / base_rate, rest_rate)
+        collapsed[arm, day] = x / n <= MAX_RATE_RATIO * reference and p_values[1] <= threshold
     return checked, collapsed
 
 
@@ -122,6 +124,24 @@ def _runs(days: np.ndarray) -> list[slice]:
     """The unbroken runs of true values."""
     edges = np.flatnonzero(np.diff(np.concatenate(([False], days, [False])).astype(np.int8)))
     return [slice(int(a), int(b)) for a, b in list(pairwise(edges.tolist()))[::2]]
+
+
+def _not_covered(n_checked: int, strata: list[str] | None, unchecked: list[str]) -> str | None:
+    if not n_checked:
+        return "No arm-day had enough outcomes to check."
+    if strata is None:
+        return (
+            "Only all rows together were checked. A collapse confined to one segment, such as one "
+            "platform, would not show. Map stratum= to check segments."
+        )
+    if not unchecked:
+        return None
+    more = len(unchecked) - 3
+    names = ", ".join(unchecked[:3]) + (f" and {more:,} more" if more > 0 else "")
+    return (
+        f"In {len(unchecked):,} of {len(strata):,} strata ({names}) no arm-day had enough outcomes "
+        "to check. A collapse confined to them would not show."
+    )
 
 
 def outcome_collapse_check(
@@ -155,6 +175,7 @@ def outcome_collapse_check(
 
     n_cells = sum(int(np.count_nonzero(n)) for _, n, _ in tables)
     n_checked = 0
+    unchecked_strata: list[str] = []
     pooled = np.zeros(shape, dtype=bool)
     collapses: list[dict[str, Any]] = []
     for stratum, n, x in tables:
@@ -163,6 +184,8 @@ def outcome_collapse_check(
         if stratum is None:
             pooled = collapsed
         else:
+            if not checked.any():
+                unchecked_strata.append(stratum)
             collapsed &= ~pooled
         for arm, name in enumerate(names):
             others = np.arange(len(names)) != arm
@@ -189,6 +212,9 @@ def outcome_collapse_check(
         "stratum_column": stratum_header,
         "cells_checked": n_checked,
         "cells_not_checked": n_cells - n_checked,
+        "not_covered": _not_covered(
+            n_checked, None if strata is None else strata[0], unchecked_strata
+        ),
         "undated_rows": int(np.count_nonzero(~dated)),
         "max_rate_ratio": MAX_RATE_RATIO,
         "p_value_threshold": COLLAPSE_ALPHA / max(1, n_cells),

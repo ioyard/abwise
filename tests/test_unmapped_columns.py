@@ -53,7 +53,7 @@ def test_unread_columns_are_named_in_every_output(tmp_path, kind):
     assert "no risk flags; 2 columns not read" in text
     assert "- Columns not read: `device`, `prior`" in text
     assert (
-        "- Not checked, for lack of input: `stratum_srm_detected`, `covariate_imbalance`, "
+        "- Not checked, or only in part, for lack of input: `stratum_srm_detected`, `covariate_imbalance`, "
         "`one_arm_outcome_collapse`"
     ) in text
 

@@ -80,15 +80,63 @@ def test_an_outage_in_one_segment_is_located_without_changing_the_verdict(tmp_pa
     validation = invoke_ok(
         *ANALYZE, "--validate-only", "--columns", MAP + ",stratum=device", stdin=csv
     )
+    validate_json_schema(validation, get_schema("validate-output"))
     assert FLAG in validation["risk_flags"]
+    assert validation["outcome_collapse_check"] == _check(out)
 
 
-def test_without_a_stratum_the_check_says_segments_were_not_covered(tmp_path):
+def test_without_a_stratum_an_unseen_outage_stays_in_not_checked(tmp_path):
     report = tmp_path / "report.md"
-    out = invoke_ok(*ANALYZE, "--columns", MAP, "--report", report, stdin=_csv(_android_outage))
+    args = (*ANALYZE, "--columns", MAP)
+    csv = _csv(_android_outage)
+    out = invoke_ok(*args, "--recommend", "--report", report, stdin=csv)
+    assert out["recommendation"]["action"] == "ship_treatment"
     assert FLAG not in out["risk_flags"]
-    assert _check(out)["stratum_column"] is None
-    assert "segments not checked without `stratum=`" in report.read_text()
+    assert FLAG in out["not_checked"]
+    assert FLAG in invoke_ok(*args, "--validate-only", stdin=csv)["not_checked"]
+    assert "Map stratum=" in _check(out)["not_covered"]
+    assert _check(out)["not_covered"] in report.read_text()
+
+
+def test_strata_too_small_to_check_stay_in_not_checked():
+    rng = np.random.default_rng(859)
+    n = 60_000
+    arm, day, country = rng.integers(0, 2, n), rng.integers(0, 14, n), rng.integers(0, 13, n)
+    # Country 12 takes a third of the users, so it can be checked. The others cannot.
+    country = np.where(rng.random(n) < 0.3, 12, country)
+    lost = (arm == 0) & (country < 4) & (day >= 5) & (day < 9)
+    converted = rng.random(n) < np.where(lost, 0.0, 0.05)
+    names = np.array(["control", "treatment"])
+    rows = zip(names[arm], day, country, converted.astype(int), strict=True)
+    csv = "arm,day,country,converted\n" + "".join(f"{a},{d},c{c:02d},{y}\n" for a, d, c, y in rows)
+    out = invoke_ok(*ANALYZE, "--columns", MAP + ",stratum=country", stdin=csv)
+    assert FLAG not in out["risk_flags"]
+    assert FLAG in out["not_checked"]
+    assert "In 12 of 13 strata (" in _check(out)["not_covered"]
+    assert " and 9 more) no arm-day had enough outcomes" in _check(out)["not_covered"]
+
+
+def test_a_flagged_collapse_is_not_also_listed_as_not_checked():
+    csv = _csv(lambda arm, day, device: 0.0 if arm == "control" and day == 6 else 0.1)
+    out = invoke_ok(*ANALYZE, "--columns", MAP, stdin=csv)
+    assert FLAG in out["risk_flags"]
+    assert FLAG not in out["not_checked"]
+
+
+def test_a_suggested_mapping_keeps_the_date():
+    rows = "".join(
+        f"{i},{('control', 'treatment')[i % 2]},{i % 14},{int(i % 9 == 0)}\n" for i in range(400)
+    )
+    columns = "variant=arm,visitors=user_id,conversions=converted,exposed_at=day"
+    res = run_cli(*ANALYZE, "--columns", columns, stdin="user_id,arm,day,converted\n" + rows)
+    assert res.exit_code == 2
+    hint = res.stderr.rsplit("--columns ", 1)[1]
+    assert set(hint.strip().split(",")) == {
+        "unit=user_id",
+        "variant=arm",
+        "outcome=converted",
+        "exposed_at=day",
+    }
 
 
 def test_an_outage_over_all_rows_is_listed_once():
@@ -106,8 +154,16 @@ def test_an_outage_over_all_rows_is_listed_once():
         lambda arm, day, device: (0.01 if day % 7 > 4 else 0.1) * (6 if arm == "control" else 1),
         lambda arm, day, device: 0.0 if day == 6 else 0.1,
         lambda arm, day, device: 0.05 if arm == "control" and day == 6 else 0.1,
+        lambda arm, day, device: 0.7 if arm == "control" and day == 0 else 0.03 + day % 2 / 500,
     ],
-    ids=["steady", "weekend dip", "weekend dip and a large lift", "both arms down", "half drop"],
+    ids=[
+        "steady",
+        "weekend dip",
+        "weekend dip and a large lift",
+        "both arms down",
+        "half drop",
+        "one-day spike",
+    ],
 )
 def test_other_patterns_stay_quiet(rates):
     out = invoke_ok(*ANALYZE, "--columns", MAP + ",stratum=device", stdin=_csv(rates))
@@ -251,9 +307,8 @@ def test_flagged_and_checked_cells_match_scipy():
                     return max(fisher, stats.binom.cdf(k, k + rest_x, share))
 
                 checked += p_value(0) <= threshold
-                predicted = min(
-                    own_x / own_n, own_x / own_n * (rest_x / rest_n) / (base_x / base_n)
-                )
+                own_rate, rest_rate = own_x / own_n, rest_x / rest_n
+                predicted = min(own_rate, own_rate * rest_rate / (base_x / base_n), rest_rate)
                 if x / n <= 0.2 * predicted and p_value(x) <= threshold:
                     flagged.add((str(a), d))
         found = {

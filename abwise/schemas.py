@@ -212,10 +212,11 @@ _COVERAGE_PROPERTIES: dict[str, Any] = {
         "type": "array",
         "items": {"type": "string", "enum": list(_NOT_CHECKED_FLAGS)},
         "description": (
-            "Data-quality risk_flags that could not be raised because the input lacks what they "
-            "read: unit ids, strata, a covariate, row-level outcomes, or an exposed_at= date with "
-            "enough outcomes per day. Their absence from risk_flags is not a pass. Changes no "
-            "verdict."
+            "Data-quality risk_flags that were not raised and whose check did not run, or ran only "
+            "in part, because the input lacks what it reads: unit ids, strata, a covariate, "
+            "row-level outcomes, or an exposed_at= date with enough outcomes per day, over all "
+            "rows and in every stratum (input_interpretation.outcome_collapse_check.not_covered). "
+            "Their absence from risk_flags is not a pass. Changes no verdict."
         ),
     },
     "unmapped_columns": {
@@ -2672,22 +2673,28 @@ def _outcome_collapse_check_schema() -> dict[str, Any]:
             "date_column": _reported("string", "The column mapped as exposed_at=."),
             "stratum_column": _reported(
                 "string",
-                "The column mapped as stratum=. Null means only all rows together were checked, so "
-                "a collapse confined to one segment, such as one platform, can go unflagged.",
+                "The column mapped as stratum=; null when only all rows together were checked.",
             ),
             "cells_checked": _reported(
                 "integer",
                 "Arm-days (and arm-days within a stratum) with enough outcomes for a total "
-                "collapse to be flagged. 0 lists one_arm_outcome_collapse in not_checked.",
+                "collapse to be flagged.",
             ),
             "cells_not_checked": _reported(
                 "integer", "Arm-days with too few outcomes to check. Not a pass."
+            ),
+            "not_covered": _reported(
+                "string",
+                "What the check could not see, in words: every arm-day, single segments because no "
+                "stratum= is mapped, or strata with no checked arm-day. If nothing was flagged, "
+                "not_checked then lists one_arm_outcome_collapse. Null when all rows together and "
+                "every stratum had checked arm-days; cells_not_checked can still be above 0.",
             ),
             "undated_rows": _reported("integer", "Rows with a blank date, left out of the check."),
             "max_rate_ratio": _reported(
                 "number",
                 "A flagged arm-day keeps at most this share of the rate that the arm's other days "
-                "and the other arms' same day predict.",
+                "and the other arms' same day predict, and of the other arms' rate that day.",
             ),
             "p_value_threshold": _reported(
                 "number",
@@ -4823,6 +4830,7 @@ def build_validate_output_schema() -> dict[str, Any]:
             },
             "srm": {"$ref": "#/$defs/SrmResult"},
             "srm_since_stop": _srm_since_stop_schema(),
+            "outcome_collapse_check": _outcome_collapse_check_schema(),
             "cuped": _cuped_diagnostics_schema(),
             "arpu_tail_diagnostics": _arpu_tail_diagnostics_schema(),
             "risk_flags": {

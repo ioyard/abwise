@@ -1116,7 +1116,7 @@ def _coverage_lines(result: AnalysisResult) -> list[str]:
         lines.append(f"- Columns not read: {names}" + (f" and {more:,} more" if more > 0 else ""))
     if result.not_checked:
         flags = ", ".join(f"`{flag}`" for flag in result.not_checked)
-        lines.append(f"- Not checked, for lack of input: {flags}")
+        lines.append(f"- Not checked, or only in part, for lack of input: {flags}")
     return lines
 
 
@@ -1126,7 +1126,7 @@ def _outcome_collapse_lines(check: dict[str, Any]) -> list[str]:
     lines = [
         f"- Outcome collapse by day (`{check.get('date_column')}`): {checked:,} of {total:,} "
         "arm-days had enough outcomes to check"
-        + ("" if check.get("stratum_column") else "; segments not checked without `stratum=`")
+        + (f". {check['not_covered']}" if check.get("not_covered") else "")
     ]
     for c in check.get("collapses") or []:
         first, last = c.get("first_day"), c.get("last_day")

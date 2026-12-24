@@ -279,7 +279,7 @@ Flags days on which one arm's share of rows with a nonzero outcome nearly vanish
 
 - **Against its own other days.** One-sided Fisher exact $p \le 0.001/m$.
 - **Against the other arms that day.** One-sided binomial $p \le 0.001/m$ for the arm's share of the day's $T$ nonzero outcomes, $X \mid T \sim \mathrm{Bin}\left(T, \frac{n_a r_a}{n_a r_a + n_o r_o}\right)$, where $n$ counts that day's rows and $r_a$, $r_o$ are the rates of the arm and of the other arms on all other days. A weekday that moves every arm alike, or a lasting lift, does not raise the flag.
-- **Size.** The rate is at most 20% of what either comparison predicts.
+- **Size.** The rate is at most 20% of what either comparison predicts, and at most 20% of the other arms' rate that day.
 
 An arm-day where zero outcomes would not pass both tests is not checked. Partial drops, collapses in every arm at once, and an arm broken for the whole test are out of reach.
 

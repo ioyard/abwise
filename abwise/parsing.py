@@ -1132,6 +1132,7 @@ _INTERPRETATION_SHAPES: dict[str, _Shape] = {
         {
             "cells_checked": _number(),
             "cells_not_checked": _number(),
+            "not_covered": _text(nullable=True),
             "collapses": _list_of(
                 _object(
                     {
