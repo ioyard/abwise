@@ -69,6 +69,7 @@ def test_a_shifted_mix_blocks_the_ship_it_would_otherwise_cause(method):
     assert "attribute_imbalance" not in out["not_checked"]
     assert "'mobile' is 60.0% of control and 30.0% of treatment" in rec["rationale"]
     assert "could have changed the balance= column" in rec["next_best_action"]
+    assert "or the arms record the column differently" in rec["next_best_action"]
     assert out["comparisons"] == unchecked["comparisons"]
     assert out["stratified"] is None
     assert out["analysis_settings"]["input_hash"] == unchecked["analysis_settings"]["input_hash"]

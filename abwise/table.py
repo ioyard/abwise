@@ -6,6 +6,7 @@ import csv
 import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from typing import Any, overload
@@ -138,7 +139,7 @@ def _name_key(name: str) -> str:
 
 
 def _check_distinct_names(names: Sequence[str], *, kind: str, unit: str) -> None:
-    duplicates = sorted({n for n in names if names.count(n) > 1})
+    duplicates = sorted(n for n, count in Counter(names).items() if count > 1)
     if duplicates:
         raise ValueError(
             f"Duplicate {kind.lower()} name(s): {', '.join(map(repr, duplicates))}. "

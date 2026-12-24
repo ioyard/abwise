@@ -14,8 +14,10 @@ from .table import check_distinct_balance_levels
 
 BALANCE_AUDIT = (
     "check whether the treatment could have changed the balance= column (would each user have the "
-    "same value in the other arm?) and drop balance= only if it could; otherwise audit "
-    "randomization and confirm each row is one randomized unit"
+    "same value in the other arm?), or the arms record the column differently (such as NULL in one "
+    "and blank in the other). Drop balance= only if the treatment could have changed it, and make "
+    "the values match if they are recorded differently; otherwise audit randomization and confirm "
+    "each row is one randomized unit"
 )
 
 
