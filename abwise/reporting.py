@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 from typing import Any, NamedTuple
 
-from .comparison import RopeSide, classify_rope_status, rope_side
+from .comparison import RopeSide, rope_side
 from .decision import SPLIT_CHANGE_LOOKS_NOTE
 from .did import _and_list
-from .group_sequential import alpha_spent_early_look, format_split
+from .group_sequential import (
+    Crossing,
+    at_look_that_spent_alpha,
+    deciding_crossing,
+    format_split,
+    look_that_spent_alpha,
+)
 from .models import (
     GUARDRAIL_HOLD_NOTE,
     AnalysisResult,
@@ -170,31 +175,11 @@ def _blocks(g: GuardrailResult) -> bool:
     return not g.passed and g.outcome != "inconclusive"
 
 
-class _Crossing(NamedTuple):
-    look: int
-    z: float
-    critical_value: float
-
-
-def _alpha_spent_early_look(gs: dict[str, Any], treatment: str) -> int | None:
-    fractions = [
-        *(look["comparisons"][treatment]["information_fraction"] for look in gs["previous_looks"]),
-        gs["information_fractions"][treatment],
-    ]
-    return alpha_spent_early_look(fractions, final=gs["final_look"])
-
-
-def _first_crossing(result: AnalysisResult, comp: ComparisonResult) -> _Crossing | None:
+def _deciding_crossing(result: AnalysisResult, comp: ComparisonResult) -> Crossing | None:
     gs = result.analysis_settings.group_sequential
-    if gs is None or not comp.significant:
+    if gs is None:
         return None
-    first = gs["first_crossing_look"][comp.treatment]
-    if first is None:
-        return None
-    if first == gs["look_number"]:
-        return _Crossing(first, comp.test_statistic or 0.0, gs["critical_values"][comp.treatment])
-    look = gs["previous_looks"][first - 1]["comparisons"][comp.treatment]
-    return _Crossing(first, look["z"], look["critical_value"])
+    return deciding_crossing(gs, comp, lower_is_better=_lower_is_better(result))
 
 
 def _lower_is_better(result: AnalysisResult) -> bool:
@@ -212,7 +197,7 @@ def _improvement(result: AnalysisResult) -> str:
 def _decided_direction(result: AnalysisResult, comp: ComparisonResult) -> int:
     if not comp.significant:
         return 0
-    crossing = _first_crossing(result, comp)
+    crossing = _deciding_crossing(result, comp)
     value = comp.absolute_lift if crossing is None else crossing.z
     sign = (value > 0) - (value < 0)
     return -sign if _lower_is_better(result) else sign
@@ -233,21 +218,10 @@ def _at_look_that_spent_alpha(
 ) -> tuple[ComparisonResult, int | None]:
     settings = result.analysis_settings
     gs = settings.group_sequential
-    if gs is None or settings.rope is None or comp.rope_status != "undefined":
+    if gs is None or settings.rope is None:
         return comp, None
-    look = _alpha_spent_early_look(gs, comp.treatment)
-    if look is None or look == gs["look_number"] or look in gs["srm_failed_looks"]:
-        return comp, None
-    row = gs["previous_looks"][look - 1]["comparisons"][comp.treatment]
-    comp = replace(comp, ci_low=row["ci_low"], ci_high=row["ci_high"])
     low, high = settings.rope
-    comp.rope_status = classify_rope_status(
-        comp,
-        rope=(low, high),
-        relative_rope=None,
-        lower_is_better=_lower_is_better(result),
-    )
-    return comp, look
+    return at_look_that_spent_alpha(gs, comp, (low, high), lower_is_better=_lower_is_better(result))
 
 
 def _rope_reading(
@@ -445,6 +419,18 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
         if action == "continue_collecting_data":
             if reading is not None and not reading.ruled_out:
                 return f"- **Decision**: Keep running — {reading.reason} yet."
+            reversed_ = [
+                f"`{c.treatment}`"
+                for c in result.comparisons
+                if c.treatment not in blocked
+                and _decided_direction(result, c) > 0
+                and _gain(result, c) <= 0
+            ]
+            if reversed_:
+                return (
+                    f"- **Decision**: Keep running — {', '.join(reversed_)} crossed a boundary "
+                    f"earlier, but is no better than `{result.control_variant}` at this look."
+                )
             return "- **Decision**: Keep running — not enough evidence yet to call a winner."
         if action == "do_not_ship":
             global_guardrail_failed = any(
@@ -491,15 +477,21 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
                     f"{others_note}."
                 )
             held = [
-                c
+                _at_look_that_spent_alpha(result, c)[0]
                 for c in eligible
-                if c.significant and _gain(result, c) > 0 and c.rope_status is not None
+                if _decided_direction(result, c) > 0
+                and _gain(result, c) > 0
+                and c.rope_status is not None
             ]
-            if result.method == "fixed" and held:
+            one_verdict = result.method in {"fixed", "group-sequential"}
+            if one_verdict and held:
                 names = ", ".join(f"`{c.treatment}`" for c in held)
                 verb = "is" if len(held) == 1 else "are"
                 reason = (
-                    "the relative ROPE is undefined (the control value is 0 or its relative "
+                    "no interval is left to compare with the ROPE"
+                    if result.method == "group-sequential"
+                    and all(c.rope_status == "undefined" for c in held)
+                    else "the relative ROPE is undefined (the control value is 0 or its relative "
                     "interval is unbounded)"
                     if all(c.rope_status == "undefined" for c in held)
                     else f"its lift did not clear the {_rope_side(result).bound} bound of the ROPE"
@@ -513,9 +505,9 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             rope_decided = rec.evidence.kind != "rule" and any(
                 c.rope_status in _rope_side(result).ruled_out for c in eligible
             )
-            if reading is not None and (result.method == "fixed" or rope_decided):
+            if reading is not None and (one_verdict or rope_decided):
                 return f"- **Decision**: Do not ship ({reading.verdict}) — {reading.reason}."
-            if result.method == "fixed":
+            if one_verdict and not any(c.significant for c in eligible):
                 return (
                     "- **Decision**: Do not ship (inconclusive) — no treatment reached "
                     "statistical significance."
@@ -572,7 +564,7 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
         interim = result.method == "sequential" or (
             gs is not None
             and not gs["final_look"]
-            and any(_alpha_spent_early_look(gs, c.treatment) is None for c in result.comparisons)
+            and any(look_that_spent_alpha(gs, c.treatment) is None for c in result.comparisons)
         )
         if reading is not None:
             so_far = " so far" if interim and not reading.ruled_out else ""
@@ -913,9 +905,8 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
     if gs is not None:
         p_label = "adjusted repeated p" if adjusted else "repeated p"
         p_expr = _fmt_exec_p_expr(p_label, focal.p_value)
-        first = gs["first_crossing_look"][focal.treatment]
         critical = gs["critical_values"][focal.treatment]
-        spent_look = _alpha_spent_early_look(gs, focal.treatment)
+        spent_look = look_that_spent_alpha(gs, focal.treatment)
         z_expr = f"|z| = {abs(focal.test_statistic or 0.0):.2f}"
         if critical is not None:
             boundary = f"{z_expr} vs boundary {critical:.2f} at look {gs['look_number']}"
@@ -923,7 +914,10 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             boundary = f"{z_expr} at look {gs['look_number']}, with no alpha left"
         else:
             boundary = f"no alpha to spend at look {gs['look_number']}"
-        crossing = _first_crossing(result, focal)
+        crossing = _deciding_crossing(result, focal)
+        rec = result.recommendation
+        goes_on = rec is not None and rec.action == "continue_collecting_data"
+        can_stop = "" if goes_on else "; the test can stop"
         if crossing is not None and crossing.look < gs["look_number"]:
             upper = crossing.z > 0
             side = "upper" if upper else "lower"
@@ -932,15 +926,15 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             return (
                 f"- **Evidence**: Group-sequential test crossed the {side} boundary at look "
                 f"{crossing.look} for `{focal.treatment}` (z = {crossing.z:+.2f} vs boundary "
-                f"{bound:.2f}), indicating a statistically significant {direction}; the test can "
-                f"stop. Later looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
+                f"{bound:.2f}), indicating a statistically significant {direction}"
+                f"{can_stop}. Later looks do not undo that verdict ({boundary}; {p_expr}).{loser_note}"
             )
-        if focal.significant:
+        if crossing is not None:
             direction = _improvement(result) if _gain(result, focal) > 0 else drop
             return (
-                f"- **Evidence**: Group-sequential test crossed the boundary at look {first} for "
+                f"- **Evidence**: Group-sequential test crossed the boundary at look {crossing.look} for "
                 f"`{focal.treatment}` ({boundary}; {p_expr}), indicating a statistically "
-                f"significant {direction}; the test can stop.{loser_note}"
+                f"significant {direction}{can_stop}.{loser_note}"
             )
         if spent_look is not None:
             reading = _rope_reading(result, [focal])
@@ -1024,6 +1018,7 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
     if rec is not None:
         if (
             rec.action == "continue_collecting_data"
+            and result.analysis_settings.group_sequential is None
             and "abwise duration" not in rec.next_best_action
             and "before_planned_sample" not in rec.risk_flags
         ):
@@ -1061,7 +1056,7 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
         crossed = [c.treatment for c in result.comparisons if c.significant]
         uncrossed = [c for c in result.comparisons if not c.significant]
         spent = [
-            c.treatment for c in uncrossed if _alpha_spent_early_look(gs, c.treatment) is not None
+            c.treatment for c in uncrossed if look_that_spent_alpha(gs, c.treatment) is not None
         ]
         if spent and (len(spent) == len(uncrossed) or gs["final_look"]):
             reading = _rope_reading(result, uncrossed)
@@ -1630,7 +1625,7 @@ def _group_sequential_lines(gs: dict | None, looks_before_cap: list[int] | None)
     ]
     for name, fraction in gs["information_fractions"].items():
         critical = gs["critical_values"][name]
-        spent_look = _alpha_spent_early_look(gs, name)
+        spent_look = look_that_spent_alpha(gs, name)
         if critical is not None:
             boundary = f"`{critical:.4f}`"
         elif spent_look is not None:

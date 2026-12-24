@@ -2368,7 +2368,6 @@ def _validate_group_sequential_scope(inp: AnalysisInput) -> None:
     unsupported = [
         name
         for name, used in (
-            ("recommendations (decision_policy.enabled)", inp.decision_policy.enabled),
             ("statistical guardrails", any(g.variants is not None for g in inp.guardrails)),
             ("secondary_metrics", bool(inp.secondary_metrics)),
             ("strata", bool(inp.strata)),

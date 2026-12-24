@@ -45,7 +45,6 @@ def group_sequential(tmp_path: Path, *extra: str) -> Result:
 @pytest.mark.parametrize(
     ("flag", "needle"),
     [
-        (("--recommend",), "--recommend"),
         (("--relative-rope", "0.05"), "--relative-rope"),
     ],
 )
@@ -252,27 +251,6 @@ def config_recommends(tmp_path: Path, policy: str = "enabled = true\n") -> Path:
     return project(tmp_path, f"[tool.abwise.decision_policy]\n{policy}")
 
 
-def test_config_recommendation_with_group_sequential_names_the_config(tmp_path: Path) -> None:
-    cwd = config_recommends(tmp_path, "enabled = true\n")
-    state = str(tmp_path / "gs.json")
-    result = analyze(
-        "in.csv",
-        *("--method", "group-sequential", "--state", state, "--max-n-total", "50000"),
-        cwd=cwd,
-    )
-    fails(
-        result,
-        1,
-        str(cwd / "pyproject.toml"),
-        "[tool.abwise.decision_policy]",
-        "group-sequential",
-        "--no-recommend",
-        "--no-config",
-    )
-    assert "analyze them" not in result.stderr
-    assert not (tmp_path / "gs.json").exists()
-
-
 def test_config_recommendation_with_group_sequential_opt_outs_run(tmp_path: Path) -> None:
     cwd = config_recommends(tmp_path)
     state = str(tmp_path / "gs.json")
@@ -284,15 +262,6 @@ def test_config_recommendation_with_group_sequential_opt_outs_run(tmp_path: Path
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["recommendation"] is None
-
-
-def test_json_recommendation_with_group_sequential_names_the_field(tmp_path: Path) -> None:
-    payload = stdin_payload(method="group-sequential", decision_policy={"enabled": True})
-    state = str(tmp_path / "gs.json")
-    result = analyze("-", "--state", state, "--max-n-total", "50000", stdin=payload)
-    fails(result, 1, "decision_policy.enabled", "group-sequential")
-    assert "analyze them" not in result.stderr
-    assert "pyproject.toml" not in result.stderr
 
 
 # --- Flags with strata from [tool.abwise] -------------------------------------------------------

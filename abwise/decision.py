@@ -33,6 +33,7 @@ from .frequentist import (
     interval_alpha,
     student_t_ppf,
 )
+from .group_sequential import at_look_that_spent_alpha, deciding_crossing, look_that_spent_alpha
 from .models import (
     DEFAULT_MAX_EXPECTED_LOSS,
     DEFAULT_MAX_RELATIVE_EXPECTED_LOSS,
@@ -1336,9 +1337,10 @@ def recommend(
     cuped: dict[str, Any] | None = None,
     state_compromised: bool = False,
     bayesian_draws: dict[str, np.ndarray] | None = None,
+    group_sequential: dict[str, Any] | None = None,
 ) -> Recommendation | None:
     """The opt-in recommendation. ``decision_e_values`` are the e-values the verdicts were decided
-    on.
+    on, ``group_sequential`` this look's ``analysis_settings.group_sequential``.
     """
     rec = _recommend(
         inp,
@@ -1351,6 +1353,7 @@ def recommend(
         cuped=cuped,
         state_compromised=state_compromised,
         bayesian_draws=bayesian_draws,
+        group_sequential=group_sequential,
     )
     if rec is not None and inp.lower_is_better and rec.action != "investigate_data_quality":
         rec.rationale += " A lower primary metric is better here (primary_direction is decrease)."
@@ -1400,6 +1403,7 @@ def _recommend(
     cuped: dict[str, Any] | None = None,
     state_compromised: bool = False,
     bayesian_draws: dict[str, np.ndarray] | None = None,
+    group_sequential: dict[str, Any] | None = None,
 ) -> Recommendation | None:
     if not inp.decision_policy.enabled:
         return None
@@ -1596,12 +1600,18 @@ def _recommend(
     if undecided:
         excluded_note += f" Not decided (fewer than 2 visitors per arm): {', '.join(undecided)}."
     undecided_flags = ["insufficient_arpu_variance"] if undecided else []
+    gs = group_sequential
     if not eligible:
+        ended = gs is not None and gs["final_look"]
         return Recommendation(
-            action="continue_collecting_data",
+            action="do_not_ship" if ended else "continue_collecting_data",
             rationale=f"ARPU variance cannot be estimated for any treatment.{excluded_note}",
             evidence=DecisionEvidence("rule", None),
-            next_best_action="Collect at least 2 visitors per arm before making a decision.",
+            next_best_action=(
+                "Keep the control: the test is over with fewer than 2 visitors in an arm."
+                if ended
+                else "Collect at least 2 visitors per arm before making a decision."
+            ),
             risk_flags=(["some_variants_guardrail_failure"] if excluded else []) + undecided_flags,
         )
 
@@ -1959,8 +1969,32 @@ def _recommend(
 
     fixed = inp.method == "fixed"
     p_kind = _frequentist_evidence_kind(inp.method)
+    crossings = {}
+    if gs is not None:
+        decided = {
+            c.treatment: deciding_crossing(gs, c, lower_is_better=inp.lower_is_better)
+            for c in eligible
+        }
+        crossings = {name: crossing for name, crossing in decided.items() if crossing is not None}
+        eligible = [
+            at_look_that_spent_alpha(gs, c, inp.rope, lower_is_better=inp.lower_is_better)[0]
+            for c in eligible
+        ]
 
-    def e_evidence(c: ComparisonResult) -> str:
+    def decided_gain(c: ComparisonResult) -> float:
+        """The verdict's direction: the z of the crossing that decided it, else this look's lift."""
+        crossing = crossings.get(c.treatment)
+        if crossing is None:
+            return gain(c)
+        return -crossing.z if inp.lower_is_better else crossing.z
+
+    def crossing_evidence(c: ComparisonResult) -> str:
+        if gs is not None:
+            look, z, bound = crossings[c.treatment]
+            now = f"; z={c.test_statistic:+.2f} at this look" if look < gs["look_number"] else ""
+            return (
+                f"z={z:+.2f} past the boundary {math.copysign(bound, z):+.2f} at look {look}{now}"
+            )
         decided = decision_e_values.get(c.treatment) if decision_e_values else None
         if decided is not None and decided != c.e_value:
             return (
@@ -1969,8 +2003,8 @@ def _recommend(
             )
         return f"e-value={c.e_value:.3f} >= threshold={c.e_threshold:.1f}"
 
-    stat_winners = [c for c in eligible if c.significant and gain(c) > 0]
-    losers = [c for c in eligible if c.significant and gain(c) < 0]
+    stat_winners = [c for c in eligible if c.significant and decided_gain(c) > 0 and gain(c) > 0]
+    losers = [c for c in eligible if c.significant and decided_gain(c) < 0]
 
     if rope_ctx is None:
         winners = stat_winners
@@ -2055,8 +2089,13 @@ def _recommend(
             f"(adjusted p={winner.p_value:.6g} <= alpha={inp.alpha:g}).{rope_cleared} "
             "Valid only when evaluated once at the planned experiment end."
             if fixed
-            else f"mSPRT significance reached for {winner.treatment} ({e_evidence(winner)})."
-            f"{rope_cleared}"
+            else f"{'mSPRT' if gs is None else 'Group-sequential'} significance reached for "
+            f"{winner.treatment} ({crossing_evidence(winner)}).{rope_cleared}"
+            + (
+                ""
+                if gs is None
+                else " Statistical guardrails were not tested: group-sequential covers the primary metric only."
+            )
         )
         rec = Recommendation(
             action=f"ship_{winner.treatment}",
@@ -2067,6 +2106,9 @@ def _recommend(
                 "Do not reuse fixed-horizon testing for repeated peeking."
                 if fixed
                 else "Roll out gradually and continue guardrail monitoring."
+                if gs is None
+                else "Before rolling out, check that every guardrail passes in a --method sequential "
+                "run on the same cumulative totals, with its own --state file."
             ),
             risk_flags=(["other_variant_significantly_worse"] if losers else [])
             + (["other_variant_guardrail_failure"] if excluded else [])
@@ -2089,7 +2131,7 @@ def _recommend(
             "Valid only when evaluated once at the planned experiment end."
             if fixed
             else f"Significant {harm} detected for {subject} "
-            f"(worst: {worst.treatment}, {e_evidence(worst)})."
+            f"(worst: {worst.treatment}, {crossing_evidence(worst)})."
         )
         return Recommendation(
             action="do_not_ship" if fixed else "stop_and_rollback",
@@ -2103,13 +2145,28 @@ def _recommend(
             risk_flags=["guardrail_failure"] if excluded else [],
         )
 
-    not_losing = [c for c in eligible if not (c.significant and gain(c) < 0)]
+    not_losing = [c for c in eligible if not (c.significant and decided_gain(c) < 0)]
     best_p = min((c.p_value for c in not_losing if c.p_value is not None), default=1.0)
     base_flags = (
         (["some_variants_significantly_worse"] if losers else [])
         + (["some_variants_guardrail_failure"] if excluded else [])
         + undecided_flags
     )
+    spent: dict[str, int] = {}
+    over = fixed
+    gs_next = ""
+    if gs is not None:
+        waiting = [c.treatment for c in not_losing] + undecided
+        spent = {t: look for t in waiting if (look := look_that_spent_alpha(gs, t)) is not None}
+        over = gs["final_look"] or len(spent) == len(waiting)
+        planned = gs.get("max_n_total_remaining", gs["max_n_total"])
+        gs_next = (
+            "Keep the control. The test is over, so do not re-run its data with another method or a "
+            "new state file; plan a new, larger test if a smaller effect still matters."
+            if over
+            else "Keep the test running and re-run with the same --state at the next planned look "
+            f"({gs['n_total']:,} of {planned:,} planned visitors so far)."
+        )
 
     if rope_ctx is not None:
         if not_losing and all(c.rope_status in side.ruled_out for c in not_losing):
@@ -2148,19 +2205,37 @@ def _recommend(
             )
         if stat_winners:
             names = ", ".join(c.treatment for c in stat_winners)
+            reaching = [c for c in not_losing if c.rope_status in {"inconclusive", side.cleared}]
+            unread = [c.treatment for c in not_losing if c.rope_status == "undefined"]
+            if all(c in reaching for c in stat_winners):
+                against_rope = (
+                    f"but the estimated lift did not clear the {side.bound} bound of "
+                    f"{_rope_label()} while the confidence interval still extends {side.beyond} it"
+                )
+            elif reaching:
+                against_rope = (
+                    f"but the confidence interval still extends {side.beyond} the {side.bound} "
+                    f"bound of {_rope_label()} only for "
+                    f"{', '.join(c.treatment for c in reaching)}"
+                )
+            else:
+                against_rope = (
+                    f"but there is no interval to compare with {_rope_label()} for "
+                    f"{', '.join(unread)}"
+                )
             return Recommendation(
-                action="do_not_ship" if fixed else "continue_collecting_data",
+                action="do_not_ship" if over else "continue_collecting_data",
                 rationale=(
                     f"{names} reached statistical significance against 0 (min adjusted "
-                    f"p={best_p:.6g} <= alpha={inp.alpha:g}), but the estimated lift did not "
-                    f"clear the {side.bound} bound of {_rope_label()} while the confidence interval "
-                    f"still extends {side.beyond} it.{excluded_note}"
+                    f"p={best_p:.6g} <= alpha={inp.alpha:g}), {against_rope}.{excluded_note}"
                 ),
                 evidence=DecisionEvidence(p_kind, float(best_p)),
                 next_best_action=(
                     f"Keep the control rather than shipping a {side.move} below the minimum meaningful "
                     "threshold; plan a new run if a larger effect is expected."
                     if fixed
+                    else gs_next
+                    if gs is not None
                     else f"Collect more data to see whether lift clears the ROPE {side.bound} bound or "
                     "falls inside it."
                 ),
@@ -2178,6 +2253,34 @@ def _recommend(
         if possible
         else ""
     )
+    if gs is not None:
+        reversed_ = [c.treatment for c in not_losing if c.treatment in crossings]
+        why = (
+            f"{', '.join(reversed_)} crossed a boundary as an improvement at an earlier look, but "
+            "this look's estimate is no better than the control, so it cannot ship."
+            if reversed_
+            else "No treatment crossed a group-sequential boundary as an improvement "
+            f"(min adjusted p={best_p:.6g} > alpha={inp.alpha:g})."
+        )
+        uncrossed = [c.treatment for c in not_losing if c.treatment not in crossings]
+        if reversed_ and uncrossed:
+            why += f" No boundary was crossed by {', '.join(uncrossed)}."
+        listed = ", ".join(f"{t} (look {look})" for t, look in spent.items() if t in uncrossed)
+        if listed:
+            why += (
+                f" All alpha was spent before the planned maximum for {listed}, so no later look "
+                "can reject there."
+            )
+        if over and uncrossed:
+            what = ", ".join(uncrossed) if len(comparisons) > 1 else "this"
+            why += f" Report {what} as inconclusive, not as no effect.{could_not_tell}"
+        return Recommendation(
+            action="do_not_ship" if over else "continue_collecting_data",
+            rationale=why + excluded_note,
+            evidence=DecisionEvidence(p_kind, float(best_p)),
+            next_best_action=gs_next,
+            risk_flags=base_flags,
+        )
     return Recommendation(
         action="do_not_ship" if fixed else "continue_collecting_data",
         rationale=(

@@ -858,22 +858,6 @@ def _load_analysis_payload(
         else None
     )
 
-    def reject_config_recommendation(method: str, input_policy: Any = None) -> None:
-        """Name the config when only its decision_policy turns on what the method lacks."""
-        if (
-            method != "group-sequential"
-            or defaults.get("decision_policy") is not None
-            or input_policy is not None
-        ):
-            return
-        policy = config_payload.get("decision_policy")
-        if isinstance(policy, dict) and policy.get("enabled", True) is True:
-            raise click.ClickException(
-                f"{config_source or 'pyproject.toml'}: [tool.abwise.decision_policy] turns on "
-                "recommendations, which method 'group-sequential' does not support yet. Pass "
-                "--no-recommend to run without one, or --no-config to skip the project config."
-            )
-
     def load_json(raw: str) -> dict[str, Any]:
         if metrics_path is not None:
             raise UsageOptionError(
@@ -888,7 +872,6 @@ def _load_analysis_payload(
             _name_json_control(input_payload, chosen_control)
         input_method = input_payload.get("method")
         method = _require_method(defaults.get("method"), input_method, config_method)
-        reject_config_recommendation(method, input_payload.get("decision_policy"))
         if defaults.get("method") is not None and input_method not in (None, method):
             input_payload = _drop_unused_method_settings(
                 input_payload, method, bootstrap=bootstrap, cuped_cross_fit=cuped_cross_fit
@@ -939,7 +922,6 @@ def _load_analysis_payload(
         return load_json(_read_text_file(input_path)), None
 
     method = _require_method(defaults.get("method"), config_method)
-    reject_config_recommendation(method)
     merged_defaults = _deep_merge(
         _drop_unused_method_settings(
             config_payload, method, bootstrap=bootstrap, cuped_cross_fit=cuped_cross_fit
@@ -1331,12 +1313,6 @@ def _validate_analyze_method_flags(
             raise click.UsageError(
                 f"--correction {correction} does not apply to --method group-sequential, whose "
                 "boundaries take a per-comparison alpha; use bonferroni or none."
-            )
-        if recommend:
-            raise click.UsageError(
-                "--recommend does not apply to --method group-sequential, which has no "
-                "recommendation yet; use --method sequential for one, whose always-valid tests "
-                "allow any number of looks."
             )
         if relative_rope is not None:
             raise click.UsageError(

@@ -26,7 +26,7 @@ Always pass `--method`. Ask the user if the look cadence is unknown. Default to 
 
 - `sequential` (always-valid mSPRT): interim looks, daily monitoring, or any running test checked repeatedly on cumulative data.
 - `fixed` (z, Welch t, or Fisher exact): strictly one pre-committed read at the planned end. Pass `--planned-n-total` (also supported on `bayesian`) to hold early reads.
-- `group-sequential` (Lan-DeMets alpha spending): a fixed number of scheduled looks with known `--max-n-total` and the same `--state` file at every look. Units must keep arriving across looks. Once `significant` turns true, later looks keep that verdict even if the lift flips sign: report the direction from `z` at `first_crossing_look` in `previous_looks`, not the later look's `absolute_lift`.
+- `group-sequential` (Lan-DeMets alpha spending): a fixed number of scheduled looks with known `--max-n-total` and the same `--state` file at every look. Units must keep arriving across looks. Once `significant` turns true, later looks keep that verdict even if the lift flips sign: report the direction from `z` at `first_crossing_look` in `previous_looks`, not the later look's `absolute_lift`. If a later look crosses as a loss after a gain, report the loss.
 - `bayesian` (posterior sampling): decisions based on posterior probability to beat control, `probability_best`, `expected_loss`, or ROPE probabilities.
 
 Read [`references/state-and-peeking.md`](references/state-and-peeking.md) before a second look, any `--state` or `--look-id` run, a mid-test traffic ramp, restated counts, stopping one arm, or a novelty check.

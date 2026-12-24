@@ -10,13 +10,16 @@ import itertools
 import json
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from fractions import Fraction
 from statistics import NormalDist
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 
+from .comparison import classify_rope_status
+from .models import DecisionPolicy
 from .planning import (
     DurationPlan,
     _msprt_conversion_variances,
@@ -574,6 +577,66 @@ def alpha_spent_early_look(fractions: Sequence[float], *, final: bool) -> int | 
     return next((k for k, t in enumerate(interim, start=1) if t >= 1.0), None)
 
 
+class Crossing(NamedTuple):
+    look: int
+    z: float
+    critical_value: float
+
+
+def deciding_crossing(
+    gs: dict[str, Any], comp: ComparisonResult, *, lower_is_better: bool
+) -> Crossing | None:
+    """The first crossing as a loss, else the first crossing, among the looks that count.
+
+    A look crosses as a loss exactly when its repeated interval lies wholly on the harmful side.
+    ``gs`` is this look's ``analysis_settings.group_sequential``.
+    """
+    first = gs["first_crossing_look"][comp.treatment] if comp.significant else None
+    if first is None:
+        return None
+    looks = [
+        Crossing(look["look_number"], row["z"], row["critical_value"])
+        for look in gs["previous_looks"][first - 1 :]
+        if look["look_number"] not in gs["srm_failed_looks"]
+        for row in [look["comparisons"][comp.treatment]]
+    ]
+    critical = gs["critical_values"][comp.treatment]
+    looks.append(Crossing(gs["look_number"], comp.test_statistic or 0.0, critical))
+    crossed = [x for x in looks if x.critical_value is not None and abs(x.z) >= x.critical_value]
+    losses = (x for x in crossed if (x.z > 0) == lower_is_better)
+    return next(losses, crossed[0])
+
+
+def look_that_spent_alpha(gs: dict[str, Any], treatment: str) -> int | None:
+    """The look before the planned final one that spent the last of ``treatment``'s alpha."""
+    fractions = [
+        *(look["comparisons"][treatment]["information_fraction"] for look in gs["previous_looks"]),
+        gs["information_fractions"][treatment],
+    ]
+    return alpha_spent_early_look(fractions, final=gs["final_look"])
+
+
+def at_look_that_spent_alpha(
+    gs: dict[str, Any],
+    comp: ComparisonResult,
+    rope: tuple[float, float] | None,
+    *,
+    lower_is_better: bool,
+) -> tuple[ComparisonResult, int | None]:
+    """``comp`` with its last interval and ROPE status, and that look, once it has none now."""
+    if rope is None or comp.rope_status != "undefined":
+        return comp, None
+    look = look_that_spent_alpha(gs, comp.treatment)
+    if look is None or look == gs["look_number"] or look in gs["srm_failed_looks"]:
+        return comp, None
+    row = gs["previous_looks"][look - 1]["comparisons"][comp.treatment]
+    comp = replace(comp, ci_low=row["ci_low"], ci_high=row["ci_high"])
+    comp.rope_status = classify_rope_status(
+        comp, rope=rope, relative_rope=None, lower_is_better=lower_is_better
+    )
+    return comp, look
+
+
 class GroupSequentialHistory(LookHistory):
     """The looks of one group-sequential test, read from (and written to) ``path``."""
 
@@ -658,6 +721,13 @@ class GroupSequentialHistory(LookHistory):
                 "new state file for a new test."
             )
         return history
+
+    def _recorded_look(self, inp: AnalysisInput) -> dict[str, Any] | None:
+        """Also a look recorded with ``--recommend`` the other way: it changes no number."""
+        policies = (DecisionPolicy(), DecisionPolicy(enabled=True, source="decision_policy"))
+        recorded = super()._recorded_look
+        found = [recorded(replace(inp, decision_policy=policy)) for policy in policies]
+        return max(filter(None, found), key=lambda look: look["look_number"], default=None)
 
     def check(self, inp: AnalysisInput, *, correction: str, force: bool) -> None:
         """Check this look continues the test, and set each comparison's fraction and boundary.
