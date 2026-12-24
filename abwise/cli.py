@@ -496,6 +496,16 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
 )
 @_option(
     IO,
+    "--control",
+    metavar="NAME",
+    default=None,
+    help=(
+        "Name of the control arm, when the input has no is_control. "
+        "[default: the arm named 'control', else the first, which --recommend does not act on]"
+    ),
+)
+@_option(
+    IO,
     "--experiment-name",
     required=False,
     default=None,
@@ -857,6 +867,7 @@ def analyze(
     input_format: str | None,
     sheet: str | None,
     columns: str | None,
+    control: str | None,
     experiment_name: str | None,
     look_id: str | None,
     method: str | None,
@@ -906,6 +917,7 @@ def analyze(
 
     experiment_name = _stripped_label(experiment_name, "--experiment-name")
     look_id = _stripped_label(look_id, "--look-id")
+    control = _stripped_label(control, "--control")
 
     if validate_only and aa:
         raise click.UsageError("--validate-only cannot be combined with --aa.")
@@ -1205,6 +1217,7 @@ def analyze(
             defaults=defaults,
             config_payload=config_payload,
             config_source=config_source,
+            control=control,
             winsorize_cap=winsorize_cap,
         )
     except UsageOptionError as exc:

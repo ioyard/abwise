@@ -137,7 +137,7 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
     "blank_unit_ids": "Rows with a blank unit= id were left out of the unit checks.",
     "control_inferred": (
         "No is_control column and no arm named control, so the first arm was taken as the "
-        "control. Check control_variant."
+        "control. Name it with --control."
     ),
     "other_variant_significantly_worse": (
         "Fixed and sequential only: one treatment ships while another is significantly worse."
@@ -3145,7 +3145,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "variant_count": _reported("integer", "Number of arms."),
                             "control_source": _reported(
                                 "string",
-                                "Table inputs: what chose the control: 'is_control_column', "
+                                "What chose the control: 'cli' (--control), 'config' (control in "
+                                "[tool.abwise]) or, for table inputs, 'is_control_column', "
                                 "'variant_name' or 'first_variant' (raises control_inferred).",
                             ),
                             "column_roles": _reported(
@@ -4493,10 +4494,12 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "What to check before trusting the result (always present, possibly empty, even "
                     "when recommendation is null). 'srm_detected', 'stratum_srm_detected', "
                     "'duplicate_units', 'cross_arm_units', 'covariate_imbalance', "
-                    "'covariate_leakage_suspected', 'blank_outcome_imbalance' and 'state_mismatch' "
-                    "mean the assignment, data or validity is broken: do not act on the lifts. They "
-                    "make an opted-in recommendation 'investigate_data_quality' and, except "
-                    "'state_mismatch' (--state cannot combine with --aa), fail --aa. The other flags "
+                    "'covariate_leakage_suspected', 'blank_outcome_imbalance', 'state_mismatch' and "
+                    "'control_inferred' mean the assignment, data or validity is broken: do not act "
+                    "on the lifts. They make an opted-in recommendation 'investigate_data_quality' "
+                    "and, except 'state_mismatch' (--state cannot combine with --aa) and "
+                    "'control_inferred' (a null holds whichever arm is the control), fail --aa. The "
+                    "other flags "
                     "change a recommendation only where their description says so."
                 ),
             },

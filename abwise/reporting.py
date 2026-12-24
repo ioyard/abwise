@@ -364,6 +364,7 @@ _ASSIGNMENT_FLAG_CAUSES = {
     "covariate_leakage_suspected": "a CUPED covariate copies or nearly determines the outcome",
     "blank_outcome_imbalance": "the blank outcome rate differs across arms",
     "state_mismatch": "a look was forced past a --state mismatch",
+    "control_inferred": "nothing names the control, so the first arm was taken as the control",
 }
 
 
@@ -400,6 +401,8 @@ def _data_quality_next_step(flags: list[str], method: str) -> str | None:
             "audit the forced look in the state file and start a new state file with consistent "
             "cumulative data and settings"
         )
+    if "control_inferred" in flags:
+        actions.append("name the control arm with --control and rerun")
     if not actions:
         return None
     joined = "; ".join(actions)

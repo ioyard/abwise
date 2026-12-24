@@ -52,6 +52,7 @@ from .models import (
 )
 from .parsing import (
     _blank_outcome_imbalance,
+    _control_is_inferred,
     _has_cuped,
     _resolve_submetric_variants,
     _split_arms,
@@ -1431,6 +1432,18 @@ def _recommend(
                 "consistent cumulative data and settings before shipping."
             ),
             risk_flags=["state_mismatch", *guardrail_flags],
+        )
+    if _control_is_inferred(inp.input_interpretation):
+        control = _split_arms(inp.variants)[0].name
+        return Recommendation(
+            action="investigate_data_quality",
+            rationale=(
+                f"Nothing in the input names the control, so the first arm, {control!r}, was "
+                "taken as the control. If that is wrong, every lift is against the wrong arm."
+            ),
+            evidence=DecisionEvidence("rule", None),
+            next_best_action="Name the control arm with --control NAME and rerun.",
+            risk_flags=["control_inferred", *guardrail_flags],
         )
 
     if guardrails is None:

@@ -19,6 +19,7 @@ from .frequentist import SRM_THRESHOLD, interval_alpha
 from .jsonio import decode_utf8
 from .models import (
     CrossFitCupedPayload,
+    NamedControl,
     RowArpuMomentsPayload,
     RowBootstrapCI,
     RowCupedMomentsPayload,
@@ -1025,16 +1026,54 @@ def default_control(names: Sequence[str]) -> str:
     return named[0] if named else names[0]
 
 
-def _control_flags(
-    table: Table, control_col: str | None, names: list[str], rows_by_variant: list[np.ndarray]
+def resolve_control(
+    names: Sequence[str], declared: dict[str, bool], chosen: NamedControl | None
 ) -> dict[str, bool]:
-    if not control_col:
+    """Which arm is the control, from the input's ``is_control`` values and the caller's choice."""
+    if chosen is None:
+        if declared:
+            return declared
         control = default_control(names)
         return {name: name == control for name in names}
-    flags = table.columns[control_col].flags()
-    return {
-        name: bool(flags[rows].any()) for name, rows in zip(names, rows_by_variant, strict=True)
-    }
+    if chosen.name not in names:
+        raise ValueError(
+            f"{chosen.label} is not one of the variants. Expected one of: {', '.join(names)}."
+        )
+    if any(flag != (name == chosen.name) for name, flag in declared.items()):
+        marked = ", ".join(repr(name) for name, flag in declared.items() if flag)
+        raise UsageOptionError(
+            f"{chosen.label} disagrees with is_control in the input, which marks "
+            f"{marked or 'no arm'} as the control. Use one of them, or make them agree."
+        )
+    return {name: name == chosen.name for name in names}
+
+
+def _mark_control(
+    variants: list[dict[str, Any]],
+    names: Sequence[str],
+    control_col: str | None,
+    chosen: NamedControl | None,
+) -> None:
+    declared = {v["name"]: v["is_control"] for v in variants} if control_col else {}
+    flags = resolve_control(names, declared, chosen)
+    for v in variants:
+        v["is_control"] = flags[v["name"]]
+
+
+def _control_flags(
+    table: Table,
+    control_col: str | None,
+    names: list[str],
+    rows_by_variant: list[np.ndarray],
+    chosen: NamedControl | None,
+) -> dict[str, bool]:
+    declared: dict[str, bool] = {}
+    if control_col:
+        flags = table.columns[control_col].flags()
+        declared = {
+            name: bool(flags[rows].any()) for name, rows in zip(names, rows_by_variant, strict=True)
+        }
+    return resolve_control(names, declared, chosen)
 
 
 def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) -> dict[str, Any]:
@@ -1086,7 +1125,11 @@ def _build_payload_from_ratio_row_level(table: Table, defaults: dict[str, Any]) 
     named = codes < len(names)
     named_rows, positions_by_variant = _group_rows(codes, named, len(names))
     is_control = _control_flags(
-        table, control_col, names, [named_rows[p] for p in positions_by_variant]
+        table,
+        control_col,
+        names,
+        [named_rows[p] for p in positions_by_variant],
+        defaults.get("control"),
     )
     interpretation: dict[str, Any] = {}
     kept = _skip_blank_outcomes(table, names, codes, (num_col, den_col), interpretation)
@@ -1501,7 +1544,9 @@ def _build_payload_from_row_level(
         if bootstrap_samples is not None:
             raise UsageOptionError("--bootstrap-samples is only supported for row-level ARPU data.")
 
-    is_control_by_name = _control_flags(table, control_col, names, rows_by_variant)
+    is_control_by_name = _control_flags(
+        table, control_col, names, rows_by_variant, defaults.get("control")
+    )
 
     extra_interpretation: dict[str, Any] = {}
     kept = _skip_blank_outcomes(table, names, codes, (outcome_col,), extra_interpretation)
@@ -2024,10 +2069,10 @@ def _build_payload_from_aggregated(
                 continue
             is_ctrl = to_bool(row.get(control_col)) if control_col else False
             variants.append(_parse_variant_row(row, number, name, is_ctrl))
-        if not control_col and variants:
-            control = default_control([v["name"] for v in variants])
-            for v in variants:
-                v["is_control"] = v["name"] == control
+        if variants:
+            _mark_control(
+                variants, [v["name"] for v in variants], control_col, defaults.get("control")
+            )
     else:
         _reject_blank_column_cells(table, stratum_col, "Stratum")
         _reject_unassigned_variant_cells(table, variant_col)
@@ -2058,11 +2103,8 @@ def _build_payload_from_aggregated(
             strata_rows[s_name].append(_parse_variant_row(row, number, name, is_ctrl))
         check_distinct_arms(variant_order)
         check_distinct_strata(strata_order)
-        if not control_col and variant_order:
-            control = default_control(variant_order)
-            for stratum_variants in strata_rows.values():
-                for v in stratum_variants:
-                    v["is_control"] = v["name"] == control
+        for stratum_variants in strata_rows.values():
+            _mark_control(stratum_variants, variant_order, control_col, defaults.get("control"))
         strata_payload = [{"name": s, "variants": strata_rows[s]} for s in strata_order]
         variants = _pool_aggregated_strata_variants(
             strata_payload,
@@ -2142,7 +2184,10 @@ def _build_final_payload(
         if "stratum" in column_roles:
             interpretation["stratum_column"] = column_roles["stratum"]
     controls = [v["name"] for v in variants if v.get("is_control")]
-    if "is_control" in column_roles:
+    chosen = defaults.get("control")
+    if chosen is not None:
+        interpretation["control_source"] = chosen.source
+    elif "is_control" in column_roles:
         interpretation["control_source"] = "is_control_column"
     elif controls:
         named = controls[0].strip().lower() == "control"

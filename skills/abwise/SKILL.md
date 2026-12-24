@@ -16,7 +16,7 @@ Verify randomization health before reading any lift estimate.
 - Pre-period A/A check: run `abwise analyze <pre-period file> --method <method> --aa` only on pre-launch or true A/A data. Never run `--aa` on experiment results, where a real lift fails it.
 - Full analysis: inspect `srm.passed` and top-level `risk_flags` first.
 - `risk_flags: []` covers only the mapped columns. Before recommending ship, read `unmapped_columns` and `not_checked`, and compare outcome rates by day and by segment.
-- **Hard gate:** if `srm.passed` is `false`, or `risk_flags` contains any gating flag (`srm_detected`, `stratum_srm_detected`, `covariate_imbalance`, `covariate_leakage_suspected`, `duplicate_units`, `cross_arm_units`, `blank_outcome_imbalance`, `state_mismatch`), stop lift interpretation and investigate data quality first.
+- **Hard gate:** if `srm.passed` is `false`, or `risk_flags` contains any gating flag (`srm_detected`, `stratum_srm_detected`, `covariate_imbalance`, `covariate_leakage_suspected`, `duplicate_units`, `cross_arm_units`, `blank_outcome_imbalance`, `state_mismatch`, `control_inferred`), stop lift interpretation and investigate data quality first.
 - On a failed SRM check, first compute treatment share by exposure day. A clean step between two steady shares suggests an allocation ramp, but an unexplained step may be a bucketing bug, so ask for confirmation that it was planned. Once confirmed, analyze only users first exposed after the change, against the post-ramp split. The allocation change defines this window, not outcomes, so it is not post-hoc. If it still fails SRM, stop as above. Never pass a blended `--expected-split` to silence the flag.
 - For any other SRM failure, size and localise the shortfall before reporting ([`references/srm-and-data-quality.md`](references/srm-and-data-quality.md)). Never reweight counts to make SRM pass.
 
@@ -62,7 +62,8 @@ For sizing (`abwise duration`) or power and MDE (`abwise power`), match `--metho
 - Never report a non-significant result as "no effect". Quote the interval or `rope_status`.
 - For stratified runs, use `stratified.interactions` (`subgroup_interaction_detected`, Bonferroni-adjusted across pairs under `bayesian`) for subgroup differences rather than per-stratum p-values, and report every harmed stratum in `stratified.regressions` (`stratum_regression_detected`) even when shipping.
 - Treat any contrast with a non-null `null_reason` as untested (no evidence either way).
-- Check `control_inferred` in `risk_flags` (confirm `control_variant`) and `analysis_settings.input_interpretation.primary_metric_source` when `--primary-metric` was omitted.
+- On `control_inferred`, find out which arm is the control and rerun with `--control NAME`. Never pass the guessed arm without confirming it.
+- Check `analysis_settings.input_interpretation.primary_metric_source` when `--primary-metric` was omitted.
 - When `control_rate == 0`, `relative_lift` and relative CIs are `null`. Evaluate `absolute_lift` and `ci_low`/`ci_high`.
 - Exit codes: `0` is a valid run (failed SRM and A/A checks still exit `0`), `1` is a data, settings, or state error, and `2` is a CLI invocation or flag-conflict error. Run `abwise doctor --strict` once in an unverified environment.
 
