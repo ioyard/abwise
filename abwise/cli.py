@@ -54,7 +54,7 @@ from .cli_config import (
 from .cli_config import HELP_SECTIONS as HELP_SECTIONS
 from .cli_config import SectionedOption as SectionedOption
 from .cli_planning import duration, power
-from .models import SCHEMA_VERSION, VariantInput
+from .models import MAX_UNMAPPED_COLUMNS, SCHEMA_VERSION, VariantInput
 from .schemas import SCHEMA_NAMES, get_all_schemas, get_schema
 from .state import LookHistory
 
@@ -1217,6 +1217,16 @@ def analyze(
     except MemoryError as exc:
         raise click.ClickException(_OUT_OF_MEMORY) from exc
 
+    unmapped_columns: list[str] | None = None
+    unmapped_column_count: int | None = None
+    if table_source is not None:
+        from .table import Table
+
+        table = table_source[0]
+        assert isinstance(table, Table)
+        unmapped_columns = list(table.unread[:MAX_UNMAPPED_COLUMNS])
+        unmapped_column_count = len(table.unread)
+
     if aa_resamples is not None and table_source is None:
         raise click.UsageError(
             "--aa-resamples needs row-level CSV, XLSX, or stdin input, not JSON."
@@ -1354,6 +1364,8 @@ def analyze(
             validation = validate_analysis_input(inp, history=history)
             validation["config_source"] = config_source
             validation["run_at"] = _utc_now_iso()
+            validation["unmapped_columns"] = unmapped_columns
+            validation["unmapped_column_count"] = unmapped_column_count
             _write_text(output_path or "-", json.dumps(validation, indent=2) + "\n")
             return
         looks_before_cap = None
@@ -1394,6 +1406,8 @@ def analyze(
                 state_json = history.record(inp, result, correction=effective_correction(inp))
         result.analysis_settings.config_source = config_source
         result.analysis_settings.run_at = _utc_now_iso()
+        result.unmapped_columns = unmapped_columns
+        result.unmapped_column_count = unmapped_column_count
         _emit_analysis(
             result,
             output_path,

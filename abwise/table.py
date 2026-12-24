@@ -303,8 +303,10 @@ class Table(Sequence[dict[str, Any]]):
         n_rows: int,
         roles: dict[str, str] | None = None,
         row_numbers: np.ndarray | None = None,
+        unread: Sequence[str] = (),
     ) -> None:
         self.columns = dict(columns)
+        self.unread = unread
         self.n_rows = n_rows
         self.roles = roles
         self.row_numbers = np.arange(2, n_rows + 2) if row_numbers is None else row_numbers
@@ -385,7 +387,7 @@ class Table(Sequence[dict[str, Any]]):
 
     def subset(self, rows: np.ndarray) -> Table:
         columns = {key: col.subset(rows) for key, col in self.columns.items()}
-        return Table(columns, int(rows.size), self.roles, self.row_numbers[rows])
+        return Table(columns, int(rows.size), self.roles, self.row_numbers[rows], self.unread)
 
 
 class UsageOptionError(ValueError):
@@ -421,6 +423,14 @@ def select_headers(header: Sequence[str], roles: Mapping[str, str]) -> list[int]
                 "rename one of them."
             )
     return [positions[name][0] for name in roles.values()]
+
+
+def unread_headers(header: Sequence[str], roles: Mapping[str, str] | None) -> list[str]:
+    """The headers that ``roles`` leaves out; a read without roles takes every column."""
+    if roles is None:
+        return []
+    names = dict.fromkeys(name.strip() for name in header)
+    return [name for name in names if name and name not in roles.values()]
 
 
 def record_row_numbers(n_rows: int, skipped: Sequence[int]) -> np.ndarray:
@@ -571,7 +581,7 @@ def read_plain_csv(
         lengths = np.ascontiguousarray(ends[j::width]) - col_starts
         numbers = None if i == 0 else _parse_decimals(data, buf, col_starts, lengths)
         columns[key] = numbers or _factor_cells(data, buf, col_starts, lengths)
-    table = Table(columns, n_rows, roles)
+    table = Table(columns, n_rows, roles, unread=unread_headers(header, roles))
     return drop_blank_rows(table, variants=variants or roles is not None)
 
 

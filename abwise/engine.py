@@ -356,6 +356,25 @@ def _collect_data_risk_flags(
     return flags
 
 
+def _checks_without_input(
+    inp: AnalysisInput, interpretation: dict[str, Any], cuped_diag: dict[str, Any] | None
+) -> list[str]:
+    """The gating flags that could not be raised, because the input lacks what they read."""
+    flags: list[str] = []
+    if not isinstance(interpretation.get("unit_checks"), dict):
+        flags += ["duplicate_units", "cross_arm_units"]
+    if not inp.strata:
+        flags.append("stratum_srm_detected")
+    if cuped_diag is None:
+        flags.append("covariate_imbalance")
+    if (
+        interpretation.get("source_type") != "row_level"
+        and interpretation.get("blank_outcome_check") is None
+    ):
+        flags.append("blank_outcome_imbalance")
+    return flags
+
+
 def _validate_analysis_input(
     inp: AnalysisInput, *, history: LookHistory | None = None
 ) -> dict[str, Any]:
@@ -405,6 +424,9 @@ def _validate_analysis_input(
         "cuped": cuped_diag,
         "arpu_tail_diagnostics": tail_diag,
         "risk_flags": risk_flags,
+        "not_checked": _checks_without_input(inp, inp.input_interpretation, cuped_diag),
+        "unmapped_columns": None,
+        "unmapped_column_count": None,
     }
 
 
@@ -671,6 +693,7 @@ def _analyze(
         bayesian_arms=bayesian_arms,
         secondary_metrics=secondary_results,
         risk_flags=top_risk_flags,
+        not_checked=_checks_without_input(inp, input_interpretation, cuped_diag),
         stratified=stratified_result,
         stopped_arms=history.stopped_results() if inp.stopped_arms and history else None,
         srm_since_stop=srm_since_stop,

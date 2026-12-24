@@ -1139,6 +1139,18 @@ def _exec_next_step_bullet(result: AnalysisResult) -> str:
     )
 
 
+def _coverage_lines(result: AnalysisResult) -> list[str]:
+    lines = []
+    if result.unmapped_columns:
+        names = ", ".join(f"`{' '.join(name.split())}`" for name in result.unmapped_columns)
+        more = (result.unmapped_column_count or 0) - len(result.unmapped_columns)
+        lines.append(f"- Columns not read: {names}" + (f" and {more:,} more" if more > 0 else ""))
+    if result.not_checked:
+        flags = ", ".join(f"`{flag}`" for flag in result.not_checked)
+        lines.append(f"- Not checked, for lack of input: {flags}")
+    return lines
+
+
 def _unit_checks_line(checks: dict[str, Any]) -> str:
     def count(key: str, noun: str) -> str:
         n = checks.get(key, 0)
@@ -1203,6 +1215,9 @@ def _exec_data_quality_bullet(result: AnalysisResult) -> str:
         parts.append(f"risk flags: {flags}")
     else:
         parts.append("no risk flags")
+    if result.unmapped_column_count:
+        count = result.unmapped_column_count
+        parts.append(f"{count:,} column{'' if count == 1 else 's'} not read")
 
     return f"- **Data quality**: {'; '.join(parts)}."
 
@@ -1913,6 +1928,7 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
             f"{result.srm_since_stop.reason}"
         )
 
+    lines += _coverage_lines(result)
     interp = settings.input_interpretation
     unit_checks = interp.get("unit_checks")
     if isinstance(unit_checks, dict):
