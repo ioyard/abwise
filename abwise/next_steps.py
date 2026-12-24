@@ -61,8 +61,9 @@ GATING_STEPS: dict[str, str] = {
         "this state file stays flagged."
     ),
     "control_inferred": (
-        "Find out which arm is the control, then rerun with --control NAME. The first arm was only "
-        "a guess, so do not name it without confirming it."
+        "Find out which arm is the control, then rerun with --control NAME, and with a new --state "
+        "file if the recorded control is wrong. The first arm was only a guess, so do not name it "
+        "without confirming it."
     ),
 }
 

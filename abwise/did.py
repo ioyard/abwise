@@ -273,8 +273,9 @@ def _check_staggered(panel: Panel, comparison_group: str) -> None:
         raise ValueError(
             f"Treatment went back off in {_and_list(_unit_names(panel, stops))}, but "
             "--comparison-group analyses rollouts in which treatment, once on, stays on. Check "
-            "those cells for an outage or a data glitch. For a rollback or a switchback, leave "
-            "the option out."
+            "those cells for an outage or a data glitch. For a switchback, or a rollback on one "
+            "date, leave the option out. Rollbacks on different dates are not supported: leave "
+            "the option out and analyse one switch-off cohort at a time against never-treated units."
         )
     if d[:, 0].any():
         raise ValueError(

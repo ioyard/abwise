@@ -8,7 +8,7 @@ import shlex
 from pathlib import Path
 
 import pytest
-from conftest import conversion_payload, invoke_ok
+from conftest import conversion_payload, invoke_ok, run_cli
 from test_assignment_imbalance import IMBALANCED_COVARIATE, MIX_CSV
 from test_schema import validate_json_schema
 
@@ -157,6 +157,16 @@ def test_the_srm_entry_covers_a_planned_ramp(tmp_path):
     )
     assert "only users first exposed after the last step" in step["do"]
     assert "planned" in step["do"]
+
+
+def test_a_wrong_guessed_control_in_a_state_file_leads_to_a_new_one(tmp_path):
+    source, state = _source(tmp_path, GUESSED_CONTROL), tmp_path / "state.json"
+    command = ("analyze", source, "--method", "sequential", "--no-config", "--state")
+    [step] = _steps(invoke_ok(*command, state), "control_inferred")
+
+    assert run_cli(*command, state, "--control", "old").exit_code == 1
+    assert "with a new --state file if the recorded control is wrong" in step["do"]
+    assert invoke_ok(*command, tmp_path / "new.json", "--control", "old")["next_steps"] == []
 
 
 def test_the_command_runs_once_its_placeholders_are_filled(tmp_path):
