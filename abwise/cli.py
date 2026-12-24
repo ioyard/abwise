@@ -49,6 +49,7 @@ from .cli_config import (
     _validate_analyze_method_flags,
     _validate_sheet_option,
     config_error_message,
+    load_metrics_file,
     load_srm_json,
 )
 from .cli_config import HELP_SECTIONS as HELP_SECTIONS
@@ -506,6 +507,21 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
 )
 @_option(
     IO,
+    "--metrics",
+    "metrics_path",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help=(
+        "JSON file with 'guardrails' and 'secondary_metrics' lists, for row-level CSV/XLSX input "
+        "with --columns. Entries take the fields of the JSON input (see 'abwise schema "
+        "analyze-input'), with \"column\": HEADER in place of 'variants', or 'numerator_column' "
+        "and 'denominator_column' for a ratio. Blank cells are skipped per metric; CUPED, "
+        "winsorization and strata apply to the primary metric only. The same lists work in "
+        "[tool.abwise]; a list in FILE replaces the one there."
+    ),
+)
+@_option(
+    IO,
     "--experiment-name",
     required=False,
     default=None,
@@ -868,6 +884,7 @@ def analyze(
     sheet: str | None,
     columns: str | None,
     control: str | None,
+    metrics_path: str | None,
     experiment_name: str | None,
     look_id: str | None,
     method: str | None,
@@ -1003,6 +1020,7 @@ def analyze(
     _reject_path_clashes(
         [
             ("INPUT", input_path),
+            ("--metrics", metrics_path),
             ("--state", state_path),
             ("--output", output_path),
             ("--report", report_path),
@@ -1105,6 +1123,7 @@ def analyze(
         "planned_n_total": planned_n_total,
         "stopped_arms": list(stopped_arms) or None,
         "expected_split": parsed_expected_split,
+        **(load_metrics_file(metrics_path) if metrics_path is not None else {}),
     }
 
     config_payload, config_source = _load_project_config(use_config=not no_config)
@@ -1219,6 +1238,7 @@ def analyze(
             config_source=config_source,
             control=control,
             winsorize_cap=winsorize_cap,
+            metrics_path=metrics_path,
         )
     except UsageOptionError as exc:
         raise click.UsageError(blame(str(exc)) or str(exc)) from exc

@@ -7,6 +7,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from copy import copy
 from decimal import Decimal
 from typing import Any, overload
 
@@ -385,6 +386,13 @@ class Table(Sequence[dict[str, Any]]):
                 blank |= column_blank
         return blank
 
+    def select(self, roles: dict[str, str]) -> Table:
+        """The same rows with only the columns that ``roles`` (role -> header) names."""
+        view = copy(self)
+        view.columns = {header: self.columns[header] for header in roles.values()}
+        view.roles = roles
+        return view
+
     def subset(self, rows: np.ndarray) -> Table:
         columns = {key: col.subset(rows) for key, col in self.columns.items()}
         return Table(columns, int(rows.size), self.roles, self.row_numbers[rows], self.unread)
@@ -392,6 +400,11 @@ class Table(Sequence[dict[str, Any]]):
 
 class UsageOptionError(ValueError):
     """Raised when a CLI/analysis option is incompatible with the input shape or metric."""
+
+
+def _mapped_by(roles: Iterable[str]) -> str:
+    """What maps ``roles``: --columns, or a metric's own path such as ``guardrails[0].column``."""
+    return ", ".join(dict.fromkeys(role if "[" in role else "--columns" for role in roles))
 
 
 class HeadersNotFound(UsageOptionError):
@@ -402,7 +415,7 @@ class HeadersNotFound(UsageOptionError):
         self.available = available
         names = ", ".join(f"{name!r} ({role})" for role, name in missing.items())
         super().__init__(
-            f"--columns: Header(s) not found: {names}. Available headers: "
+            f"{_mapped_by(missing)}: Header(s) not found: {names}. Available headers: "
             f"{', '.join(available)}. Headers match exactly after stripping surrounding whitespace."
         )
 
@@ -415,11 +428,11 @@ def select_headers(header: Sequence[str], roles: Mapping[str, str]) -> list[int]
     missing = {role: name for role, name in roles.items() if name not in positions}
     if missing:
         raise HeadersNotFound(missing, [name for name in positions if name])
-    for name in roles.values():
+    for role, name in roles.items():
         if len(positions[name]) > 1:
             found = ", ".join(repr(header[i]) for i in positions[name])
             raise UsageOptionError(
-                f"--columns: Header {name!r} matches more than one column ({found}); "
+                f"{_mapped_by([role])}: Header {name!r} matches more than one column ({found}); "
                 "rename one of them."
             )
     return [positions[name][0] for name in roles.values()]

@@ -362,7 +362,7 @@ _ASSIGNMENT_FLAG_CAUSES = {
     "stratum_srm_detected": "a stratum fails its sample ratio check",
     "covariate_imbalance": "the pre-experiment covariate differs between arms",
     "covariate_leakage_suspected": "a CUPED covariate copies or nearly determines the outcome",
-    "blank_outcome_imbalance": "the blank outcome rate differs across arms",
+    "blank_outcome_imbalance": "the blank rate of an outcome or guardrail differs across arms",
     "state_mismatch": "a look was forced past a --state mismatch",
     "control_inferred": "nothing names the control, so the first arm was taken as the control",
 }
@@ -1168,6 +1168,30 @@ def _unit_checks_line(checks: dict[str, Any]) -> str:
     )
 
 
+def _blank_lines(entry: dict[str, Any], label: str) -> list[str]:
+    lines = []
+    blank_outcomes = entry.get("blank_outcomes")
+    if blank_outcomes:
+        total = sum(blank_outcomes.values())
+        arms = ", ".join(f"{name} {n:,}" for name, n in blank_outcomes.items())
+        skipped = "Blank outcomes" if label == "Blank outcome" else label
+        lines.append(f"- {skipped} skipped: {total:,} row{'' if total == 1 else 's'} ({arms})")
+    blank_check = entry.get("blank_outcome_check")
+    if isinstance(blank_check, dict):
+        rates = blank_check.get("blank_rates") or {}
+        rate_summary = ", ".join(f"{name} {_fmt_pct(float(r))}" for name, r in rates.items())
+        p_text = _fmt_float(blank_check.get("p_value"), 6)
+        threshold = float(blank_check.get("threshold", 0.001))
+        if blank_check.get("passed") is False:
+            lines.append(
+                f"- {label} balance: failed (`blank_outcome_imbalance`, p={p_text} < "
+                f"{threshold:g}; rates: {rate_summary})"
+            )
+        else:
+            lines.append(f"- {label} balance: passed (p={p_text}; rates: {rate_summary})")
+    return lines
+
+
 def _exec_data_quality_bullet(result: AnalysisResult) -> str:
     parts: list[str] = []
     srm_p = _fmt_exec_p_expr("p", result.srm.p_value)
@@ -1936,24 +1960,10 @@ def build_markdown_report(result: AnalysisResult, looks_before_cap: list[int] | 
     unit_checks = interp.get("unit_checks")
     if isinstance(unit_checks, dict):
         lines.append(_unit_checks_line(unit_checks))
-    blank_outcomes = interp.get("blank_outcomes")
-    if blank_outcomes:
-        total = sum(blank_outcomes.values())
-        arms = ", ".join(f"{name} {n:,}" for name, n in blank_outcomes.items())
-        lines.append(f"- Blank outcomes skipped: {total:,} row{'' if total == 1 else 's'} ({arms})")
-    blank_check = interp.get("blank_outcome_check")
-    if isinstance(blank_check, dict):
-        rates = blank_check.get("blank_rates") or {}
-        rate_summary = ", ".join(f"{name} {_fmt_pct(float(r))}" for name, r in rates.items())
-        p_text = _fmt_float(blank_check.get("p_value"), 6)
-        threshold = float(blank_check.get("threshold", 0.001))
-        if blank_check.get("passed") is False:
-            lines.append(
-                f"- Blank outcome balance: failed (`blank_outcome_imbalance`, p={p_text} < "
-                f"{threshold:g}; rates: {rate_summary})"
-            )
-        else:
-            lines.append(f"- Blank outcome balance: passed (p={p_text}; rates: {rate_summary})")
+    lines += _blank_lines(interp, "Blank outcome")
+    for entry in interp.get("metric_columns") or []:
+        kind = str(entry.get("kind")).replace("_", " ")
+        lines += _blank_lines(entry, f"Blank cells of {kind} `{entry.get('name')}`")
     winsor = interp.get("winsorization")
     if isinstance(winsor, dict):
         cap_look = winsor.get("cap_look")

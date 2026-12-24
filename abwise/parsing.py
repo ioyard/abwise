@@ -29,11 +29,13 @@ from .models import (
     RowArpuMomentsPayload,
     RowBootstrapCI,
     RowCupedMomentsPayload,
+    RowMetricMomentsPayload,
     RowRatioMomentsPayload,
     RowWinsorization,
     SecondaryMetricInput,
     StratumInput,
     VariantInput,
+    names_metric_column,
 )
 from .stats import (
     CORRECTIONS,
@@ -269,6 +271,14 @@ def _reject_submetric_cuped_fields(fields_present: list[str], label: str, v_name
 def _where(path: str, row: Any) -> str:
     name = row.get("name") if isinstance(row, dict) else None
     return f"{path} ({name!r})" if isinstance(name, str) and name else path
+
+
+def _reject_metric_column(row: dict[str, Any], where: str) -> None:
+    if names_metric_column(row):
+        raise ValueError(
+            f"{where} names a column to read, which needs a row-level CSV, XLSX or stdin table. "
+            "For this input, give each arm's totals in 'variants'."
+        )
 
 
 def _check_fields(row: dict[str, Any], cls: type, where: str) -> None:
@@ -935,8 +945,20 @@ _INTERNAL_CARRIERS: dict[str, tuple[type, str]] = {
     "_cuped_row_moments": (RowCupedMomentsPayload, "CUPED moments"),
     "_arpu_row_moments": (RowArpuMomentsPayload, "ARPU moments"),
     "_ratio_row_moments": (RowRatioMomentsPayload, "ratio moments"),
+    "_metric_row_moments": (RowMetricMomentsPayload, "metric moments"),
     "_winsorization": (RowWinsorization, "winsorization"),
 }
+
+
+def _attach_centred_sums(
+    variants: list[VariantInput],
+    moments: RowArpuMomentsPayload | RowRatioMomentsPayload,
+    by_arm: dict[str, Any],
+) -> None:
+    is_arpu = isinstance(moments, RowArpuMomentsPayload)
+    field = "revenue_centred_ss" if is_arpu else "ratio_centred_sums"
+    for variant in variants:
+        setattr(variant, field, by_arm.get(variant.name))
 
 
 def _reserved_key_error(key: str) -> ValueError:
@@ -958,11 +980,36 @@ def _unit_risk_flags(interpretation: dict[str, Any]) -> list[str]:
     return flags
 
 
-def _blank_outcome_imbalance(interpretation: dict[str, Any]) -> dict[str, Any] | None:
-    check = interpretation.get("blank_outcome_check")
+def metric_blank_flags(interpretation: dict[str, Any], kind: str, index: int) -> list[str]:
+    """The blank-outcome flags of the ``kind`` metric at ``index`` of its input list."""
+    for entry in interpretation.get("metric_columns") or []:
+        if (entry.get("kind"), entry.get("index")) == (kind, index):
+            return _blank_flags(entry)
+    return []
+
+
+def _blank_flags(entry: dict[str, Any]) -> list[str]:
+    flags = ["blank_outcomes"] if entry.get("blank_outcomes") else []
+    check = entry.get("blank_outcome_check")
     if isinstance(check, dict) and check.get("passed") is False:
-        return check
-    return None
+        flags.append("blank_outcome_imbalance")
+    return flags
+
+
+def _blank_outcome_imbalances(
+    interpretation: dict[str, Any],
+) -> list[tuple[str | None, dict[str, Any]]]:
+    """The failed blank-outcome checks: the primary metric's, named None, then the guardrails'."""
+    sources = [(None, interpretation)] + [
+        (entry.get("name"), entry)
+        for entry in interpretation.get("metric_columns") or []
+        if entry.get("kind") == "guardrail"
+    ]
+    return [
+        (name, entry["blank_outcome_check"])
+        for name, entry in sources
+        if "blank_outcome_imbalance" in _blank_flags(entry)
+    ]
 
 
 def _control_is_inferred(interpretation: dict[str, Any]) -> bool:
@@ -976,7 +1023,7 @@ def _input_risk_flags(interpretation: dict[str, Any]) -> list[str]:
         flags.append("blank_unit_ids")
     if interpretation.get("blank_outcomes"):
         flags.append("blank_outcomes")
-    if _blank_outcome_imbalance(interpretation) is not None:
+    if _blank_outcome_imbalances(interpretation):
         flags.append("blank_outcome_imbalance")
     if _control_is_inferred(interpretation):
         flags.append("control_inferred")
@@ -1019,6 +1066,14 @@ def _text(*, nullable: bool = False) -> _Shape:
     return check
 
 
+def _nullable_shape(item: _Shape) -> _Shape:
+    def check(value: Any, path: str) -> None:
+        if value is not None:
+            item(value, path)
+
+    return check
+
+
 def _map_of(item: _Shape) -> _Shape:
     def check(value: Any, path: str) -> None:
         if not isinstance(value, dict):
@@ -1054,15 +1109,22 @@ def _number_or_numbers(value: Any, path: str) -> None:
     (_list_of(_number()) if isinstance(value, list) else _number())(value, path)
 
 
-_INTERPRETATION_SHAPES: dict[str, _Shape] = {
-    "blank_outcomes": _map_of(_count),
-    "blank_outcome_check": _object(
-        {
-            "p_value": _number(),
-            "threshold": _number(nullable=False),
-            "blank_rates": _map_of(_number(nullable=False)),
-        }
+_BLANK_SHAPES: dict[str, _Shape] = {
+    "blank_outcomes": _nullable_shape(_map_of(_count)),
+    "blank_outcome_check": _nullable_shape(
+        _object(
+            {
+                "p_value": _number(),
+                "threshold": _number(nullable=False),
+                "blank_rates": _map_of(_number(nullable=False)),
+            }
+        )
     ),
+}
+
+_INTERPRETATION_SHAPES: dict[str, _Shape] = {
+    **_BLANK_SHAPES,
+    "metric_columns": _list_of(_object({"kind": _text(), "name": _text(), **_BLANK_SHAPES})),
     "winsorization": _object(
         {
             "quantile": _number(),
@@ -1183,6 +1245,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
             raise ValueError("Each guardrail entry must be a JSON object.")
         row = dict(row)
         g_where = _where(f"guardrails[{g_idx}]", row)
+        _reject_metric_column(row, g_where)
         _check_fields(row, GuardrailInput, g_where)
         if row.get("variants") is not None:
             row["variants"] = _parse_submetric_variants(
@@ -1202,6 +1265,7 @@ def _parse_payload(payload: dict) -> AnalysisInput:
     for m_idx, row in enumerate(raw_secondary or []):
         if not isinstance(row, dict):
             raise ValueError("Each secondary_metrics entry must be a JSON object.")
+        _reject_metric_column(row, _where(f"secondary_metrics[{m_idx}]", row))
         unknown_keys = sorted(
             set(row) - {"name", "metric", "variants", "sequential_tau", "quantile"}
         )
@@ -1248,24 +1312,19 @@ def _parse_payload(payload: dict) -> AnalysisInput:
     else:
         input_interpretation = raw_interpretation
     cross_fit_cuped: CrossFitCupedPayload | None = carriers.get("_cuped_cross_fit")
-    arpu_moments: RowArpuMomentsPayload | None = carriers.get("_arpu_row_moments")
-    if arpu_moments is not None:
-        for variant in variants:
-            variant.revenue_centred_ss = arpu_moments.arms.get(variant.name)
-        for stratum in strata:
-            for variant in stratum.variants:
-                variant.revenue_centred_ss = arpu_moments.strata.get(stratum.name, {}).get(
-                    variant.name
+    for key in ("_arpu_row_moments", "_ratio_row_moments"):
+        moments = carriers.get(key)
+        if moments is not None:
+            _attach_centred_sums(variants, moments, moments.arms)
+            for stratum in strata:
+                _attach_centred_sums(
+                    stratum.variants, moments, moments.strata.get(stratum.name, {})
                 )
-    ratio_moments: RowRatioMomentsPayload | None = carriers.get("_ratio_row_moments")
-    if ratio_moments is not None:
-        for variant in variants:
-            variant.ratio_centred_sums = ratio_moments.arms.get(variant.name)
-        for stratum in strata:
-            for variant in stratum.variants:
-                variant.ratio_centred_sums = ratio_moments.strata.get(stratum.name, {}).get(
-                    variant.name
-                )
+    metric_moments: RowMetricMomentsPayload | None = carriers.get("_metric_row_moments")
+    if metric_moments is not None:
+        lists = {"guardrails": guardrails, "secondary_metrics": secondary_metrics}
+        for (key, index), moments in metric_moments.metrics.items():
+            _attach_centred_sums(lists[key][index].variants or [], moments, moments.arms)
     _reject_unused_sampling_settings(
         payload, method, input_interpretation, cross_fit_cuped=cross_fit_cuped
     )
@@ -2088,6 +2147,15 @@ def _hashed(item: Any) -> Any:
     return out
 
 
+def _hashed_metric(item: GuardrailInput | SecondaryMetricInput) -> Any:
+    """``_hashed`` without centred sums, so that a metric read from a column hashes as its JSON form."""
+    out = _hashed(item)
+    for row in out["variants"] or []:
+        for key in _ROW_ONLY_FIELDS:
+            row.pop(key, None)
+    return out
+
+
 def compute_input_hash(inp: AnalysisInput) -> str:
     """SHA-256 of the canonical statistical input, without ``look_id``, ``input_interpretation`` and
     ``stopped_arms``.
@@ -2137,8 +2205,8 @@ def compute_input_hash(inp: AnalysisInput) -> str:
         "sequential_tau": inp.sequential_tau,
         "correction": inp.correction,
         "variants": [_hashed(v) for v in inp.variants],
-        "guardrails": [_hashed(g) for g in inp.guardrails],
-        "secondary_metrics": [_hashed(s) for s in inp.secondary_metrics],
+        "guardrails": [_hashed_metric(g) for g in inp.guardrails],
+        "secondary_metrics": [_hashed_metric(s) for s in inp.secondary_metrics],
         "expected_split": inp.expected_split,
         "decision_policy": policy_canonical,
         "samples": inp.samples,

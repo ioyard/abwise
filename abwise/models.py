@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,14 @@ class GuardrailInput:
     sequential_tau: float | None = None
     test: str | None = None
     quantile: float | None = None
+
+
+METRIC_COLUMN_KEYS = ("column", "numerator_column", "denominator_column")
+
+
+def names_metric_column(entry: Any) -> TypeGuard[dict[str, Any]]:
+    """Whether a guardrail or secondary metric entry takes its values from a table's columns."""
+    return isinstance(entry, dict) and any(key in entry for key in METRIC_COLUMN_KEYS)
 
 
 DIRECTIONS = ("increase", "decrease")
@@ -158,6 +166,16 @@ class RowRatioMomentsPayload:
 
     arms: dict[str, tuple[float, float, float]]
     strata: dict[str, dict[str, tuple[float, float, float]]]
+
+
+@dataclass(frozen=True)
+class RowMetricMomentsPayload:
+    """The centred sums of guardrails and secondary metrics read from columns, by list and index.
+
+    Set by row-level connectors only, never from JSON.
+    """
+
+    metrics: dict[tuple[str, int], RowArpuMomentsPayload | RowRatioMomentsPayload]
 
 
 @dataclass(frozen=True)

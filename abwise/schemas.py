@@ -46,7 +46,8 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
         "variance, as a value measured after assignment would."
     ),
     "blank_outcome_imbalance": (
-        "The share of rows with a blank outcome differs across arms (p < 0.001)."
+        "The share of rows with a blank outcome, or a blank guardrail column, differs across "
+        "arms (p < 0.001)."
     ),
     "state_mismatch": (
         "--force recorded a look past a --state mismatch. Sequential: the error bound no "
@@ -1454,6 +1455,59 @@ def _ci_level_schema(description: str) -> dict[str, Any]:
     }
 
 
+def _metric_columns_schema() -> dict[str, Any]:
+    return {
+        "type": ["array", "null"],
+        "description": (
+            "Row-level inputs: the guardrails and secondary metrics read from their own columns "
+            "(--metrics or [tool.abwise]); absent when none are."
+        ),
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["guardrail", "secondary_metric"],
+                    "description": "Which result list holds the metric.",
+                },
+                "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The metric's position in its input list, from 0.",
+                },
+                "name": {"type": "string", "description": "The metric's name."},
+                "column": {"type": "string", "description": "The header its values came from."},
+                "numerator_column": {
+                    "type": "string",
+                    "description": "A ratio's numerator header.",
+                },
+                "denominator_column": {
+                    "type": "string",
+                    "description": "A ratio's denominator header.",
+                },
+                "blank_outcomes": {
+                    "type": ["object", "null"],
+                    "additionalProperties": {"type": "integer", "minimum": 0},
+                    "description": (
+                        "Rows skipped for this metric because its cell was blank, per arm; absent "
+                        "when none were. Raises blank_outcomes in the metric's diagnostics."
+                    ),
+                },
+                "blank_outcome_check": {
+                    "type": ["object", "null"],
+                    "description": (
+                        "The balance check of input_interpretation.blank_outcome_check, with the "
+                        "same fields, on this metric's blank cells. When it fails, the metric's "
+                        "diagnostics hold blank_outcome_imbalance; a guardrail's also goes to "
+                        "risk_flags, gates --recommend and fails --aa."
+                    ),
+                },
+            },
+            "required": ["kind", "name"],
+        },
+    }
+
+
 def _diagnostics_schema(description: str) -> dict[str, Any]:
     return {
         "type": "array",
@@ -1464,11 +1518,14 @@ def _diagnostics_schema(description: str) -> dict[str, Any]:
                 "sparse_conversions",
                 "insufficient_arpu_variance",
                 "few_clusters",
+                "blank_outcomes",
+                "blank_outcome_imbalance",
             ],
         },
         "description": (
             f"{description}, by the rules that raise the same names in risk_flags for the primary "
-            "metric. They are not copied to risk_flags and change no verdict."
+            "metric. They are not copied to risk_flags and change no verdict, except that a "
+            "guardrail's blank_outcome_imbalance is copied and gates --recommend."
         ),
     }
 
@@ -3164,6 +3221,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                             "winsorization": _winsorization_schema(),
                             "cuped": _cuped_diagnostics_schema(),
                             "cuped_missing": _cuped_missing_schema(),
+                            "metric_columns": _metric_columns_schema(),
                             "bootstrap_ci": _bootstrap_ci_schema(),
                             "primary_metric_source": {
                                 "type": ["string", "null"],
