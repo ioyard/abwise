@@ -11,12 +11,13 @@ Read this when whole regions, stores, or time slots were treated rather than ind
 
 ## Relative effect with an interval on skewed panels
 
-When region sizes differ widely, a raw-outcome interval can be too wide to use. Add a column with the natural log of each region-period total and pass it as `outcome`:
+When pre-launch region sizes differ widely, consider a log outcome. Choose raw or log before reading any effect, and report only that one. For logs, add a column with the natural log of each region-period total and pass it as `outcome`:
 
 `abwise did panel_log.csv --columns unit=region,period=week,outcome=log_revenue,treated=live`
 
 Convert `effect.estimate`, `effect.ci_low` and `effect.ci_high` with `exp(x) - 1` and report those as the relative effect and its interval.
 
+- Parallel trends now means equal percentage growth without treatment, not equal absolute growth.
 - Ignore the printed `relative_lift`. It divides the estimate by a mean log value, so it is meaningless here.
 - The result is a geometric average of each region's percentage change, with every region counted equally whatever its size. It is not the percentage change in total revenue.
 - If any outcome is zero, use the unlogged per-capita rate as `outcome` instead. Do not use `log(1 + y)`, because its effect depends on the unit of `y`.
