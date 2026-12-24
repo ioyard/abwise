@@ -6,7 +6,7 @@ Read this when `srm.passed` is `false`, a data-quality flag appears in `risk_fla
 
 1. **Size the shortfall.** Using `srm.variants`, compute `srm.observed - srm.expected` (and its share of `expected`) per arm and lead with it (for example, "treatment is 4% short").
 2. **Localise by stratum.** Rerun full `analyze` with `--stratum-column` on platform, browser, country, app version, or exposure day and inspect `stratified.strata[].srm` (`--validate-only` raises `stratum_srm_detected` without naming the stratum). Each stratum uses `p < 0.001 / S`, so compare `srm.p_value` across strata.
-3. **Account for traffic ramps.** Stratified SRM applies one expected split to every stratum. After a mid-test split change, run `abwise srm` per day or phase against the split live then.
+3. **Account for traffic ramps.** Stratified SRM applies one expected split to every stratum. After a mid-test split change, run `abwise srm` per day or phase against the split live then. To estimate lift after a planned ramp, follow [Traffic ramps](state-and-peeking.md#traffic-ramps-restatements-and-stopping-one-arm).
 4. **Small arms:** below 1,000 expected visitors per arm, `srm.test` switches to `exact_binomial` or `monte_carlo` (where `p <= 1e-06` is the Monte Carlo floor). A failure is still valid evidence.
 5. **Name the likely stage** (Fabijan et al. 2019):
    - **Assignment:** bucketing bug, split change, or users re-entering under new IDs (`duplicate_units` or `cross_arm_units` point here).
