@@ -174,6 +174,27 @@ def test_a_partial_last_day_is_flagged_in_either_date_column():
     assert checks["partial_last_day"]["status"] == "not_checked"
 
 
+def test_events_that_run_out_after_enrollment_ends_are_not_a_partial_day():
+    users = list(_users())
+    rows = [
+        (user, arm, seen, seen + timedelta(days=lag), 1)
+        for i, (user, arm, seen) in enumerate(users)
+        for lag in range(3)
+        if lag < 2 or i % 10 == 0
+    ]
+    check = _inspect(rows)[1]["partial_last_day"]
+    assert check["status"] == "not_checked"
+    assert "exposed_at ends earlier" in check["summary"]
+    assert [c["partial"] for c in check["evidence"]["by_column"]] == [False, None]
+
+    check = _inspect(rows, "unit=user_id,event_at=event_ts")[1]["partial_last_day"]
+    assert check["status"] == "not_checked"
+    assert "exposed_at is not mapped" in check["summary"]
+
+    steady = [(*row[:3], row[3], 1) for row in rows if row[3] < START + timedelta(days=14)]
+    assert _inspect(steady)[1]["partial_last_day"]["status"] == "pass"
+
+
 def test_missing_and_thin_columns_are_never_a_pass():
     out, checks = _inspect([("u1", 3), ("u2", 4)], "unit=id", head="id,when")
     assert out["unmapped_columns"] == ["when"]

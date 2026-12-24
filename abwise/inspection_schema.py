@@ -139,7 +139,8 @@ _CHECKS: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     "partial_last_day": (
         "Whether the last day in exposed_at and in event_at has under half of the usual units. "
-        "'warn' when one does. Needs 7 earlier days.",
+        "'warn' when one does. Needs 7 earlier days. A short last day in event_at counts only if units "
+        "were still first exposed on that day, since events run out once enrollment ends.",
         {
             "by_column": _list(
                 "One entry per mapped date column.",
@@ -153,7 +154,9 @@ _CHECKS: dict[str, tuple[str, dict[str, Any]]] = {
                             "The fewest units expected from the days before; null with under 7.",
                         ),
                         "partial": _field(
-                            ["boolean", "null"], "Null when there is too little data to tell."
+                            ["boolean", "null"],
+                            "Null when it cannot be told: too little data, or events after "
+                            "the last exposure.",
                         ),
                     }
                 ),

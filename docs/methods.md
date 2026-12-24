@@ -302,6 +302,8 @@ The last day's units $L$ are compared with an earlier day's units $U$, under the
 - the quietest of the 7 days before, with $t = 1$;
 - with 14 days or more, the same weekday a week earlier, with $t$ the steepest week-on-week fall over the 6 days since (at most 1).
 
+Both date columns are checked. A short last day in `event_at=` is flagged only if units were still first exposed on that day or later. Otherwise it is `not_checked`, because events also run out once enrollment ends.
+
 Counts are treated as Poisson. Real volumes vary more, and the factor of one half absorbs that: with day-to-day noise of 30%, 0.5% of complete days were flagged in simulations. Before 14 days, a weekday that is a quarter loaded can pass, because a quiet weekend day looks the same.
 
 ### One-arm outcome collapse

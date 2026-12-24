@@ -643,10 +643,22 @@ def last_day_volume(volumes: np.ndarray) -> tuple[bool | None, float | None]:
     return (False if checkable else None), expected
 
 
+def _enrolling_on(export: Export, day: int) -> bool:
+    """Whether units were still first exposed on calendar ``day`` of event_at, or later.
+
+    Once enrollment ends, events run out by themselves, which looks like a partial day.
+    """
+    exposed = export.dates.get("exposed_at")
+    if exposed is None or exposed.numbered != export.dates["event_at"].numbered:
+        return False
+    return int(exposed.calendar[-1]) >= day
+
+
 def check_partial_last_day(export: Export) -> Finding:
     mapped = [role for role in ("exposed_at", "event_at") if role in export.roles]
     export.need("unit", *(mapped or ["exposed_at"]))
     columns = []
+    tail = None
     for role in mapped:
         dates = export.dates[role]
         if role == "exposed_at":
@@ -662,6 +674,12 @@ def check_partial_last_day(export: Export) -> Finding:
         span = min(int(back.max()) + 1, 2 * _WEEK)
         volumes = np.bincount(back[back < span], minlength=span)[::-1]
         partial, usual = last_day_volume(volumes)
+        if (
+            partial
+            and role == "event_at"
+            and not _enrolling_on(export, dates.calendar[active.max()])
+        ):
+            partial, tail = None, dates
         columns.append(
             {
                 "column": dates.header,
@@ -684,6 +702,17 @@ def check_partial_last_day(export: Export) -> Finding:
             f"{found}. The export may have run before that day was complete, or traffic was cut.",
             evidence,
             "Export again once the day is complete, or leave that day out in every arm.",
+        )
+    if tail is not None:
+        why = "ends earlier" if "exposed_at" in export.dates else "is not mapped"
+        event = columns[-1]
+        raise NotChecked(
+            f"In '{tail.header}', {event['last_day']} has {_plural(event['units'], 'unit')}, against "
+            f"at least {event['usual_units']:,.0f} expected from the days before. But exposed_at "
+            f"{why}, and events also run out like this once enrollment ends.",
+            f"Check by hand that the export covers all of {event['last_day']}."
+            + ("" if "exposed_at" in export.dates else " Or map exposed_at=."),
+            evidence,
         )
     unknown = [c for c in columns if c["partial"] is None]
     if unknown or not columns:
