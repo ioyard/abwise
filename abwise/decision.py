@@ -51,13 +51,14 @@ from .models import (
     VariantInput,
 )
 from .parsing import (
-    _blank_outcome_imbalance,
+    _blank_outcome_imbalances,
     _control_is_inferred,
     _has_cuped,
     _resolve_submetric_variants,
     _split_arms,
     _unit_risk_flags,
     effective_correction,
+    metric_blank_flags,
 )
 from .stats import (
     CupedArm,
@@ -190,7 +191,7 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
     unit_checks = inp.input_interpretation.get("unit_checks")
     unit_flags = _unit_risk_flags(inp.input_interpretation)
     unit_checks_passed: bool | None = (not unit_flags) if isinstance(unit_checks, dict) else None
-    blank_imbalance = _blank_outcome_imbalance(inp.input_interpretation)
+    blank_imbalances = _blank_outcome_imbalances(inp.input_interpretation)
     null_preserved = len(flagged_variants) == 0
     srm_failed_strata = _srm_failed_strata(result.stratified)
     covariate_leakage = isinstance(cuped, dict) and bool(cuped.get("covariate_leakage_suspected"))
@@ -202,7 +203,7 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
         and (covariate_balanced is not False)
         and not covariate_leakage
         and (unit_checks_passed is not False)
-        and blank_imbalance is None
+        and not blank_imbalances
         and not flagged_metrics
     )
     if passed:
@@ -239,10 +240,11 @@ def evaluate_aa_check(result: AnalysisResult, inp: AnalysisInput) -> dict[str, A
                 if flag in unit_flags
             ]
             failures.append(f"{' and '.join(unit_issues)} detected")
-        if blank_imbalance is not None:
-            p = blank_imbalance.get("p_value")
+        for name, check in blank_imbalances:
+            of = "outcomes" if name is None else f"cells of guardrail {name!r}"
+            p = check.get("p_value")
             p_note = f" (p={p:.6g})" if isinstance(p, (int, float)) else ""
-            failures.append(f"differential blank outcomes across arms detected{p_note}")
+            failures.append(f"differential blank {of} across arms detected{p_note}")
         if not null_preserved:
             failures.append(
                 f"false-positive difference detected for variant(s): {', '.join(flagged_variants)}"
@@ -645,7 +647,11 @@ def _fisher_one_sided_p(control: VariantInput, treatment: VariantInput, higher: 
 
 
 def _evaluate_statistical_guardrail(
-    inp: AnalysisInput, item: GuardrailInput, direction: str, history: LookHistory | None = None
+    inp: AnalysisInput,
+    index: int,
+    item: GuardrailInput,
+    direction: str,
+    history: LookHistory | None = None,
 ) -> list[GuardrailResult]:
     assert item.variants is not None and item.metric is not None
     ordered, control, treatments = _resolve_submetric_variants(
@@ -885,6 +891,7 @@ def _evaluate_statistical_guardrail(
             verdicts.append((comp, regressed, safe, reason))
 
     metric_flags = _submetric_diagnostics(inp.method, item.metric, control, treatments)
+    blank_flags = metric_blank_flags(inp.input_interpretation, "guardrail", index)
     return [
         GuardrailResult(
             name=item.name,
@@ -904,7 +911,8 @@ def _evaluate_statistical_guardrail(
                 flag
                 for flag in _submetric_diagnostics(inp.method, item.metric, control, [treatment])
                 if flag in metric_flags
-            ],
+            ]
+            + blank_flags,
         )
         for (comp, regressed, safe, reason), treatment in zip(verdicts, treatments, strict=True)
     ]
@@ -926,14 +934,14 @@ def evaluate_guardrails(
 ) -> list[GuardrailResult]:
     """Every guardrail's verdict, with tau and verdicts carried by a sequential ``history``."""
     results: list[GuardrailResult] = []
-    for item in inp.guardrails:
+    for index, item in enumerate(inp.guardrails):
         direction = item.direction.lower().strip()
         if direction not in {"increase", "decrease"}:
             raise ValueError(
                 f"guardrail direction must be 'increase' or 'decrease' for {item.name}."
             )
         if item.variants is not None:
-            results.extend(_evaluate_statistical_guardrail(inp, item, direction, history))
+            results.extend(_evaluate_statistical_guardrail(inp, index, item, direction, history))
             continue
 
         assert item.control is not None and item.treatment is not None
@@ -974,7 +982,7 @@ def evaluate_guardrails(
 
 def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult]:
     results: list[SecondaryMetricResult] = []
-    for sec in inp.secondary_metrics:
+    for index, sec in enumerate(inp.secondary_metrics):
         ordered, control, treatments = _resolve_submetric_variants(
             inp.variants, sec.variants, sec.metric, f"Secondary metric {sec.name!r}"
         )
@@ -988,6 +996,7 @@ def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult
         )
         comparisons, bayesian_arms = _run_metric_comparisons(sub_inp, control, treatments)
         diagnostics = _submetric_diagnostics(inp.method, sec.metric, control, treatments)
+        diagnostics += metric_blank_flags(inp.input_interpretation, "secondary_metric", index)
         results.append(
             SecondaryMetricResult(sec.name, sec.metric, comparisons, bayesian_arms, diagnostics)
         )
@@ -1030,17 +1039,18 @@ def _assignment_imbalance(
         audits.append("audit randomization and confirm the covariate predates assignment")
         if isinstance(p, (int, float)):
             p_values.append(float(p))
-    blank_imbalance = _blank_outcome_imbalance(interpretation or {})
-    if blank_imbalance is not None:
-        p = blank_imbalance.get("p_value")
-        flags.append("blank_outcome_imbalance")
+    blank_imbalances = _blank_outcome_imbalances(interpretation or {})
+    for name, check in blank_imbalances:
+        p = check.get("p_value")
+        what = "Blank outcome rate" if name is None else f"Blank rate of guardrail {name!r}"
         reasons.append(
-            "Blank outcome rate differs across arms"
-            + (f" (p={p:.6g})" if isinstance(p, (int, float)) else "")
+            f"{what} differs across arms" + (f" (p={p:.6g})" if isinstance(p, (int, float)) else "")
         )
-        audits.append("audit outcome logging and differential missingness across arms")
         if isinstance(p, (int, float)):
             p_values.append(float(p))
+    if blank_imbalances:
+        flags.append("blank_outcome_imbalance")
+        audits.append("audit outcome logging and differential missingness across arms")
     if not flags:
         return None
     return Recommendation(

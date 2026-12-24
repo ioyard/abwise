@@ -15,7 +15,7 @@ from typing import Any, NoReturn
 import click
 
 from .jsonio import WorkbookInputError, decode_utf8, loads_json
-from .models import BAYESIAN_POLICY_KEYS, NamedControl
+from .models import BAYESIAN_POLICY_KEYS, NamedControl, names_metric_column
 
 Rows = Sequence[dict[str, Any]]
 TableSource = tuple[Rows, Callable[..., dict[str, Any]]]
@@ -264,6 +264,7 @@ def _parse_expected_split_option(
     return weights
 
 
+METRIC_LIST_KEYS = ("guardrails", "secondary_metrics")
 _NUMBER = ("int", "float")
 _CONFIG_KEY_TYPES: dict[str, tuple[str, ...]] = {
     "experiment_name": ("str",),
@@ -320,8 +321,8 @@ _ANALYZE_FLAG_KEYS = (
 )
 
 
-_CONFIG_ONLY_ANALYZE_KEYS = frozenset({"secondary_correction", "secondary_metrics"})
-_ANALYZE_CONFIG_KEYS = (*_ANALYZE_FLAG_KEYS, "secondary_correction", "secondary_metrics")
+_CONFIG_ONLY_ANALYZE_KEYS = frozenset({"secondary_correction", *METRIC_LIST_KEYS})
+_ANALYZE_CONFIG_KEYS = (*_ANALYZE_FLAG_KEYS, "secondary_correction", *METRIC_LIST_KEYS)
 
 
 def config_error_message(
@@ -502,6 +503,25 @@ def _validate_sheet_option(
         raise click.UsageError("--sheet cannot be used when reading from stdin.")
     if input_format is not None or Path(input_path).suffix.lower() not in {".xlsx", ".xlsm"}:
         raise click.UsageError("--sheet is only supported for .xlsx/.xlsm input.")
+
+
+def load_metrics_file(path: str) -> dict[str, list[Any]]:
+    """The ``guardrails`` and ``secondary_metrics`` lists of an ``--metrics`` file."""
+    try:
+        data = loads_json(_read_text_file(path))
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(f"Could not read {path}: {_read_reason(exc)}") from exc
+    if (
+        not isinstance(data, dict)
+        or not data
+        or not set(data) <= set(METRIC_LIST_KEYS)
+        or not all(isinstance(entries, list) for entries in data.values())
+    ):
+        raise click.ClickException(
+            f"{path}: --metrics takes a JSON object with a 'guardrails' list, a "
+            "'secondary_metrics' list or both, and nothing else."
+        )
+    return data
 
 
 def _merge_json_payload(
@@ -695,7 +715,9 @@ def _filter_config_rope(
 
 
 def _drop_submetric_tau(entry: Any) -> Any:
-    if isinstance(entry, dict) and entry.get("variants") is not None:
+    if isinstance(entry, dict) and (
+        entry.get("variants") is not None or names_metric_column(entry)
+    ):
         return {k: v for k, v in entry.items() if k != "sequential_tau"}
     return entry
 
@@ -787,6 +809,7 @@ def _load_analysis_payload(
     config_source: str | None = None,
     control: str | None = None,
     winsorize_cap: Callable[[str, float], tuple[float | None, int | None]] | None = None,
+    metrics_path: str | None = None,
 ) -> tuple[dict[str, Any], TableSource | None]:
     from .connectors import (
         ColumnMapping,
@@ -799,7 +822,8 @@ def _load_analysis_payload(
         resolve_column_mapping,
         row_level_mapping_hint,
     )
-    from .table import HeadersNotFound
+    from .metric_columns import fill_metric_columns, parse_metric_columns, with_metric_columns
+    from .table import HeadersNotFound, Table
 
     bootstrap = (
         defaults.get("bootstrap_samples") is not None
@@ -839,6 +863,11 @@ def _load_analysis_payload(
             )
 
     def load_json(raw: str) -> dict[str, Any]:
+        if metrics_path is not None:
+            raise UsageOptionError(
+                "--metrics only applies to row-level CSV/XLSX input; JSON input holds its own "
+                "'guardrails' and 'secondary_metrics'."
+            )
         _reject_row_only_options_for_json(_deep_merge(config_payload, defaults))
         input_payload = loads_json_input(raw)
         if not isinstance(input_payload, dict):
@@ -909,6 +938,20 @@ def _load_analysis_payload(
     if winsorize_cap is not None and merged_defaults.get("winsorize") is not None:
         merged_defaults["_winsorize_cap"] = winsorize_cap(method, merged_defaults["winsorize"])
 
+    metric_columns = []
+    primary_defaults = dict(merged_defaults)
+    for key in METRIC_LIST_KEYS:
+        try:
+            metric_columns += parse_metric_columns(key, merged_defaults.get(key))
+        except ValueError as exc:
+            from_file = defaults.get(key) is not None
+            source = metrics_path if from_file else f"{config_source}: [tool.abwise]"
+            raise click.ClickException(f"{source}: {exc}") from exc
+        if isinstance(merged_defaults.get(key), list):
+            primary_defaults[key] = [
+                entry for entry in merged_defaults[key] if not names_metric_column(entry)
+            ]
+
     def _scope_tabular_config_settings(payload: dict[str, Any]) -> dict[str, Any]:
         effective_metric = str(payload.get("primary_metric") or "conversion_rate")
         if (
@@ -963,8 +1006,8 @@ def _load_analysis_payload(
             payload = _scope_tabular_config_settings(
                 build_payload_from_rows(
                     table,
-                    defaults=merged_defaults,
-                    mapping=mapping,
+                    defaults=primary_defaults,
+                    mapping=primary_mapping,
                     tail_diagnostics=tail_diagnostics,
                 )
             )
@@ -972,7 +1015,12 @@ def _load_analysis_payload(
                 payload["experiment_name"] = default_name
             return payload
 
-        return build(rows), (rows, build)
+        if primary_mapping is None or not metric_columns or not isinstance(rows, Table):
+            return build(rows), (rows, build)
+        primary_rows = rows.select(primary_mapping.roles)
+        payload = build(primary_rows)
+        fill_metric_columns(payload, rows, primary_mapping, metric_columns, merged_defaults)
+        return payload, (primary_rows, build)
 
     def _validate_tabular_cuped_folds(mapping: ColumnMapping | None) -> None:
         folds = merged_defaults.get("cuped_folds")
@@ -993,6 +1041,14 @@ def _load_analysis_payload(
     except UsageOptionError as exc:
         raise UsageOptionError(f"{exc}{mapping_hint()}") from exc
     _validate_tabular_cuped_folds(mapping)
+    if metrics_path is not None and (mapping is None or mapping.shape != "row_level"):
+        raise UsageOptionError(
+            "--metrics needs a row-level table (one row per unit) mapped by header: pass "
+            "--columns variant=...,outcome=... (or numerator= and denominator=)."
+        )
+    primary_mapping = mapping
+    if metric_columns:
+        mapping = with_metric_columns(mapping, metric_columns)
     check_variants = mapping is not None or merged_defaults.get("stratum_column") is None
     default_name = "stdin" if raw is not None else Path(input_path).stem
     try:
@@ -1008,7 +1064,8 @@ def _load_analysis_payload(
             )
         return tabular(rows, mapping, default_name)
     except HeadersNotFound as exc:
-        raise UsageOptionError(f"{exc}{mapping_hint()}") from exc
+        in_columns = primary_mapping is None or exc.header_by_role.keys() & primary_mapping.roles
+        raise UsageOptionError(f"{exc}{mapping_hint() if in_columns else ''}") from exc
     except RepeatedVariantRows as exc:
         raise ValueError(f"{exc}{mapping_hint()}") from exc
 
