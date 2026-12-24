@@ -325,6 +325,24 @@ def test_bad_entries_name_the_metric(tmp_path, entry, needles):
     invoke_fails(result, 2 if entry.get("column") == "arm_name" else 1, *needles)
 
 
+def test_only_a_wrong_columns_header_gets_the_mapping_hint(tmp_path):
+    metrics = _metrics(tmp_path, secondary_metrics=[{**ARPU, "column": "nope"}])
+    for variant, hinted in (("arm", False), ("nope_either", True)):
+        result = run_cli(
+            "analyze", "-", "--no-config", "--method", "fixed", "--columns",
+            f"variant={variant},outcome=converted", "--metrics", metrics, stdin=_csv(_rows(30)),
+        )  # fmt: skip
+        invoke_fails(result, 2, "'nope' (secondary_metrics[0].column)")
+        assert ("map them as" in result.output) is hinted
+
+
+def test_unread_columns_leave_out_the_metric_columns(tmp_path):
+    metrics = _metrics(tmp_path, guardrails=[{**P95, **MARGIN}], secondary_metrics=[RATIO])
+    out = _analyze(_csv(_rows(300)), "--metrics", metrics)
+    assert out["unmapped_columns"] == ["crashed"]
+    assert out["unmapped_column_count"] == 1
+
+
 def test_columns_that_do_not_fit_the_metric_name_it(tmp_path):
     rows = _rows(30)
     rows[3]["revenue"] = "n.v.t."

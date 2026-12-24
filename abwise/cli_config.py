@@ -1059,7 +1059,8 @@ def _load_analysis_payload(
             )
         return tabular(rows, mapping, default_name)
     except HeadersNotFound as exc:
-        raise UsageOptionError(f"{exc}{mapping_hint()}") from exc
+        in_columns = primary_mapping is None or exc.header_by_role.keys() & primary_mapping.roles
+        raise UsageOptionError(f"{exc}{mapping_hint() if in_columns else ''}") from exc
     except RepeatedVariantRows as exc:
         raise ValueError(f"{exc}{mapping_hint()}") from exc
 
