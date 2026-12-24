@@ -2422,7 +2422,11 @@ def _did_warnings(result: dict[str, Any]) -> dict[str, str]:
             "the pre-trend check failed: treated and comparison units were not moving in "
             "parallel before treatment, so do not read the estimate as the effect of treatment"
         ),
-        "pre_trend_untested": "there are too few periods before treatment to test pre-trends",
+        "pre_trend_untested": (
+            "there are too few periods before treatment to test pre-trends"
+            if result["pre_trend"]["status"] == "not_testable"
+            else "the first cohort has too few periods before launch to test its pre-trend"
+        ),
         "few_clusters": (
             "there are few clusters, so the test has little power and leans on units having "
             "similar noise"

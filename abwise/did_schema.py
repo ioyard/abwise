@@ -36,7 +36,10 @@ _VALIDATE_RISK_FLAGS: dict[str, str] = {
         "Treated and comparison units were not moving in parallel before treatment "
         "(pre_trend.status 'failed'): do not read the estimate as the effect."
     ),
-    "pre_trend_untested": "Fewer than 2 pre-treatment periods, so parallel trends are untested.",
+    "pre_trend_untested": (
+        "Fewer than 2 pre-treatment periods, so parallel trends are untested (staggered: for the "
+        "first cohort at least, whose pre_trend_p_value is null)."
+    ),
     "few_clusters": (
         "Under 5 treated or 5 never-treated units (staggered: under 5 in any launch cohort or "
         "the never-treated group), or under 4 degrees of freedom: the test has little power and "
@@ -150,7 +153,8 @@ def _shared_properties() -> dict[str, Any]:
             "description": (
                 "The units a staggered rollout's cohorts were compared with, from "
                 "--comparison-group. The estimate assumes treated units would have moved in "
-                "parallel with them. Null for other designs."
+                "parallel with them, and that no unit reacted before its own launch. Null for "
+                "other designs."
             ),
         },
         "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},

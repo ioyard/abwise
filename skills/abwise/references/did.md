@@ -23,7 +23,8 @@ For launches at different dates, pass `--comparison-group`. It returns `cohorts[
 
 - **The comparison group is an assumption, not a tuning knob.** Pick it before reading results, name it in the write-up, and never switch because the other one is significant.
   - `never-treated`: when units that never launch are a fair picture of the rest and there are 5 or more.
-  - `not-yet-treated`: when launch order was random or unrelated to how units were trending, and units did not react before their own launch. Prefer it when almost every unit launches in the end.
+  - `not-yet-treated`: when launch order was random or unrelated to how units were trending. Prefer it when almost every unit launches in the end.
+- **Both groups need units not to react before their own launch.** Ask about announcements, staff training and early access. If units could react early, code `treated = 1` from that date; a passing pre-trend check does not rule it out.
 - **`treated_cells_not_estimated`:** say which cohorts and periods the combined effect leaves out.
 - **Dropping units to clear an error** (a lone launch, one never-treated unit, already treated in period 1) narrows what the estimate covers. Say so.
 - For a rollback where controls stay treated, code `treated = 1` from switch-off onward (sign reversed; assumes prior effect had settled).

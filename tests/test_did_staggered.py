@@ -243,6 +243,18 @@ def test_effect_bias_is_the_shift_that_linear_trends_cause(launches, group):
         assert shift == pytest.approx(gained * bias_per_slope, rel=1e-8)
 
 
+def test_a_first_cohort_with_one_pre_period_is_flagged_as_untested():
+    panel = _noisy([1] * 5 + LAUNCHES[4:])
+    result = analyze_panel(panel, comparison_group=NOT_YET)
+    assert result["pre_trend"]["status"] == "passed"
+    assert [c["pre_trend_p_value"] is None for c in result["cohorts"]] == [True, False, False]
+    assert result["risk_flags"].count("pre_trend_untested") == 1
+    assert validate_panel(panel, comparison_group=NOT_YET)["risk_flags"] == result["risk_flags"]
+    assert "the first cohort has too few periods before launch" in render_did_report(result)
+    tested = analyze_panel(_noisy(LAUNCHES), comparison_group=NOT_YET)
+    assert "pre_trend_untested" not in tested["risk_flags"]
+
+
 @GROUPS
 def test_validate_agrees_with_the_analysis(group):
     panel = _noisy(LAUNCHES)

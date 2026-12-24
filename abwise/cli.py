@@ -1602,7 +1602,8 @@ Examples:
     help=(
         "Staggered rollouts only, and required for them: the units each launch cohort is assumed "
         "to have moved in parallel with. 'never-treated' uses units that never launch. "
-        "'not-yet-treated' uses those plus units that launch later, until they do."
+        "'not-yet-treated' uses those plus units that launch later, until they do. Both assume "
+        "that no unit reacts before its own launch."
     ),
 )
 @click.option(

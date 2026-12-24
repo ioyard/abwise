@@ -384,8 +384,8 @@ def _design(panel: Panel, comparison_group: str | None = None) -> str:
                 "can be badly biased. Pass --comparison-group to estimate each launch cohort and "
                 f"one combined effect. '{NEVER_TREATED}' assumes treated units would have moved "
                 f"like the units that never launch. '{NOT_YET_TREATED}' also assumes they would "
-                "have moved like units that launch later, and has more controls. See 'Staggered "
-                "rollouts' in docs/methods.md."
+                "have moved like units that launch later, and has more controls. Both assume that no "
+                "unit reacts before its own launch. See 'Staggered rollouts' in docs/methods.md."
             )
         extra = _unit_names(panel, switches > 1)
         glitch = (
@@ -970,6 +970,8 @@ class _Rollout:
     ) -> list[str]:
         smallest = int(self.cohorts.sizes.min())
         flags = _risk_flags(summary, pre_trend, df, zero_variance, smallest)
+        if self.cohorts.launches[0] < 2 and "pre_trend_untested" not in flags:
+            flags.append("pre_trend_untested")
         if treated_cells(self.cohorts, self.effects).sum() < summary["n_treated_observations"]:
             flags.append("treated_cells_not_estimated")
         return flags
