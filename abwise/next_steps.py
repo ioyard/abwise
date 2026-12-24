@@ -45,9 +45,11 @@ GATING_STEPS: dict[str, str] = {
         "or that is the outcome itself, and rerun."
     ),
     "blank_outcome_imbalance": (
-        "Find out why one arm has more blank outcomes, such as a logging gap, crashes or a late "
-        "join, then fix it and export again. Fill blanks with 0 only if a blank means zero. Do "
-        "not drop the blank rows to clear the flag."
+        "Find the column whose blank_outcome_check failed: in the full result, "
+        "input_interpretation holds the outcome's check, and its metric_columns[] each "
+        "guardrail's. Find out why its blanks differ across arms, such as a logging gap, crashes "
+        "or a late join, then fix that and export again. Fill blanks with 0 only if a blank means "
+        "zero. Do not drop the blank rows, or the guardrail, to clear the flag."
     ),
     "state_mismatch": (
         "Find out why the look needed --force. Then rerun the corrected cumulative totals with a "

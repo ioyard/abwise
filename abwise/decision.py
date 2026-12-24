@@ -1050,7 +1050,6 @@ def _assignment_imbalance(
             p_values.append(float(p))
     if blank_imbalances:
         flags.append("blank_outcome_imbalance")
-        audits.append("audit outcome logging and differential missingness across arms")
     if not flags:
         return None
     return Recommendation(

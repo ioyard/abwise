@@ -135,6 +135,21 @@ def test_a_forced_look_says_what_to_do_for_its_method(tmp_path, method, advice):
     assert out["recommendation"]["action"] == "investigate_data_quality"
 
 
+def test_the_blank_outcome_entry_leads_to_a_guardrail_column(tmp_path):
+    rows = _rows(lambda i, arm: (i, i % 3, "" if arm == "treatment" and i % 5 == 0 else i % 7))
+    metrics = tmp_path / "metrics.json"
+    guardrail = {"name": "load", "metric": "arpu", "column": "prior", "direction": "decrease"}
+    metrics.write_text(json.dumps({"guardrails": [guardrail]}), encoding="utf-8")
+    args = ("--columns", "variant=variant,outcome=outcome", "--metrics", metrics, "--no-config")
+    out = invoke_ok("analyze", _source(tmp_path, rows), "--method", "fixed", *args)
+
+    [step] = _steps(out, "blank_outcome_imbalance")
+    interpretation = out["analysis_settings"]["input_interpretation"]
+    assert "blank_outcome_check" not in interpretation
+    assert interpretation["metric_columns"][0]["blank_outcome_check"]["passed"] is False
+    assert "metric_columns[]" in step["do"]
+
+
 def test_the_srm_entry_covers_a_planned_ramp(tmp_path):
     [step] = _steps(
         invoke_ok("analyze", _source(tmp_path, CASES["srm_detected"][0]), "--no-config"),
