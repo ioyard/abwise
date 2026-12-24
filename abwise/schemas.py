@@ -5584,7 +5584,6 @@ def build_group_sequential_state_schema() -> dict[str, Any]:
                 ),
             },
             "created_at": sequential["created_at"],
-            # maxItems is group_sequential.MAX_LOOKS (not imported: it would load numpy).
             "looks": {
                 "type": "array",
                 "minItems": 1,
