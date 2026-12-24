@@ -9,6 +9,19 @@ Read this when whole regions, stores, or time slots were treated rather than ind
 - **Minimum units:** `did` requires at least 2 treated and 2 untreated units. A single treated region or cohort needs synthetic control or a placebo test, which `abwise` does not implement.
 - **One planned read only:** `did` has no sequential method or `--state`. Agree on the end date before launch and read the p-value and interval once there; treat interim runs as descriptive only.
 
+## Relative effect with an interval on skewed panels
+
+When pre-launch region sizes differ widely, consider a log outcome. Choose raw or log before reading any effect, and report only that one. For logs, add a column with the natural log of each region-period total and pass it as `outcome`:
+
+`abwise did panel_log.csv --columns unit=region,period=week,outcome=log_revenue,treated=live`
+
+Convert `effect.estimate`, `effect.ci_low` and `effect.ci_high` with `exp(x) - 1` and report those as the relative effect and its interval.
+
+- Parallel trends now means equal percentage growth without treatment, not equal absolute growth.
+- Ignore the printed `relative_lift`. It divides the estimate by a mean log value, so it is meaningless here.
+- The result is a geometric average of each region's percentage change, with every region counted equally whatever its size. It is not the percentage change in total revenue.
+- If any outcome is zero, use the unlogged per-capita rate as `outcome` instead. Do not use `log(1 + y)`, because its effect depends on the unit of `y`.
+
 ## Diagnostics to report
 
 - **`pre_trend_violation`:** halt effect interpretation.
