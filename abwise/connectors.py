@@ -2237,6 +2237,16 @@ def _check_positional_arpu_headers(
         )
 
 
+_CONTROL_HINT = (
+    " The control is the arm named 'control', else the first arm. To choose another, map "
+    "is_control= to its own true/false column."
+)
+
+
+class RepeatedVariantRows(ValueError):
+    """Raised when aggregated roles are mapped onto a table that repeats a variant."""
+
+
 def parse_column_mapping(
     value: Any, *, source: str = "--columns", valid_roles: Sequence[str] | None = None
 ) -> dict[str, str]:
@@ -2282,9 +2292,11 @@ def parse_column_mapping(
         if role in mapping:
             raise UsageOptionError(f"Role {role!r} is mapped more than once in {source}.")
         if header in role_of:
+            clash = {role_of[header], role}
             raise UsageOptionError(
                 f"Header {header!r} is mapped to more than one role in {source} "
                 f"({role_of[header]}, {role})."
+                + (_CONTROL_HINT if clash == {"variant", "is_control"} else "")
             )
         mapping[role] = header
         role_of[header] = role
@@ -2541,7 +2553,7 @@ def _build_payload_from_mapped(
         )
         if repeated_pairs:
             pair_desc = ", ".join(f"({s}, {v})" for s, v in repeated_pairs)
-            raise ValueError(
+            raise RepeatedVariantRows(
                 f"Stratum/variant pair(s) {pair_desc} appear in more than one row, but --columns "
                 "maps aggregated roles (one row per stratum and variant). For row-level data map "
                 "variant= and outcome= instead. " + _repeated_rows_help(stratified=True)
@@ -2549,7 +2561,7 @@ def _build_payload_from_mapped(
     else:
         repeated = _repeated_names(table)
         if repeated:
-            raise ValueError(
+            raise RepeatedVariantRows(
                 f"Variant name(s) {', '.join(repeated)} appear in more than one row, but --columns "
                 "maps aggregated roles (one row per variant). For row-level data map variant= and "
                 "outcome= instead. " + _repeated_rows_help(stratified=False)
@@ -2643,6 +2655,67 @@ def _columns_value(mapping: dict[str, str]) -> str:
 def _suggested_columns(headers: Sequence[str]) -> str | None:
     mapping = _suggested_mapping(headers)
     return None if mapping is None else _columns_value(mapping)
+
+
+def read_headers(path: str, text: str | None = None, sheet: str | None = None) -> list[str]:
+    """The stripped header row of CSV ``text``, else of the workbook at ``path``."""
+    if text is None:
+        rows = _read_sheet_rows(path, sheet)[1]
+        header: Sequence[Any] = rows[0] if rows else ()
+    else:
+        header = _first_record(text.lstrip("\ufeff"), ",")
+    return ["" if name is None else str(name).strip() for name in header]
+
+
+def _outcome_for_metric(
+    failed: dict[str, str], headers: Sequence[str], metric: str | None
+) -> str | None:
+    """The outcome column the caller meant, or None when the metric does not settle it."""
+    metric = metric or ("arpu" if "revenue_sum" in failed else "conversion_rate")
+    role = "conversions" if metric == "conversion_rate" else "revenue_sum"
+    mapped = failed.get("outcome", failed.get(role))
+    if mapped in headers:
+        return mapped
+    if {"conversions", "revenue_sum"} & set(failed) - {role}:
+        return None
+    candidates = [header for header in headers if _suggested_role(header) == "outcome"]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> str:
+    """The row-level mapping to use instead of the failed ``defaults['columns']``, if one is clear.
+
+    It keeps the caller's own choice of columns, so pasting it never drops a stratum or swaps the
+    metric.
+    """
+    suggested = _suggested_mapping(headers)
+    if suggested is None or not {"unit", "outcome"} <= set(suggested):
+        return ""
+    raw = defaults["columns"]
+    if isinstance(raw, str):
+        raw = dict(part.partition("=")[::2] for part in raw.split(","))
+    if not isinstance(raw, dict):
+        return ""
+    failed = {str(role).strip(): str(header).strip() for role, header in raw.items()}
+    chosen = {role: failed[role] for role in ("variant", "unit") if role in failed}
+    mapping = suggested | {role: header for role, header in chosen.items() if header in headers}
+    outcome = _outcome_for_metric(failed, headers, defaults.get("primary_metric"))
+    if outcome is None:
+        return ""
+    mapping["outcome"] = outcome
+    for role in ("stratum", "covariate", "is_control"):
+        if role in failed and (role, failed[role]) != ("is_control", mapping["variant"]):
+            mapping[role] = failed[role]
+    try:
+        resolved = resolve_column_mapping({**defaults, "columns": mapping})
+    except UsageOptionError:
+        return ""
+    if mapping == failed or resolved is None or not set(resolved.roles.values()) <= set(headers):
+        return ""
+    return (
+        " The headers look like a row-level export, so map them as:\n"
+        f"  --columns {_columns_value(mapping)}"
+    )
 
 
 def _reject_row_export_read_as_aggregated(headers: Sequence[str]) -> None:

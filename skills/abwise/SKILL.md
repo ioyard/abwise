@@ -35,12 +35,16 @@ For sizing (`abwise duration`) or power and MDE (`abwise power`), match `--metho
 
 ### 3. Prepare inputs honestly
 
-- For wide CSV or XLSX exports, map columns explicitly with `--columns role=header,...` so column order and extra columns do not matter:
+- For CSV or XLSX exports, map columns explicitly with `--columns role=header,...` so column order and extra columns do not matter. With one row per user, map `outcome=`, plus `unit=` to check for duplicate and cross-arm units:
+  ```bash
+  abwise analyze rows.csv --method sequential \
+    --columns variant=variant,outcome=purchased,unit=user_id
+  ```
+  With one row per variant, map the totals:
   ```bash
   abwise analyze export.csv --method sequential \
     --columns variant=variant_name,visitors=exposed_users,conversions=converters,is_control=is_control
   ```
-- Add `unit=<user id column>` on row-level exports so `abwise` checks for duplicate and cross-arm units.
 - Never fabricate missing sufficient statistics (`revenue_sum_squares`, ratio sums, or aggregated CUPED moments). Ask for row-level data or a warehouse re-query instead.
 - Never sum per-day rows into one row per variant. Returning users would be counted twice. Query cumulative distinct users per variant instead.
 - Never pass session, visit, or impression counts as `conversion_rate` `visitors` when users were randomized. Correlated sessions inflate false positives well above `alpha`. Aggregate to one row per user and analyze as `ratio`.

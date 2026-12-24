@@ -741,12 +741,16 @@ def _load_analysis_payload(
 ) -> tuple[dict[str, Any], TableSource | None]:
     from .connectors import (
         ColumnMapping,
+        RepeatedVariantRows,
         UsageOptionError,
         build_payload_from_rows,
         read_csv_text,
+        read_headers,
         read_table,
         resolve_column_mapping,
+        row_level_mapping_hint,
     )
+    from .table import HeadersNotFound
 
     bootstrap = (
         defaults.get("bootstrap_samples") is not None
@@ -885,6 +889,18 @@ def _load_analysis_payload(
             return resolve_column_mapping(config, source="[tool.abwise] columns")
         return resolve_column_mapping(merged_defaults)
 
+    def mapping_hint() -> str:
+        text = raw
+        try:
+            if text is None and (input_format == "csv" or suffix == ".csv"):
+                text = _read_text_file(input_path)
+            headers = read_headers(input_path, text, sheet)
+        except (OSError, ValueError):
+            return ""
+        columns = defaults.get("columns")
+        columns = config_columns if columns is None else columns
+        return row_level_mapping_hint(headers, {**merged_defaults, "columns": columns})
+
     def tabular(
         rows: Rows, mapping: ColumnMapping | None, default_name: str
     ) -> tuple[dict[str, Any], TableSource]:
@@ -917,19 +933,29 @@ def _load_analysis_payload(
                 "--cuped-folds requires --covariate-column (or covariate= in --columns)."
             )
 
-    mapping = column_mapping()
+    try:
+        mapping = column_mapping()
+    except UsageOptionError as exc:
+        raise UsageOptionError(f"{exc}{mapping_hint()}") from exc
     _validate_tabular_cuped_folds(mapping)
     check_variants = mapping is not None or merged_defaults.get("stratum_column") is None
-    if raw is not None:
-        rows = read_csv_text(raw, mapping, variants=check_variants)
-        return tabular(rows, mapping, "stdin")
-    if input_format == "csv":
-        rows = read_csv_text(_read_text_file(input_path), mapping, variants=check_variants)
-    elif suffix in {".csv", ".xlsx", ".xlsm"}:
-        rows = read_table(input_path, sheet=sheet, mapping=mapping, variants=check_variants)
-    else:
-        raise click.ClickException("Unsupported analysis input. Use .json, .csv, .xlsx, or .xlsm.")
-    return tabular(rows, mapping, Path(input_path).stem)
+    default_name = "stdin" if raw is not None else Path(input_path).stem
+    try:
+        if raw is not None:
+            rows = read_csv_text(raw, mapping, variants=check_variants)
+        elif input_format == "csv":
+            rows = read_csv_text(_read_text_file(input_path), mapping, variants=check_variants)
+        elif suffix in {".csv", ".xlsx", ".xlsm"}:
+            rows = read_table(input_path, sheet=sheet, mapping=mapping, variants=check_variants)
+        else:
+            raise click.ClickException(
+                "Unsupported analysis input. Use .json, .csv, .xlsx, or .xlsm."
+            )
+        return tabular(rows, mapping, default_name)
+    except HeadersNotFound as exc:
+        raise UsageOptionError(f"{exc}{mapping_hint()}") from exc
+    except RepeatedVariantRows as exc:
+        raise ValueError(f"{exc}{mapping_hint()}") from exc
 
 
 def _load_duration_request(
