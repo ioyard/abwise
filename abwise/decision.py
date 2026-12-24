@@ -1990,7 +1990,7 @@ def _recommend(
 
     def crossing_evidence(c: ComparisonResult) -> str:
         if gs is not None:
-            look, z, bound = crossings[c.treatment]
+            look, z, bound, *_ = crossings[c.treatment]
             now = f"; z={c.test_statistic:+.2f} at this look" if look < gs["look_number"] else ""
             return (
                 f"z={z:+.2f} past the boundary {math.copysign(bound, z):+.2f} at look {look}{now}"
@@ -2133,10 +2133,23 @@ def _recommend(
             else f"Significant {harm} detected for {subject} "
             f"(worst: {worst.treatment}, {crossing_evidence(worst)})."
         )
+        overridden = "".join(
+            f" {name} crossed as an improvement at look {x.overridden_look}, but its later loss "
+            "overrides that."
+            for name, x in crossings.items()
+            if x.overridden_look is not None
+        )
+        family = 1 if effective_correction(inp) == "none" else inp.n_comparisons
+        loss_p = max(
+            crossings[c.treatment].repeated_p_value * family
+            if c.treatment in crossings
+            else c.p_value or 0.0
+            for c in losers
+        )
         return Recommendation(
             action="do_not_ship" if fixed else "stop_and_rollback",
-            rationale=evidence + excluded_note,
-            evidence=DecisionEvidence(p_kind, float(max(c.p_value or 0.0 for c in losers))),
+            rationale=evidence + overridden + excluded_note,
+            evidence=DecisionEvidence(p_kind, float(loss_p)),
             next_best_action=(
                 "Keep the control and investigate adverse drivers before re-testing."
                 if fixed
@@ -2259,7 +2272,8 @@ def _recommend(
             f"{', '.join(reversed_)} crossed a boundary as an improvement at an earlier look, but "
             "this look's estimate is no better than the control, so it cannot ship."
             if reversed_
-            else "No treatment crossed a group-sequential boundary as an improvement "
+            else f"No {'remaining ' if losers else ''}treatment crossed a group-sequential boundary "
+            "as an improvement "
             f"(min adjusted p={best_p:.6g} > alpha={inp.alpha:g})."
         )
         uncrossed = [c.treatment for c in not_losing if c.treatment not in crossings]

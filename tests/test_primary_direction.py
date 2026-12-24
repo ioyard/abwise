@@ -356,7 +356,8 @@ def test_a_state_file_keeps_its_direction_and_an_old_one_means_increase(
     turned = ("analyze", first, *args, "--primary-direction", "decrease")
     route = {
         "sequential": "this file's sequential_tau as --sequential-tau",
-        "group-sequential": "Only the wording of the report depends on it",
+        "group-sequential": "replay every look in order into a new state file with "
+        "--primary-direction decrease",
         "bayesian": "start a new state file",
     }[method]
     listed = "primary_direction: 'increase' in the state file, 'decrease' now"

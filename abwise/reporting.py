@@ -904,7 +904,11 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
     gs = result.analysis_settings.group_sequential
     if gs is not None:
         p_label = "adjusted repeated p" if adjusted else "repeated p"
-        p_expr = _fmt_exec_p_expr(p_label, focal.p_value)
+        crossing = _deciding_crossing(result, focal)
+        p_value = focal.p_value
+        if crossing is not None:
+            p_value = crossing.repeated_p_value * (n_comp if adjusted else 1)
+        p_expr = _fmt_exec_p_expr(p_label, p_value)
         critical = gs["critical_values"][focal.treatment]
         spent_look = look_that_spent_alpha(gs, focal.treatment)
         z_expr = f"|z| = {abs(focal.test_statistic or 0.0):.2f}"
@@ -914,7 +918,6 @@ def _exec_evidence_bullet(result: AnalysisResult, focal: ComparisonResult | None
             boundary = f"{z_expr} at look {gs['look_number']}, with no alpha left"
         else:
             boundary = f"no alpha to spend at look {gs['look_number']}"
-        crossing = _deciding_crossing(result, focal)
         rec = result.recommendation
         goes_on = rec is not None and rec.action == "continue_collecting_data"
         can_stop = "" if goes_on else "; the test can stop"
