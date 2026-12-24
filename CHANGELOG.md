@@ -10,13 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 This release covers three things:
 
-- **Tests that ramp their traffic:** a test whose split changed can be analyzed over all its phases with a split per stratum, and `--planned-split` keeps alpha for the final look of a `group-sequential` test whose split will change.
-- **More decisions from one command:** `group-sequential` returns a recommendation at each look, `--metrics` reads guardrails and secondary metrics from extra columns, and `did --comparison-group` estimates staggered rollouts.
-- **Output that says what is missing:** `--control` names the control arm, `next_steps` says what to do about each flag that blocks a recommendation, and `unmapped_columns` and `not_checked` list what was not read or checked.
+- **Output that says what is missing:** `unmapped_columns` and `not_checked` list what was not read or checked, and `next_steps` says what to do about each flag that blocks a recommendation.
+- **Staggered rollouts and a named control:** `did --comparison-group` estimates rollouts that launch at different times, and `analyze --control` names the control arm.
+- **More of a test in one run:** a test that changed its traffic split can be analyzed with a split per stratum, `--planned-split` keeps alpha for the final look of a `group-sequential` test whose split will change, `group-sequential` returns a recommendation at each look, and `--metrics` reads guardrails and secondary metrics from extra columns.
 
 Before you upgrade:
 
-- **Name the control if you use `--recommend`:** CSV, XLSX or stdin input with no `is_control` and no arm named `control`, such as arms `blue` and `green`, now gets `investigate_data_quality` in place of any recommendation, including `continue_collecting_data` and `do_not_ship`. Pass `--control blue`, or set `control` in `[tool.abwise]`. Estimates do not change.
+- **Name the control if you use `--recommend`:** CSV, XLSX or stdin input with no `is_control` and no arm named `control`, such as arms `blue` and `green`, now gets `investigate_data_quality` in place of any recommendation, including `continue_collecting_data` and `do_not_ship`. To fix it, pass `--control blue`, or set `control` in `[tool.abwise]`. Estimates do not change. `control_inferred` existed in 1.5 but did not block a recommendation; [docs/stability.md](docs/stability.md) now says that a minor release can make an existing flag do so when the changelog says so.
 - **`group-sequential` can now recommend:** with recommendations turned on in `[tool.abwise.decision_policy]` or the JSON `decision_policy`, a run that exited `1` now exits `0` with a recommendation, for the primary metric only. `--recommend` exited `2` and now works. Pass `--no-recommend` to run without one.
 - **Newly rejected inputs (exit `1`):**
   - `--state` files for `sequential` and `group-sequential` that contradict themselves, for example `"forced": true` with no `mismatches` after a hand edit. Restore the file from a backup. Files that abwise wrote and nobody edited continue as before.
