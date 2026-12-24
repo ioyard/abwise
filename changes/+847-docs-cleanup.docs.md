@@ -1,1 +1,0 @@
-Moved the input, SQL, and duration guides to [ioyard/docs](https://github.com/ioyard/docs), trimmed `docs/methods.md` and `skills/abwise/` (dropping `flag-combinations.md` and `inputs.md`), updated the repeated-rows error URL to `ioyard/docs`, and added `--metric` help text to `abwise power --help`.
