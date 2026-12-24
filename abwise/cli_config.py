@@ -1049,7 +1049,7 @@ def _load_analysis_payload(
                 "--expected-split cannot be combined with expected_share= in --columns, which "
                 "gives each stratum its own split. Pass only one of them."
             )
-        merged_defaults = {**merged_defaults, "expected_split": None}
+        merged_defaults["expected_split"] = primary_defaults["expected_split"] = None
     _validate_tabular_cuped_folds(mapping)
     if metrics_path is not None and (mapping is None or mapping.shape != "row_level"):
         raise UsageOptionError(

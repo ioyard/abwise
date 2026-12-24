@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import invoke_fails, run_cli
+from conftest import invoke_fails, invoke_ok, run_cli
 from scipy.signal import fftconvolve
 from scipy.stats import binom, chi2, chisquare, norm
 from test_schema import validate_json_schema
@@ -256,6 +256,28 @@ def test_a_phase_that_misses_its_own_split_still_blocks() -> None:
     assert "stratum_srm_detected" in result.risk_flags
     assert result.recommendation is not None
     assert result.recommendation.action == "investigate_data_quality"
+
+
+def test_next_steps_do_not_blame_a_split_change_that_was_declared() -> None:
+    phases = copy.deepcopy(RAMP)
+    phases["p2"][1]["treatment"] = (47000, 2491)
+    declared = _payload(phases)
+    undeclared = copy.deepcopy(declared)
+    for stratum in undeclared["strata"]:
+        del stratum["expected_split"]
+    flags = ["srm_detected", "stratum_srm_detected"]
+    steps = [
+        {
+            s["for"]: s["do"]
+            for s in invoke_ok("analyze", "-", "--no-config", stdin=text)["next_steps"]
+        }
+        for text in (json.dumps(declared), json.dumps(undeclared))
+    ]
+    assert [list(s) for s in steps] == [flags, flags]
+    for flag in flags:
+        assert "declared split" in steps[0][flag]
+        assert "first exposed after" not in steps[0][flag]
+        assert "strata[].expected_split" in steps[1][flag]
 
 
 def test_equal_splits_match_one_top_level_split() -> None:
