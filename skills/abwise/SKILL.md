@@ -15,6 +15,7 @@ Verify randomization health before reading any lift estimate.
 - Pre-flight dry run: run `abwise analyze <file> --method <method> --validate-only` to check `risk_flags` without running inference or mutating `--state`.
 - Pre-period A/A check: run `abwise analyze <pre-period file> --method <method> --aa` only on pre-launch or true A/A data. Never run `--aa` on experiment results, where a real lift fails it.
 - Full analysis: inspect `srm.passed` and top-level `risk_flags` first.
+- `risk_flags: []` covers only the mapped columns. Before recommending ship, read `unmapped_columns` and `not_checked`, and compare outcome rates by day and by segment.
 - **Hard gate:** if `srm.passed` is `false`, or `risk_flags` contains any gating flag (`srm_detected`, `stratum_srm_detected`, `covariate_imbalance`, `covariate_leakage_suspected`, `duplicate_units`, `cross_arm_units`, `blank_outcome_imbalance`, `state_mismatch`), stop lift interpretation and investigate data quality first.
 - On a failed SRM check, size and localise the shortfall before reporting ([`references/srm-and-data-quality.md`](references/srm-and-data-quality.md)). Never reweight counts to make SRM pass.
 

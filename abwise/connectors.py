@@ -60,6 +60,7 @@ from .table import (
     strip_name_keys,
     to_bool,
     to_finite_float,
+    unread_headers,
     variant_name,
 )
 
@@ -206,7 +207,9 @@ def read_table(
             for key, i in index.items()
         }
         return drop_blank_rows(
-            Table(columns, len(body), roles), variants=variants, hint=_MERGED_NAME_HINT
+            Table(columns, len(body), roles, unread=unread_headers(headers, roles)),
+            variants=variants,
+            hint=_MERGED_NAME_HINT,
         )
 
     raise ValueError("Unsupported file type. Use .csv or .xlsx/.xlsm")
@@ -470,7 +473,13 @@ def _read_csv_lines(
     columns: dict[str, Column] = {
         key: Factor.from_values([record[j] for record in records], typed=False) for j, key in picks
     }
-    table = Table(columns, len(records), roles, record_row_numbers(len(records), skipped))
+    table = Table(
+        columns,
+        len(records),
+        roles,
+        record_row_numbers(len(records), skipped),
+        unread_headers(header, roles),
+    )
     return drop_blank_rows(table, variants=variants or roles is not None, skipped=skipped)
 
 

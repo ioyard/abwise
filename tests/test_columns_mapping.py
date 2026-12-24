@@ -1,7 +1,8 @@
 """`abwise analyze --columns`: named column mapping for wide CSV/XLSX exports (issue #37).
 
 A mapped table is narrowed to its mapped columns, in positional order, and handed to the
-positional pipeline, so its output must match the same data pre-narrowed byte for byte.
+positional pipeline, so its output must match the same data pre-narrowed byte for byte,
+apart from the fields that name the unread columns.
 """
 
 from __future__ import annotations
@@ -96,11 +97,16 @@ def run(*args: object, input: str | None = None) -> Result:
     return run_cli(*argv, stdin=input)
 
 
+UNREAD_FIELDS = ("unmapped_columns", "unmapped_column_count")
+
+
 def ok(*args: object, input: str | None = None) -> str:
     result = run(*args, input=input)
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
     data["analysis_settings"].pop("run_at", None)
+    for key in UNREAD_FIELDS:
+        data.pop(key)
     return json.dumps(data, indent=2) + "\n"
 
 
@@ -347,6 +353,8 @@ def test_config_columns_mapping_applies(tmp_path):
     want["analysis_settings"].pop("config_source")
     data["analysis_settings"].pop("run_at", None)
     want["analysis_settings"].pop("run_at", None)
+    for key in UNREAD_FIELDS:
+        del data[key], want[key]
     assert data == want
 
 

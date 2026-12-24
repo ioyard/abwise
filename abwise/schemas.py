@@ -9,7 +9,7 @@ from .did_schema import (
     build_did_validate_output_schema,
     risk_flags_schema,
 )
-from .models import SCHEMA_VERSION
+from .models import MAX_UNMAPPED_COLUMNS, SCHEMA_VERSION
 from .state import STATE_SCHEMA_VERSION
 
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
@@ -153,6 +153,40 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
     ),
 }
 _RISK_FLAGS = {"type": "array", "items": {"type": "string", "enum": list(ANALYZE_RISK_FLAGS)}}
+
+_NOT_CHECKED_FLAGS = (
+    "duplicate_units",
+    "cross_arm_units",
+    "stratum_srm_detected",
+    "covariate_imbalance",
+    "blank_outcome_imbalance",
+)
+_COVERAGE_PROPERTIES: dict[str, Any] = {
+    "not_checked": {
+        "type": "array",
+        "items": {"type": "string", "enum": list(_NOT_CHECKED_FLAGS)},
+        "description": (
+            "Gating risk_flags that could not be raised because the input lacks what they read: "
+            "unit ids, strata, a covariate or row-level outcomes. Their absence from risk_flags "
+            "is not a pass. Changes no verdict."
+        ),
+    },
+    "unmapped_columns": {
+        "type": ["array", "null"],
+        "items": {"type": "string", "minLength": 1},
+        "maxItems": MAX_UNMAPPED_COLUMNS,
+        "description": (
+            f"Headers in the file that were not read, in file order: the first "
+            f"{MAX_UNMAPPED_COLUMNS}. Nothing in this result covers them. Empty when every column "
+            "was read; null for JSON input, which has no columns. Changes no verdict."
+        ),
+    },
+    "unmapped_column_count": {
+        "type": ["integer", "null"],
+        "minimum": 0,
+        "description": "How many headers were not read, listed or not; null for JSON input.",
+    },
+}
 
 COMPARISON_TESTS: tuple[str, ...] = (
     "pooled_z",
@@ -4466,6 +4500,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "change a recommendation only where their description says so."
                 ),
             },
+            **deepcopy(_COVERAGE_PROPERTIES),
             "recommendation": _nullable(
                 {
                     "$ref": "#/$defs/Recommendation",
@@ -4512,6 +4547,7 @@ def build_analyze_output_schema() -> dict[str, Any]:
             "guardrails",
             "srm",
             "risk_flags",
+            *_COVERAGE_PROPERTIES,
             "recommendation",
             "bayesian_arms",
             "secondary_metrics",
@@ -4611,6 +4647,7 @@ def build_validate_output_schema() -> dict[str, Any]:
                     "analyze-output' says what each means."
                 ),
             },
+            **deepcopy(_COVERAGE_PROPERTIES),
         },
         "required": [
             "schema_version",
@@ -4630,6 +4667,7 @@ def build_validate_output_schema() -> dict[str, Any]:
             "cuped",
             "arpu_tail_diagnostics",
             "risk_flags",
+            *_COVERAGE_PROPERTIES,
         ],
         "additionalProperties": False,
     }

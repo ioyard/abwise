@@ -439,6 +439,7 @@ class StratifiedResult:
 
 
 SCHEMA_VERSION = "1"
+MAX_UNMAPPED_COLUMNS = 20
 
 
 @dataclass
@@ -455,6 +456,9 @@ class AnalysisResult:
     bayesian_arms: list[BayesianArmSummary] | None = None
     secondary_metrics: list[SecondaryMetricResult] = field(default_factory=list)
     risk_flags: list[str] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
+    unmapped_columns: list[str] | None = None
+    unmapped_column_count: int | None = None
     aa_check: dict[str, Any] | None = None
     stratified: StratifiedResult | None = None
     stopped_arms: list[dict[str, Any]] | None = None
