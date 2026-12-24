@@ -645,18 +645,17 @@ class GroupSequentialHistory(LookHistory):
                     f"Drop {flag}, or start a new state file for a new test."
                 )
         recorded_split = history.planned_split
-        if planned_split is not None and (
-            recorded_split is None or _shares(planned_split) != _shares(recorded_split)
-        ):
-            recorded = (
-                "first look's own split, which is the plan"
-                if recorded_split is None
-                else f"{format_split(recorded_split)} recorded"
-            )
+        if planned_split is not None:
+            if recorded_split is None:
+                problem = f"cannot be added: the test in {path} started without --planned-split"
+            elif _shares(planned_split) != _shares(recorded_split):
+                problem = f"does not match the {format_split(recorded_split)} recorded in {path}"
+            else:
+                return history
             raise StateError(
-                f"--planned-split {format_split(planned_split)} does not match the {recorded} in "
-                f"{path}: the plan of a group-sequential test is fixed when it starts. Drop "
-                "--planned-split, or start a new state file for a new test."
+                f"--planned-split {format_split(planned_split)} {problem}, and the plan of a "
+                "group-sequential test is fixed when it starts. Drop --planned-split, or start a "
+                "new state file for a new test."
             )
         return history
 

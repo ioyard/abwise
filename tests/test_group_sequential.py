@@ -502,7 +502,9 @@ def test_the_planned_split_is_fixed_at_the_first_look(tmp_path: Path) -> None:
     unplanned.mkdir()
     run_look_ok(unplanned, first, *maximum)
     invoke_fails(
-        run_look(unplanned, second, "--planned-split", "control=0.9,t=0.1"), 1, "first look's own"
+        run_look(unplanned, second, "--planned-split", "control=0.9,t=0.1"),
+        1,
+        "started without --planned-split",
     )
     invoke_fails(
         run_cli("analyze", first, "--method", "fixed", "--planned-split", "control=1,t=1"),
