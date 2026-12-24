@@ -55,6 +55,11 @@ ANALYZE_RISK_FLAGS: dict[str, str] = {
         "longer holds, at that look or any later one. Bayesian: only that look, and a replay "
         "of it, is flagged."
     ),
+    "expected_split_changed": (
+        "With --state: an earlier look expected another split between these arms, so the pooled "
+        "lift mixes the treatment effect with drift between phases, even when SRM passes. "
+        "planned_split does not raise it."
+    ),
     "guardrail_failure": (
         "A guardrail failed and nothing can ship: a threshold guardrail, every treatment's "
         "guardrail, or one treatment's while the rest are ruled out too or a data-quality "
@@ -199,6 +204,7 @@ _NOT_CHECKED_FLAGS = (
     "stratum_srm_detected",
     "covariate_imbalance",
     "blank_outcome_imbalance",
+    "expected_split_changed",
 )
 _COVERAGE_PROPERTIES: dict[str, Any] = {
     "not_checked": {
@@ -206,8 +212,9 @@ _COVERAGE_PROPERTIES: dict[str, Any] = {
         "items": {"type": "string", "enum": list(_NOT_CHECKED_FLAGS)},
         "description": (
             "Gating risk_flags that could not be raised because the input lacks what they read: "
-            "unit ids, strata, a covariate or row-level outcomes. Their absence from risk_flags "
-            "is not a pass. Changes no verdict."
+            "unit ids, strata, a covariate, row-level outcomes or, in a --state file from an older "
+            "release, an earlier look's expected split. Their absence from risk_flags is not a "
+            "pass. Changes no verdict."
         ),
     },
     "unmapped_columns": {
@@ -417,6 +424,15 @@ _LOOK_IDENTITY: dict[str, Any] = {
         "description": (
             "The abwise release that computed the look. Looks from different releases continue "
             "one experiment. Absent in looks written before abwise recorded it."
+        ),
+    },
+    "expected_split": {
+        "type": "object",
+        "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
+        "description": (
+            "The share of traffic the look's SRM check expected in each arm. A later look that "
+            "expects another split is flagged 'expected_split_changed'. Absent in looks written "
+            "before abwise recorded it."
         ),
     },
 }
@@ -4656,7 +4672,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     f"when recommendation is null). {', '.join(map(repr, GATING_STEPS))} each mean "
                     "the assignment, data or validity is broken: do not act on the lifts. They "
                     "make an opted-in recommendation 'investigate_data_quality' and, except "
-                    "'state_mismatch' (--state cannot combine with --aa) and 'control_inferred' (a "
+                    "'state_mismatch' and 'expected_split_changed' (--state cannot combine with "
+                    "--aa) and 'control_inferred' (a "
                     "null holds whichever arm is the control), fail --aa. The other flags "
                     "change a recommendation only where their description says so."
                 ),

@@ -27,6 +27,10 @@ STATE_SCHEMA_VERSION = "1"
 PRIMARY_DIRECTION = "primary_direction"
 UNRECORDED_DIRECTION = "increase"
 STOPPED_ARMS = "stopped_arms"
+EXPECTED_SPLIT = "expected_split"
+# Accepts thirds written as 0.333,0.333,0.334. Two arms can move apart by 1% at most, which can
+# move a pooled lift by about 1% of the drift between phases.
+SPLIT_REL_TOL = 0.005
 
 # bh and ebh control the FDR of one look's rejections only, so a crossing may not stay crossed.
 STICKY_CORRECTIONS = frozenset({"none", "bonferroni", "holm"})
@@ -89,6 +93,7 @@ _LOOK_OPTIONAL = (
     "look_id",
     "input_hash",
     "abwise_version",
+    EXPECTED_SPLIT,
 )
 _INPUT_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 _GUARDRAILS = "guardrails"
@@ -243,6 +248,26 @@ def treatments_mismatch(recorded: Iterable[str], inp: AnalysisInput) -> str | No
     if now == before:
         return None
     return f"treatments: {sorted(before)} in the state file, {sorted(now)} now"
+
+
+def expected_shares(inp: AnalysisInput) -> dict[str, float]:
+    """The share of traffic this look's SRM check expects in each arm."""
+    from .parsing import resolve_expected_proportions
+
+    shares = resolve_expected_proportions(inp.variants, inp.expected_split)
+    return {v.name: float(share) for v, share in zip(inp.variants, shares, strict=True)}
+
+
+def _same_split(before: dict[str, float], now: dict[str, float]) -> bool | None:
+    """Whether the arms in both have the same relative shares; None with fewer than two."""
+    arms = before.keys() & now.keys()
+    if len(arms) < 2:
+        return None
+    old_total, new_total = (math.fsum(split[arm] for arm in arms) for split in (before, now))
+    return all(
+        math.isclose(before[arm] / old_total, now[arm] / new_total, rel_tol=SPLIT_REL_TOL)
+        for arm in arms
+    )
 
 
 def direction_mismatch(data: dict[str, Any], inp: AnalysisInput) -> str | None:
@@ -420,6 +445,18 @@ class LookHistory:
     def compromised(self) -> bool:
         """Whether this look or an earlier one was forced past a mismatch."""
         return self.forced or any(look["forced"] for look in self.looks)
+
+    def split_changed(self, inp: AnalysisInput) -> bool | None:
+        """Whether an earlier look expected another split between this look's arms.
+
+        None when no recorded split differs, but an earlier look has none recorded.
+        """
+        now, replayed = expected_shares(inp), self._recorded_look(inp)
+        earlier = self.looks if replayed is None else self.looks[: replayed["look_number"] - 1]
+        same = [_same_split(look.get(EXPECTED_SPLIT, {}), now) for look in earlier]
+        if False in same:
+            return True
+        return None if None in same else False
 
     def winsorize_cap(self, quantile: float) -> tuple[float | None, int | None]:
         """The recorded cap that ``--winsorize quantile`` reuses and the look that set it, or Nones."""
@@ -1023,6 +1060,7 @@ class LookHistory:
                 "look_id": result.analysis_settings.look_id,
                 "input_hash": result.analysis_settings.input_hash,
                 "abwise_version": result.analysis_settings.abwise_version,
+                EXPECTED_SPLIT: expected_shares(inp),
                 "arms": {v.name: {f: _count(v, f) for f in fields} for v in inp.variants},
                 "comparisons": {
                     c.treatment: {
@@ -1595,6 +1633,9 @@ def _identity_problem(look: dict[str, Any]) -> str | None:
         not isinstance(look["abwise_version"], str) or not look["abwise_version"]
     ):
         return ".abwise_version must be a non-empty string."
+    split = look.get(EXPECTED_SPLIT, {})
+    if not isinstance(split, dict) or not all(_is_number(w) and w > 0 for w in split.values()):
+        return f".{EXPECTED_SPLIT} must map variant names to positive numbers."
     return None
 
 

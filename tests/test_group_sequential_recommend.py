@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import invoke_fails, invoke_ok, run_cli
-from test_group_sequential import DAYS, RAMP, run_look, run_look_ok, write_arms
+from test_group_sequential import DAYS, RAMP, forget_splits, run_look, run_look_ok, write_arms
 from test_schema import validate_json_schema
 
 from abwise import group_sequential
@@ -32,6 +32,7 @@ def recommend(
         data = write_arms(tmp_path / f"{number}.json", arms, **{**split, **(fields or {})})
         plan = ("--max-n-total", str(max_n_total)) if number == 1 else ()
         out.append(run_look_ok(tmp_path, data, *plan, "--recommend", *flags))
+        forget_splits(tmp_path)
         assert validate_json_schema(out[-1], get_schema("analyze-output")) == []
     return out
 
@@ -445,6 +446,7 @@ def test_the_report_reads_a_held_crossing_after_alpha_is_spent(
         data = write_arms(tmp_path / f"{number}.json", arms, expected_split=split)
         args = ("--max-n-total", "100000", "--rope", "0.02", "--recommend", "--text")
         report = run_look(tmp_path, data, *args).output
+        forget_splits(tmp_path)
     why = (
         "no interval is left to compare with the ROPE"
         if srm_failed

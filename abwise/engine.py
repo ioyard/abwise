@@ -361,13 +361,18 @@ def _collect_data_risk_flags(
         flags.append("first_look_near_maximum")
     if history is not None and history.compromised:
         flags.append("state_mismatch")
+    if history is not None and history.split_changed(inp):
+        flags.append("expected_split_changed")
     if inp.strata:
         flags += [f for f in stratum_data_risk_flags(inp) if f not in flags]
     return flags
 
 
 def _checks_without_input(
-    inp: AnalysisInput, interpretation: dict[str, Any], cuped_diag: dict[str, Any] | None
+    inp: AnalysisInput,
+    interpretation: dict[str, Any],
+    cuped_diag: dict[str, Any] | None,
+    history: LookHistory | None,
 ) -> list[str]:
     """The gating flags that could not be raised, because the input lacks what they read."""
     flags: list[str] = []
@@ -382,6 +387,8 @@ def _checks_without_input(
         and interpretation.get("blank_outcome_check") is None
     ):
         flags.append("blank_outcome_imbalance")
+    if history is not None and history.split_changed(inp) is None:
+        flags.append("expected_split_changed")
     return flags
 
 
@@ -437,7 +444,7 @@ def _validate_analysis_input(
         "arpu_tail_diagnostics": tail_diag,
         "risk_flags": risk_flags,
         "next_steps": next_steps(risk_flags, inp),
-        "not_checked": _checks_without_input(inp, inp.input_interpretation, cuped_diag),
+        "not_checked": _checks_without_input(inp, inp.input_interpretation, cuped_diag, history),
         "unmapped_columns": None,
         "unmapped_column_count": None,
     }
@@ -638,6 +645,7 @@ def _analyze(
             stratified=stratified_result,
             cuped=cuped_diag,
             state_compromised=history is not None and history.compromised,
+            split_changed=history is not None and history.split_changed(inp) is True,
             bayesian_draws=bayesian_draws,
             group_sequential=group_sequential_state,
         )
@@ -719,7 +727,7 @@ def _analyze(
         secondary_metrics=secondary_results,
         risk_flags=top_risk_flags,
         next_steps=next_steps(top_risk_flags, inp),
-        not_checked=_checks_without_input(inp, input_interpretation, cuped_diag),
+        not_checked=_checks_without_input(inp, input_interpretation, cuped_diag, history),
         stratified=stratified_result,
         stopped_arms=history.stopped_results() if inp.stopped_arms and history else None,
         srm_since_stop=srm_since_stop,

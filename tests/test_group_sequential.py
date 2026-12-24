@@ -272,6 +272,15 @@ def run_look_ok(tmp_path: Path, data: Path | str, *extra: str) -> dict:
     return invoke_ok(*_look_args(tmp_path, data, *extra))
 
 
+def forget_splits(tmp_path: Path) -> None:
+    """Make the state file one that abwise 1.6.0 wrote, which no split change can gate."""
+    path = tmp_path / "gs.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    for look in state["looks"]:
+        look.pop("expected_split", None)
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
 def write_arms(path: Path, arms: dict[str, tuple[int, int]], **fields: object) -> Path:
     variants = [
         {"name": name, "visitors": n, "conversions": x, "is_control": i == 0}
@@ -419,7 +428,7 @@ def test_a_ramp_that_spends_alpha_early_is_flagged(tmp_path: Path) -> None:
         assert validate_json_schema(out, get_schema("analyze-output")) == []
         flags.append(out["risk_flags"])
         reports.append((tmp_path / "r.md").read_text(encoding="utf-8"))
-    assert flags == [[], *[["alpha_spent_before_final_look"]] * 3]
+    assert flags == [[], *[["alpha_spent_before_final_look", "expected_split_changed"]] * 3]
     for report in reports[1:]:
         assert "no later look can reject" in report
         assert "next planned look" not in report
@@ -445,7 +454,7 @@ def test_a_planned_split_keeps_alpha_for_the_final_look_of_a_ramp(tmp_path: Path
         data = write_arms(tmp_path / f"{k}.json", arms, expected_split=shares)
         plan = ("--max-n-total", "100000", "--planned-split", "t=50,control=50") if k == 0 else ()
         out = run_look_ok(tmp_path, data, *plan, "--report", str(tmp_path / "r.md"))
-        assert out["risk_flags"] == []
+        assert out["risk_flags"] == (["expected_split_changed"] if k else [])
         assert validate_json_schema(out, get_schema("analyze-output")) == []
         runs.append(out)
     settings = [run["analysis_settings"]["group_sequential"] for run in runs]
@@ -554,6 +563,7 @@ def test_a_test_that_spent_its_alpha_early_gives_the_rope_reading(tmp_path: Path
         )
         args = ("--max-n-total", "100000", "--rope", "0.01", "--text")
         reports.append(run_look(tmp_path, data, *args).output)
+        forget_splits(tmp_path)
     reading = "the interval rules out a lift outside -1 pp to +1 pp"
     assert f"without crossing a boundary. Report that {reading}." in reports[1]
     assert f"no later look can reject for `t`, but {reading}." in reports[1]

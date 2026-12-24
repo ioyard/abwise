@@ -1336,6 +1336,7 @@ def recommend(
     stratified: StratifiedResult | None = None,
     cuped: dict[str, Any] | None = None,
     state_compromised: bool = False,
+    split_changed: bool = False,
     bayesian_draws: dict[str, np.ndarray] | None = None,
     group_sequential: dict[str, Any] | None = None,
 ) -> Recommendation | None:
@@ -1352,6 +1353,7 @@ def recommend(
         stratified=stratified,
         cuped=cuped,
         state_compromised=state_compromised,
+        split_changed=split_changed,
         bayesian_draws=bayesian_draws,
         group_sequential=group_sequential,
     )
@@ -1402,6 +1404,7 @@ def _recommend(
     stratified: StratifiedResult | None = None,
     cuped: dict[str, Any] | None = None,
     state_compromised: bool = False,
+    split_changed: bool = False,
     bayesian_draws: dict[str, np.ndarray] | None = None,
     group_sequential: dict[str, Any] | None = None,
 ) -> Recommendation | None:
@@ -1465,6 +1468,18 @@ def _recommend(
             evidence=DecisionEvidence("rule", None),
             next_best_action=_FOLLOW_NEXT_STEPS,
             risk_flags=["state_mismatch", *guardrail_flags],
+        )
+    if split_changed:
+        return Recommendation(
+            action="investigate_data_quality",
+            rationale=(
+                "The expected split differs from an earlier look's (expected_split_changed), so "
+                "the pooled lift mixes the treatment effect with any drift between the phases. "
+                "Passing SRM does not rule that out."
+            ),
+            evidence=DecisionEvidence("rule", None),
+            next_best_action=_FOLLOW_NEXT_STEPS,
+            risk_flags=["expected_split_changed", *guardrail_flags],
         )
     if _control_is_inferred(inp.input_interpretation):
         control = _split_arms(inp.variants)[0].name
