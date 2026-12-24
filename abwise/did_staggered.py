@@ -98,17 +98,16 @@ def combined_contrast(cohorts: Cohorts, effects: Sequence[CohortEffect]) -> np.n
     return np.tensordot(cells / cells.sum(), np.array([e.contrast for e in effects]), axes=1)
 
 
-def slope_contrast(
-    cohorts: Cohorts, cohort: int, comparison_group: str, time: np.ndarray
-) -> np.ndarray:
-    """A cohort's pre-launch linear slope minus that of the units it is compared with at launch."""
-    launch = int(cohorts.launches[cohort])
-    weight = np.where(cohorts.controls(launch, comparison_group), cohorts.sizes, 0)
-    gap = -weight / weight.sum()
-    gap[cohort] += 1.0
+def trend_bias_contrast(cohorts: Cohorts, effect: CohortEffect, time: np.ndarray) -> np.ndarray:
+    """The bias that linear trends give ``effect``, estimated from the cohort's pre-launch periods.
+
+    A trend shifts ATT(g, t) by the slope gap to the controls of period t, times the distance from
+    the base period. Under not-yet-treated those controls change with t.
+    """
+    launch = effect.periods.start
     centred = time[:launch] - time[:launch].mean()
     contrast = np.zeros((cohorts.launches.size, cohorts.n_periods))
-    contrast[:, :launch] = np.outer(gap, centred / float(centred @ centred))
+    contrast[:, :launch] = np.outer(effect.contrast @ time, centred / float(centred @ centred))
     return contrast
 
 

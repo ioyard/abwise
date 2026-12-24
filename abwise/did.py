@@ -27,8 +27,8 @@ from .did_staggered import (
     combined_contrast,
     fit_contrast,
     group_by_launch,
-    slope_contrast,
     treated_cells,
+    trend_bias_contrast,
 )
 from .frequentist import noncentral_t_two_sided_power, student_t_ppf, student_t_two_sided_p
 from .models import SCHEMA_VERSION
@@ -904,18 +904,20 @@ class _Rollout:
         if not tested:
             return _blank_pre_trend("not_testable", n_pre, _TOO_FEW_PRE_PERIODS), {}
         time = _period_times(panel.periods, max(launches.values()))
-        # How far a unit slope shifts each cohort's effect, times that effect's weight.
+        cells = dict(
+            zip(launches, treated_cells(self.cohorts, self.estimated()).tolist(), strict=True)
+        )
+        # The bias from a slope gap of 1 in every period, times the cohort's weight.
         reach = {
-            e.cohort: float(cells)
-            * float(np.mean([time[t] for t in e.periods]) - time[launches[e.cohort] - 1])
-            for e, cells in zip(
-                self.estimated(), treated_cells(self.cohorts, self.estimated()), strict=True
-            )
+            e.cohort: cells[e.cohort] * float(e.contrast[e.cohort] @ time) for e in self.estimated()
         }
-        n_cells = float(treated_cells(self.cohorts, self.effects).sum())
-        slopes = {g: slope_contrast(self.cohorts, g, self.comparison_group, time) for g in tested}
+        slopes = {
+            e.cohort: trend_bias_contrast(self.cohorts, e, time)
+            for e in self.estimated()
+            if e.cohort in tested
+        }
         total = sum(reach[g] for g in tested)
-        combined = np.sum([reach[g] / total * slopes[g] for g in tested], axis=0)
+        combined = np.sum([cells[g] / total * slopes[g] for g in tested], axis=0)
 
         def p_value(fit: _Fit, contrast: np.ndarray) -> float:
             if not fit.zero_variance:
@@ -934,7 +936,10 @@ class _Rollout:
             "slope gap, and joint_p_value whether any one cohort has a gap."
         )
         if len(tested) < len(launches):
-            reason += " The first cohort has 1 pre-period, so its slope is untested."
+            reason += (
+                " The first cohort has 1 pre-period, so its slope is untested, and the stated bias "
+                "assumes its gap equals the others' average."
+            )
         report = _blank_pre_trend("failed" if adjusted < alpha else "passed", n_pre, reason)
         report.update(
             p_value=adjusted,
@@ -950,7 +955,9 @@ class _Rollout:
                 minimum_detectable_slope=slope,
                 minimum_detectable_slope_power=_DETECTABLE_SLOPE_POWER,
                 minimum_detectable_slope_alpha=level,
-                effect_bias_at_minimum_detectable_slope=slope * sum(reach.values()) / n_cells,
+                effect_bias_at_minimum_detectable_slope=slope
+                * sum(reach.values())
+                / sum(cells.values()),
             )
         return report, own
 

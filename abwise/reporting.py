@@ -2516,10 +2516,10 @@ def _did_executive_summary_lines(result: dict[str, Any]) -> list[str]:
 
 
 def _did_comparison(result: dict[str, Any]) -> str:
-    return {
-        "never_treated": "never-treated units",
-        "not_yet_treated": "units not yet treated (later launches and never-treated)",
-    }[result["comparison_group"]]
+    if result["comparison_group"] == "never_treated":
+        return "never-treated units"
+    never = " and never-treated" if result["panel"]["n_never_treated_units"] else ""
+    return f"units not yet treated (later launches{never})"
 
 
 def _did_cohort_lines(result: dict[str, Any]) -> list[str]:

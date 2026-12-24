@@ -183,7 +183,9 @@ def test_without_never_treated_units_the_last_cohort_is_only_a_comparison():
     estimates = np.array([c["estimate"] for c in (first, second)])
     assert result["effect"]["estimate"] == pytest.approx(cells @ estimates / cells.sum())
     assert validate_json_schema(result, get_schema("did-output")) == []
-    assert "not estimated" in render_did_report(result)
+    text = render_did_report(result)
+    assert "not estimated" in text
+    assert "units not yet treated (later launches)" in text and "and never-treated)" not in text
 
 
 def test_exact_effects_have_no_interval():
@@ -220,17 +222,25 @@ def test_a_trend_in_one_cohort_fails_the_pre_trend_check(group):
     assert result["cohorts"][1]["pre_trend_p_value"] < 0.01
 
 
-def test_effect_bias_is_the_shift_a_common_trend_causes():
-    panel = _noisy(LAUNCHES)
-    before = analyze_panel(panel, comparison_group=NEVER)
+@pytest.mark.parametrize(
+    ("launches", "group"),
+    [(LAUNCHES, NEVER), (LAUNCHES, NOT_YET), (ALL_TREATED, NOT_YET)],
+    ids=["never-treated", "not-yet-treated", "all-treated"],
+)
+def test_effect_bias_is_the_shift_that_linear_trends_cause(launches, group):
+    panel = _noisy(launches)
+    before = analyze_panel(panel, comparison_group=group)
     report = before["pre_trend"]
-    slope = report["minimum_detectable_slope"]
-    panel.outcome[:-3] += slope * np.arange(10)
-    after = analyze_panel(panel, comparison_group=NEVER)
-    shift = after["effect"]["estimate"] - before["effect"]["estimate"]
-    assert shift == pytest.approx(report["effect_bias_at_minimum_detectable_slope"], rel=1e-8)
-    gained = after["pre_trend"]["slope_difference"] - report["slope_difference"]
-    assert gained == pytest.approx(slope, rel=1e-8)
+    bias_per_slope = (
+        report["effect_bias_at_minimum_detectable_slope"] / report["minimum_detectable_slope"]
+    )
+    for seed in range(5):
+        trends = np.random.default_rng(seed).normal(0, 1, (len(launches), 1)) * np.arange(10)
+        drifted = _rollout(launches, panel.outcome + trends)
+        after = analyze_panel(drifted, comparison_group=group)
+        shift = after["effect"]["estimate"] - before["effect"]["estimate"]
+        gained = after["pre_trend"]["slope_difference"] - report["slope_difference"]
+        assert shift == pytest.approx(gained * bias_per_slope, rel=1e-8)
 
 
 @GROUPS
