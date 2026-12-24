@@ -283,6 +283,41 @@ The sample ratio mismatch (SRM) check compares observed visitor counts against e
 
 **A failed SRM check invalidates every lift estimate.** Missing users often differ systematically from observed users, so reweighting counts preserves the bias. Diagnose and fix the root cause (split changes, re-bucketing, arm crashes, asymmetric bot filtering, or post-assignment filters; Fabijan et al. 2019), then re-check SRM.
 
+## Export checks by day (`abwise inspect`)
+
+These checks count units by day of first exposure, not rows, so an event-level file gives the same answer as a user-level one. None of them changes an `analyze` result.
+
+### Split by day
+
+The check cuts the $D$ days into phases that each hold one steady split. It takes the run of consecutive days whose split differs most from the other days (largest likelihood-ratio statistic over runs and arms), and cuts there if the two-sided Fisher exact $p \le 0.001/m$. Here $m = \left(\frac{D(D+1)}{2} - 1\right)k'$ counts every run and every arm tested in it ($k' = 1$ for two arms, otherwise the number of arms). Each piece is then searched again, and neighbouring phases that do not differ at the same cutoff are joined.
+
+- **Error rate.** Bonferroni over all runs, so a steady split is cut in at most 0.1% of tests. In simulations it was at most 0.04%.
+- **`clean_steps` or `irregular`.** Steps are clean when no arm's share goes both up and down between phases. A planned ramp does this, and so does a bug that starts mid-test and stays.
+- **Not covered.** A split that is wrong by the same amount every day. That is the [SRM check](#standalone-srm-check).
+
+### Partial last day
+
+The last day's units $L$ are compared with an earlier day's units $U$, under the hypothesis that the last day has half the usual volume: $L \mid L + U \sim \mathrm{Bin}\left(L + U, \frac{r}{1 + r}\right)$ with $r = 0.5t$. The day is flagged when the one-sided $p \le 0.0005$ for either comparison:
+
+- the quietest of the 7 days before, with $t = 1$;
+- with 14 days or more, the same weekday a week earlier, with $t$ the steepest week-on-week fall over the 6 days since (at most 1).
+
+Both date columns are checked. A short last day in `event_at=` is flagged only if units were still first exposed on that day or later. Otherwise it is `not_checked`, because events also run out once enrollment ends.
+
+Counts are treated as Poisson. Real volumes vary more, and the factor of one half absorbs that: with day-to-day noise of 30%, 0.5% of complete days were flagged in simulations. Before 14 days, a weekday that is a quarter loaded can pass, because a quiet weekend day looks the same.
+
+### One-arm outcome collapse
+
+Flags days on which one arm's share of units with a nonzero outcome nearly vanishes while the other arms' does not. An arm-day is flagged when all of these hold, with $m$ the number of arm-days tested, over all units and within each stratum:
+
+- **Against its own other days.** One-sided Fisher exact $p \le 0.001/m$.
+- **Against the other arms that day.** One-sided binomial $p \le 0.001/m$ for the arm's share of the day's $T$ units with an outcome, $X \mid T \sim \mathrm{Bin}\left(T, \frac{n_a r_a}{n_a r_a + n_o r_o}\right)$, where $n$ counts that day's units and $r_a$, $r_o$ are the rates of the arm and of the other arms on all other days. A weekday that moves every arm alike, or a lasting lift, does not raise the flag.
+- **Size.** The rate is at most 20% of what either comparison predicts, and at most 20% of the other arms' rate that day.
+
+An arm that converts later than the others, such as after a free trial, is also flagged on the most recent days, because its users have not had time to convert.
+
+An arm-day where zero outcomes would not pass both tests is not checked. Partial drops, collapses in every arm at once, and an arm broken for the whole test are out of reach.
+
 ## A/A validation (`--aa`)
 
 `--aa` verifies randomization on pre-period or true A/A traffic by checking SRM, unit integrity, covariate balance, and metric differences across arms.

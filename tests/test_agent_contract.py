@@ -36,7 +36,10 @@ u4,2,10.8,0
 """
 
 ANALYZE = conversion_payload(treatment=(1000, 46), experiment_name="contract")
-COMMANDS = ["analyze", "srm", "did", "duration", "power", "schema", "doctor", "example-input"]
+COMMANDS = [
+    *("analyze", "srm", "inspect", "did"),
+    *("duration", "power", "schema", "doctor", "example-input"),
+]
 
 
 def _run(args, stdin=None, files=None, cwd: Path | None = None):
@@ -64,6 +67,7 @@ def test_every_public_subcommand_returns_clean_json(tmp_path: Path):
     cases = [
         (["analyze", "--no-config", "-", "--input-format", "json"], json.dumps(ANALYZE), "method"),
         (["srm", "--visitors", "1000,1000"], None, "passed"),
+        (["inspect", "-"], "user_id,variant\n1,a\n2,b\n", "checks"),
         (["did", "-"], DID_CSV, "method"),
         (
             [

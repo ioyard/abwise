@@ -997,7 +997,7 @@ def _reject_misread_aggregated_export(table: Table, variant_col: str) -> None:
         f"read as the variant name, and its value(s) {', '.join(_repeated_names(table))} "
         f"repeat across rows. The headers name an aggregated table with the arms in column "
         f"{headers.index(mapping['variant']) + 1} ('{mapping['variant']}'); map the columns "
-        f"by header instead:\n  --columns {_columns_value(mapping)}"
+        f"by header instead:\n  --columns {columns_value(mapping)}"
     )
 
 
@@ -2720,6 +2720,24 @@ _SUGGESTED_ROLES: dict[str, str] = {
     "revenuesumsquares": "revenue_sum_squares",
     "iscontrol": "is_control",
 }
+_DATE_ROLES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            *("exposedat", "exposureat", "exposuredate", "exposuretime", "exposurets"),
+            *("firstexposed", "firstexposedat", "firstexposure", "firstexposureat"),
+            *("firstexposuredate", "firstseen", "firstseenat"),
+            *("assignedat", "assignmentdate", "assignmenttime", "enrolledat"),
+        ),
+        "exposed_at",
+    ),
+    **dict.fromkeys(
+        (
+            *("eventat", "eventdate", "eventtime", "eventts", "eventtimestamp", "timestamp", "ts"),
+            *("orderedat", "orderdate", "orderts", "ordertime", "purchasedat", "convertedat"),
+        ),
+        "event_at",
+    ),
+}
 _OPTIONAL_LAYOUT_ROLES = {"is_control"}
 _ROW_LEVEL_LAYOUTS = ({"variant", "outcome"}, {"unit", "variant", "outcome"})
 _AGGREGATED_LAYOUTS = (
@@ -2744,13 +2762,32 @@ def _suggested_mapping(headers: Sequence[str]) -> dict[str, str] | None:
     return mapping
 
 
-def _columns_value(mapping: dict[str, str]) -> str:
+def suggested_export_columns(headers: Sequence[str]) -> dict[str, str]:
+    """The ``abwise inspect`` role of each header that is the only one to look like that role."""
+    found: dict[str, list[str]] = {}
+    for header in headers:
+        key = re.sub(r"[\s_\-]+", "", header.lower())
+        # In a raw export a name may be an event's, and a session is rarely the randomized unit.
+        ambiguous = key in ("name", "sessionid")
+        role = _DATE_ROLES.get(key) or (None if ambiguous else _suggested_role(header))
+        if role in ("unit", "variant", "outcome", "exposed_at", "event_at"):
+            found.setdefault(role, []).append(header)
+    return {role: named[0] for role, named in found.items() if len(named) == 1}
+
+
+def looks_aggregated(headers: Sequence[str]) -> bool:
+    """Whether the headers name totals per arm, such as visitors, and no unit id."""
+    roles = set(map(_suggested_role, headers))
+    return "visitors" in roles and "unit" not in roles
+
+
+def columns_value(mapping: dict[str, str]) -> str:
     return shlex.quote(",".join(f"{role}={header}" for role, header in mapping.items()))
 
 
 def _suggested_columns(headers: Sequence[str]) -> str | None:
     mapping = _suggested_mapping(headers)
-    return None if mapping is None else _columns_value(mapping)
+    return None if mapping is None else columns_value(mapping)
 
 
 def read_headers(path: str, text: str | None = None, sheet: str | None = None) -> list[str]:
@@ -2810,7 +2847,7 @@ def row_level_mapping_hint(headers: Sequence[str], defaults: dict[str, Any]) -> 
         return ""
     return (
         " The headers look like a row-level export, so map them as:\n"
-        f"  --columns {_columns_value(mapping)}"
+        f"  --columns {columns_value(mapping)}"
     )
 
 
