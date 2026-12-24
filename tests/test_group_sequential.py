@@ -778,6 +778,11 @@ def test_a_look_past_the_look_cap_points_to_sequential(
     invoke_fails(run_look(tmp_path, DAYS[2]), 1, "has had 2 looks", "--method sequential")
 
 
+def test_the_state_schema_allows_as_many_looks_as_the_cli() -> None:
+    looks = get_schema("group-sequential-state")["properties"]["looks"]
+    assert looks["maxItems"] == group_sequential.MAX_LOOKS
+
+
 # --- Planning -------------------------------------------------------------------------------
 
 

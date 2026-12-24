@@ -290,8 +290,6 @@ def power_analysis(
         else:
             max_mde = min(1e6, sys.float_info.max / abs(baseline_mean) * (1 - 1e-12) - 1)
 
-    unchecked_effect = effect
-
     def checked(achieved: float) -> float:
         if not math.isfinite(achieved):
             raise ValueError(
@@ -300,14 +298,14 @@ def power_analysis(
             )
         return achieved
 
-    def effect(mde: float) -> tuple[float, float]:  # noqa: F811 - wraps either branch
-        achieved, delta = unchecked_effect(mde)
+    def checked_effect(mde: float) -> tuple[float, float]:
+        achieved, delta = effect(mde)
         return checked(achieved), delta
 
     if relative_mde is not None or absolute_mde is not None:
         mde = absolute_mde if absolute_mde is not None else relative_mde
         assert mde is not None
-        achieved, delta = effect(mde)
+        achieved, delta = checked_effect(mde)
         solved_for, target = "power", achieved
     else:
         assert power is not None
@@ -317,7 +315,7 @@ def power_analysis(
                 "treatment rate must stay below 1. Give --relative-mde (a negative lift) to "
                 "get the power instead."
             )
-        if effect(max_mde)[0] < power:
+        if checked_effect(max_mde)[0] < power:
             size_desc = (
                 f"{resolved_n_per_variant:,} users per variant"
                 if n_per_variant is not None
@@ -335,7 +333,7 @@ def power_analysis(
         def reaches_power(mde: float) -> bool | None:
             """Whether ``mde`` reaches the target, or None for a lift too small to plan."""
             try:
-                achieved, _ = unchecked_effect(mde)
+                achieved, _ = effect(mde)
             except ValueError:
                 return None
             return checked(achieved) >= power
@@ -356,7 +354,7 @@ def power_analysis(
                 "point can plan at this sample size."
             )
         mde = _bits_float(hi)
-        achieved, delta = effect(mde)
+        achieved, delta = checked_effect(mde)
         solved_for, target = ("absolute_mde" if absolute else "relative_mde"), achieved
 
     assumptions: dict[str, Any] = {
