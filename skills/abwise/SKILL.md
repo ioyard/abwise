@@ -16,7 +16,8 @@ Verify randomization health before reading any lift estimate.
 - Pre-period A/A check: run `abwise analyze <pre-period file> --method <method> --aa` only on pre-launch or true A/A data. Never run `--aa` on experiment results, where a real lift fails it.
 - Full analysis: inspect `srm.passed` and top-level `risk_flags` first.
 - **Hard gate:** if `srm.passed` is `false`, or `risk_flags` contains any gating flag (`srm_detected`, `stratum_srm_detected`, `covariate_imbalance`, `covariate_leakage_suspected`, `duplicate_units`, `cross_arm_units`, `blank_outcome_imbalance`, `state_mismatch`), stop lift interpretation and investigate data quality first.
-- On a failed SRM check, size and localise the shortfall before reporting ([`references/srm-and-data-quality.md`](references/srm-and-data-quality.md)). Never reweight counts to make SRM pass.
+- On a failed SRM check, first compute treatment share by exposure day. A clean step between two steady shares suggests an allocation ramp, but an unexplained step may be a bucketing bug, so ask for confirmation that it was planned. Once confirmed, analyze only users first exposed after the change, against the post-ramp split. The allocation change defines this window, not outcomes, so it is not post-hoc. If it still fails SRM, stop as above. Never pass a blended `--expected-split` to silence the flag.
+- For any other SRM failure, size and localise the shortfall before reporting ([`references/srm-and-data-quality.md`](references/srm-and-data-quality.md)). Never reweight counts to make SRM pass.
 
 ### 2. Choose the statistical method
 
