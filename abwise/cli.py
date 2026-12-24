@@ -497,7 +497,7 @@ def _stripped_label(value: str | None, flag: str) -> str | None:
     help=(
         "Map CSV/XLSX headers as role=header,... (e.g. 'variant=arm,outcome=revenue'). For an "
         "aggregated table whose traffic split changed between strata, such as ramp phases, map "
-        "expected_share= to each arm's planned share in that stratum."
+        "expected_share= to each arm's planned share in that stratum, adding up to 1 or 100."
     ),
 )
 @_option(

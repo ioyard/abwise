@@ -1895,6 +1895,22 @@ def _reject_blank_revenue_cells(table: Table, revenue_cols: tuple[str, str]) -> 
             )
 
 
+def _check_share_sum(stratum: str, shares: Sequence[float], header: str) -> None:
+    """Reject shares that add up to neither 1 nor 100, beyond rounding.
+
+    The tolerance is what rounding each share to a whole percent can add. One share repeated on
+    every row then passes only within half a point of an equal split.
+    """
+    total = math.fsum(shares)
+    tolerance = 0.005 * len(shares) + 1e-9
+    if min(abs(total - 1), abs(total / 100 - 1)) > tolerance:
+        raise ValueError(
+            f"Stratum {stratum!r}: the expected_share= column {header!r} adds up to {total:g}, not "
+            "1 or 100. Give each row its own arm's planned share, such as 0.9 for control and 0.1 "
+            "for treatment, not the treatment share on every row."
+        )
+
+
 def _build_payload_from_aggregated(
     rows: Sequence[dict[str, Any]], defaults: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -2108,6 +2124,9 @@ def _build_payload_from_aggregated(
                 strata_splits.setdefault(s_name, {})[name] = share
         check_distinct_arms(variant_order)
         check_distinct_strata(strata_order)
+        for s_name, shares in strata_splits.items():
+            if len(shares) == len(variant_order):  # a missing arm has its own error later
+                _check_share_sum(s_name, list(shares.values()), str(share_col))
         for stratum_variants in strata_rows.values():
             _mark_control(stratum_variants, variant_order, control_col, defaults.get("control"))
         strata_payload = [
